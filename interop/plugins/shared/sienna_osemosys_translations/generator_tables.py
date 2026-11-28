@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import polars as pl
@@ -206,9 +207,19 @@ def _set_capacity_factor(
 
 
 def _build_shares(sources: GeneratorSources, hours: pl.DataFrame) -> pl.DataFrame:
-    """One row for each technology and each timeslice, with the share of the fleet it can use."""
-    shaped = pl.concat([_build_shaped(sources, hours), _build_flat(sources, hours)])
+    """One row for each technology and each timeslice, with the share of the fleet it can use.
+
+    A share is megawatts over the fleet of the technology, so a technology that a model must
+    build first has no share and `AvailabilityFactor` alone bounds what it can make.
+    """
+    fleets = _list_fleets(sources)
+    shaped = pl.concat([_build_shaped(fleets, hours), _build_flat(fleets, hours)])
     return shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE).collect()
+
+
+def _list_fleets(sources: GeneratorSources) -> GeneratorSources:
+    """The technologies whose fleet is above 0, which is what a share divides by."""
+    return replace(sources, table=sources.table.filter(pl.col(BASE_POWER_MW) > 0))
 
 
 def _build_shaped(sources: GeneratorSources, hours: pl.DataFrame) -> pl.LazyFrame:

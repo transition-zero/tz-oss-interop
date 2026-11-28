@@ -55,6 +55,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_columns impor
     GENERATOR_SERIES_KEYS,
     GENERATORS_SCHEMA,
     HELD_MODE,
+    IS_BUILT,
     NO_BASE_POWER_NOTE,
     NO_BASE_POWER_REASON,
     OUTPUT_LIMIT_ATTRIBUTE,
@@ -158,6 +159,7 @@ def _list_values(table: pl.DataFrame) -> list[pl.Expr]:
         _express_capacity_attribute().alias(CAPACITY_ATTRIBUTE),
         pl.lit(CURVE_COST_ATTRIBUTE).alias(COST_ATTRIBUTE),
         pl.lit(None, dtype=pl.Float64).alias(AVAILABILITY),
+        pl.lit(value=False).alias(IS_BUILT),
         pl.col(SiennaGeneratorCol.SIENNA_TYPE).alias(SOURCE_COMPONENT),
     ]
 
