@@ -43,6 +43,31 @@ The format conversion pipelines run these nodes, in this order:
 | `osemosys_canonical_build_destination_stage` | Builds the canonical tables that the sink writes, and turns each `default_from` into a number. |
 | `emit_osemosys_csv` | Writes the configuration, the CSV files and the mappings file. |
 
+### The validator of the Sienna pipeline
+
+`sienna-to-osemosys-csv` declares one validator, `sienna_fuel_supply`. It runs apart from the
+translation, under the `validate` command and before a `translate` run, and it writes its
+findings to `validation-report.md`.
+
+OSeMOSYS states no unserved energy variable, so a region that cannot meet its demand for a fuel
+makes the whole written model infeasible. A Sienna bus is one OSeMOSYS region and one OSeMOSYS
+fuel, so the validator names each bus that a demand sits on and that nothing supplies. A bus is
+supplied when a Sienna generator, a storage, a line, a transformer or an HVDC line reaches it,
+or when a `generator` record of the sidecar puts its fuel out at it, or when a `conversion`
+record puts a fuel out at it. A demand is a Sienna load on the bus, or a `load` record that
+names it.
+
+Each finding is a WARNING and not a CRITICAL one, so a translate run carries on: the written
+model holds what the system holds, and the user chooses what to add. One warning on the console
+names three fuels.
+
+A Sienna system that a tz-oss-interop OSeMOSYS run wrote carries a `generator` record for each
+producer of a fuel that is not electricity, including a producer that its own model cannot run,
+so the validator finds no fault in it.
+[translation-from-osemosys-to-sienna.md](translation-from-osemosys-to-sienna.md#the-technologies)
+states that relay. A system from another source carries no such record, and that is the case
+this validator reports.
+
 ## What the written model states
 
 ### The file of each table

@@ -1,0 +1,78 @@
+@slow @fork_unsafe
+Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supplies
+  OSeMOSYS states no unserved energy variable, so a region that cannot meet its demand for a
+  fuel makes the whole written model infeasible. A Sienna bus is one OSeMOSYS region and one
+  OSeMOSYS fuel, so a bus that a demand sits on and that nothing supplies is a fuel with no
+  producer.
+
+  The validator reads the system and names each such fuel. The finding is a WARNING, because a
+  model's data never stops a translation: the written model holds what the system holds, and
+  the user chooses what to add.
+
+  A Sienna system that a tz-oss-interop OSeMOSYS run wrote carries a `generator` record for
+  each producer of a fuel that is not electricity, including a producer that its own model
+  cannot run, so the validator finds no fault in it. A system from another source carries no
+  such record, and that is the case below.
+
+  Background:
+    Given a Sienna system
+    And the system contains an area "R1"
+    And the system contains a bus "R1/electricity" in area "R1"
+    And the system contains a PowerLoad "electricity" on bus "R1/electricity" with max_active_power 100
+    And the PowerLoad "electricity" has a max_active_power series 10 20 30 40
+
+  Scenario: a bus whose load has a generator passes with a clean report
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" exists
+    And the file "validation-report.md" contains "No validation issues found."
+
+  Scenario: a bus whose load has no generator is a warning that names the fuel
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R1/electricity |  |  | has a demand and no component or record that supplies it, so an OSeMOSYS model of this system cannot meet that demand and does not solve | sienna_fuel_supply |"
+    And the log contains "1 fuel(s) have a demand and nothing that supplies them, so a written OSeMOSYS model does not solve. Fuels: R1/electricity"
+
+  Scenario: a bus that a line reaches is supplied from the other region
+    A technology that moves a fuel between two regions supplies the region that it reaches, so
+    a bus at the end of a line has a producer.
+    Given the system contains an area "R2"
+    And the system contains a bus "R2/electricity" in area "R2"
+    And the system contains a ThermalStandard "GAS" on bus "R2/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system contains a Line "R2-R1" from "R2/electricity" to "R1/electricity" with rating 50
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "No validation issues found."
+
+  Scenario: a demand for a fuel that only the sidecar holds needs a producer that only the sidecar holds
+    A fuel that is not electricity travels as a `load` record on its own bus, and its producer
+    as a `generator` record on the same bus. A relayed producer of 0 MW that a model may build
+    is a producer too.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a bus extension record "R1/gas" with "location" set to "R1"
+    And the system has a load extension record "gas" with "bus" set to "R1/gas"
+    And the system has a load extension record "gas" with "p_set" set to 10.0
+    And the system has a generator extension record "R1/gas supply" with "bus" set to "R1/gas"
+    And the system has a generator extension record "R1/gas supply" with "p_nom" set to 0.0
+    And the system has a generator extension record "R1/gas supply" with "p_nom_extendable" set to true
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "No validation issues found."
+
+  Scenario: a demand for a fuel that only the sidecar holds and that nothing supplies is a warning
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a bus extension record "R1/gas" with "location" set to "R1"
+    And the system has a load extension record "gas" with "bus" set to "R1/gas"
+    And the system has a load extension record "gas" with "p_set" set to 10.0
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R1/gas |  |  | has a demand and no component"
+    And the log contains "Fuels: R1/gas"
+
+  Scenario: a conversion record that puts a fuel out supplies the bus of that fuel
+    A conversion takes one fuel in at bus0 and puts another out at bus1, so it supplies bus1
+    and not bus0.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a bus extension record "R1/gas" with "location" set to "R1"
+    And the system has a load extension record "gas" with "bus" set to "R1/gas"
+    And the system has a load extension record "gas" with "p_set" set to 10.0
+    And the system has a conversion extension record "R1/gasifier" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "R1/gasifier" with "bus1" set to "R1/gas"
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "No validation issues found."
