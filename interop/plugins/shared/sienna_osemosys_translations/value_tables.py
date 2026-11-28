@@ -1,4 +1,4 @@
-"""The canonical parameter tables of the storages, and the events of each value.
+"""The canonical parameter tables of one component group, and the events of each value.
 
 Each value of the group names the parameter that holds it and the keys that name it, so one
 writer serves them all: it groups the values by parameter and writes one row for each year of
@@ -28,14 +28,16 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_not_mapped,
     build_osemosys_parameter,
 )
-from interop.plugins.shared.sienna_osemosys_translations.storage_members import StorageValue
-from interop.plugins.shared.sienna_osemosys_translations.storages import StorageSources
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    WrittenValue,
+    WrittenValues,
+)
 
 
-def set_storage_tables(
-    state: State, sources: StorageSources, years: Sequence[int], recorder: ScopedRecorder
+def set_value_tables(
+    state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
-    """Write the energy of each storage, the two technologies that move it, and their flows."""
+    """Write each value that the group states, over every year that its parameter keys."""
     for parameter in _list_parameters(sources):
         stated = [value for value in sources.values if _is_stated(value, parameter)]
         _append_rows(state, parameter, _list_rows(stated, years))
@@ -43,12 +45,12 @@ def set_storage_tables(
     _report_absent(sources, recorder)
 
 
-def _list_parameters(sources: StorageSources) -> list[str]:
+def _list_parameters(sources: WrittenValues) -> list[str]:
     """Each parameter that a value of the group fills, in the order that the values state it."""
     return list(dict.fromkeys(value.parameter for value in sources.values))
 
 
-def _is_stated(value: StorageValue, parameter: str) -> bool:
+def _is_stated(value: WrittenValue, parameter: str) -> bool:
     """Whether the value fills `parameter` with something that its default does not hold."""
     if value.parameter != parameter:
         return False
@@ -56,7 +58,7 @@ def _is_stated(value: StorageValue, parameter: str) -> bool:
     return default is None or value.value != default
 
 
-def _list_rows(stated: Sequence[StorageValue], years: Sequence[int]) -> ParameterRows:
+def _list_rows(stated: Sequence[WrittenValue], years: Sequence[int]) -> ParameterRows:
     return [
         row
         for value in stated
@@ -64,7 +66,7 @@ def _list_rows(stated: Sequence[StorageValue], years: Sequence[int]) -> Paramete
     ]
 
 
-def _record_values(stated: Sequence[StorageValue], recorder: ScopedRecorder) -> None:
+def _record_values(stated: Sequence[WrittenValue], recorder: ScopedRecorder) -> None:
     """One event for each value, and not one for each year that the value holds in."""
     for value in stated:
         destination = build_osemosys_parameter(
@@ -73,13 +75,13 @@ def _record_values(stated: Sequence[StorageValue], recorder: ScopedRecorder) -> 
         recorder.append(build_derived([value.source], [destination], value.derivation))
 
 
-def _build_name(value: StorageValue) -> str:
+def _build_name(value: WrittenValue) -> str:
     """A value is named by its region and by each other key that the schema names."""
     keys = [key for column, key in value.keys.items() if column not in (REGION, YEAR)]
     return NAME_SEPARATOR.join([value.keys[REGION], *keys])
 
 
-def _report_absent(sources: StorageSources, recorder: ScopedRecorder) -> None:
+def _report_absent(sources: WrittenValues, recorder: ScopedRecorder) -> None:
     """One `NOT_MAPPED` event for each value of the group that no Sienna field states."""
     for absent in sources.absent:
         recorder.append(build_not_mapped([absent.source], absent.note))

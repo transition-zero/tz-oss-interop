@@ -49,14 +49,16 @@ from interop.plugins.shared.sienna_osemosys_translations.events import build_sie
 from interop.plugins.shared.sienna_osemosys_translations.generator_columns import HELD_MODE
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
-    FIRST_MODE,
     RESERVOIR_COUNTED_NOUN,
     WHOLE_LINK,
-    StatedField,
-    StorageValue,
     build_inflow_technology,
 )
-from interop.plugins.shared.sienna_osemosys_translations.storages import StorageSources
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    FIRST_MODE,
+    StatedField,
+    WrittenValue,
+    WrittenValues,
+)
 from interop.plugins.shared.translation_runner import (
     SkipReport,
     SkipRule,
@@ -168,11 +170,11 @@ class ReservoirRow(NamedTuple):
 
 def build_reservoir_sources(
     state: State, generators: GeneratorSources, recorder: ScopedRecorder
-) -> StorageSources:
+) -> WrittenValues:
     """Each reservoir of the system, as the values of the written model that it states."""
     reservoirs = _list_reservoirs(state, generators, recorder)
     values = [value for reservoir in reservoirs for value in _list_values(reservoir)]
-    return StorageSources(tuple(values), ())
+    return WrittenValues(tuple(values), ())
 
 
 # --- the reservoirs that reach the model ----------------------------------------
@@ -282,7 +284,7 @@ def _list_turbine_draws(name: str, draws: pl.DataFrame) -> tuple[TurbineDraw, ..
 # --- the values of one reservoir ------------------------------------------------
 
 
-def _list_values(reservoir: ReservoirRow) -> Iterator[StorageValue]:
+def _list_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     """The energy of the reservoir, the link of each turbine, and the inflow technology."""
     yield _build_energy_value(reservoir)
     yield _build_level_start_value(reservoir)
@@ -291,9 +293,9 @@ def _list_values(reservoir: ReservoirRow) -> Iterator[StorageValue]:
     yield from _list_inflow_values(reservoir)
 
 
-def _build_energy_value(reservoir: ReservoirRow) -> StorageValue:
+def _build_energy_value(reservoir: ReservoirRow) -> WrittenValue:
     stated = StatedField(_LEVEL_MAX_ATTRIBUTE, reservoir.energy_mwh, UNIT_MWH)
-    return StorageValue(
+    return WrittenValue(
         StorageParameter.RESIDUAL_STORAGE_CAPACITY,
         reservoir.storage_keys,
         reservoir.energy_mwh,
@@ -303,10 +305,10 @@ def _build_energy_value(reservoir: ReservoirRow) -> StorageValue:
     )
 
 
-def _build_level_start_value(reservoir: ReservoirRow) -> StorageValue:
+def _build_level_start_value(reservoir: ReservoirRow) -> WrittenValue:
     attribute = SiennaHydroReservoirCol.INITIAL_LEVEL
     stated = StatedField(attribute, reservoir.initial_level_mwh, UNIT_MWH)
-    return StorageValue(
+    return WrittenValue(
         StorageParameter.STORAGE_LEVEL_START,
         reservoir.storage_keys,
         reservoir.initial_level_mwh,
@@ -316,9 +318,9 @@ def _build_level_start_value(reservoir: ReservoirRow) -> StorageValue:
     )
 
 
-def _build_lowest_level_value(reservoir: ReservoirRow) -> StorageValue:
+def _build_lowest_level_value(reservoir: ReservoirRow) -> WrittenValue:
     stated = StatedField(_LEVEL_MIN_ATTRIBUTE, reservoir.lowest_level_mwh, UNIT_MWH)
-    return StorageValue(
+    return WrittenValue(
         StorageParameter.MIN_STORAGE_CHARGE,
         reservoir.storage_keys,
         reservoir.lowest_share,
@@ -331,13 +333,13 @@ def _build_lowest_level_value(reservoir: ReservoirRow) -> StorageValue:
 # --- the turbines that spend the energy of the reservoir ------------------------
 
 
-def _list_draw_values(reservoir: ReservoirRow) -> Iterator[StorageValue]:
+def _list_draw_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     """The storage link of each turbine, which the generator group wrote as a technology."""
     for turbine in reservoir.turbines:
         yield _build_draw_value(reservoir, turbine)
 
 
-def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> StorageValue:
+def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> WrittenValue:
     stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
     keys = {
         REGION: turbine.region,
@@ -345,7 +347,7 @@ def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> StorageV
         STORAGE: reservoir.name,
         OPERATING_MODE: turbine.mode,
     }
-    return StorageValue(
+    return WrittenValue(
         FlowParameter.TECHNOLOGY_FROM_STORAGE,
         keys,
         WHOLE_LINK,
@@ -358,7 +360,7 @@ def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> StorageV
 # --- the technology that puts the inflow into the reservoir ---------------------
 
 
-def _list_inflow_values(reservoir: ReservoirRow) -> Iterator[StorageValue]:
+def _list_inflow_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     """The storage link of the inflow technology and its fleet, where an inflow refills it."""
     if reservoir.inflow_mw <= 0:
         return
@@ -370,14 +372,14 @@ def _list_inflow_values(reservoir: ReservoirRow) -> Iterator[StorageValue]:
 
 def _build_inflow_link_value(
     reservoir: ReservoirRow, technology: str, stated: StatedField
-) -> StorageValue:
+) -> WrittenValue:
     keys = {
         REGION: reservoir.region,
         TECHNOLOGY: technology,
         STORAGE: reservoir.name,
         OPERATING_MODE: FIRST_MODE,
     }
-    return StorageValue(
+    return WrittenValue(
         FlowParameter.TECHNOLOGY_TO_STORAGE,
         keys,
         WHOLE_LINK,
@@ -389,8 +391,8 @@ def _build_inflow_link_value(
 
 def _build_inflow_capacity_value(
     reservoir: ReservoirRow, technology: str, stated: StatedField
-) -> StorageValue:
-    return StorageValue(
+) -> WrittenValue:
+    return WrittenValue(
         SupplyParameter.RESIDUAL_CAPACITY,
         {REGION: reservoir.region, TECHNOLOGY: technology},
         reservoir.inflow_mw,

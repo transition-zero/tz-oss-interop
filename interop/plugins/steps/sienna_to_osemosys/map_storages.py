@@ -14,7 +14,7 @@ from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.sienna_osemosys_translations import (
     build_storage_sources,
-    set_storage_tables,
+    set_value_tables,
 )
 
 
@@ -26,4 +26,4 @@ def map_storages(
 ) -> None:
     """Write the energy of each storage of the system and the technologies that move it."""
     sources = build_storage_sources(state, extensions.read(StorageExtension), recorder)
-    set_storage_tables(state, sources, years, recorder)
+    set_value_tables(state, sources, years, recorder)

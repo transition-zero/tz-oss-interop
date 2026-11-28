@@ -14,7 +14,6 @@ writes the whole efficiency as the activity ratio.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 import polars as pl
@@ -63,14 +62,17 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
-    FIRST_MODE,
     STORAGE_COUNTED_NOUN,
     WHOLE_LINK,
-    AbsentValue,
-    StatedField,
-    StorageValue,
     build_charge_technology,
     build_discharge_technology,
+)
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    FIRST_MODE,
+    AbsentValue,
+    StatedField,
+    WrittenValue,
+    WrittenValues,
 )
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
 from interop.ports.outbound.reporting import SourceField
@@ -172,22 +174,14 @@ class StorageRow(NamedTuple):
         )
 
 
-@dataclass(frozen=True)
-class StorageSources:
-    """Each value that the storages of the system state, and each value that none states."""
-
-    values: tuple[StorageValue, ...]
-    absent: tuple[AbsentValue, ...]
-
-
 def build_storage_sources(
     state: State, records: ExtensionLookup[StorageExtension], recorder: ScopedRecorder
-) -> StorageSources:
+) -> WrittenValues:
     """Each storage of the system, as the values of the written model that it states."""
     storages = _list_storages(state, recorder)
     values = [value for storage in storages for value in _list_values(storage, records)]
     absent = [one for storage in storages for one in _list_absent(storage, records)]
-    return StorageSources(tuple(values), tuple(absent))
+    return WrittenValues(tuple(values), tuple(absent))
 
 
 # --- the storages that reach the model ------------------------------------------
@@ -250,7 +244,7 @@ def _read_limit(row: dict[str, Any], column: str) -> float:
 
 def _list_values(
     storage: StorageRow, records: ExtensionLookup[StorageExtension]
-) -> Iterator[StorageValue]:
+) -> Iterator[WrittenValue]:
     """The energy of the storage, the two technologies that move it, and its record values."""
     yield _build_energy_value(storage)
     yield _build_level_start_value(storage)
@@ -261,9 +255,9 @@ def _list_values(
     yield from _list_record_values(storage, records)
 
 
-def _build_energy_value(storage: StorageRow) -> StorageValue:
+def _build_energy_value(storage: StorageRow) -> WrittenValue:
     stated = StatedField(_HOURS_ATTRIBUTE, storage.hours, UNIT_HOURS)
-    return StorageValue(
+    return WrittenValue(
         StorageParameter.RESIDUAL_STORAGE_CAPACITY,
         storage.storage_keys,
         storage.energy_mwh,
@@ -273,9 +267,9 @@ def _build_energy_value(storage: StorageRow) -> StorageValue:
     )
 
 
-def _build_level_start_value(storage: StorageRow) -> StorageValue:
+def _build_level_start_value(storage: StorageRow) -> WrittenValue:
     stated = StatedField(_LEVEL_ATTRIBUTE, storage.initial_level, UNIT_PER_UNIT)
-    return StorageValue(
+    return WrittenValue(
         StorageParameter.STORAGE_LEVEL_START,
         storage.storage_keys,
         storage.initial_level * storage.energy_mwh,
@@ -285,9 +279,9 @@ def _build_level_start_value(storage: StorageRow) -> StorageValue:
     )
 
 
-def _build_lowest_level_value(storage: StorageRow) -> StorageValue:
+def _build_lowest_level_value(storage: StorageRow) -> WrittenValue:
     stated = StatedField(_LOWEST_LEVEL_ATTRIBUTE, storage.lowest_level, UNIT_PER_UNIT)
-    return StorageValue(
+    return WrittenValue(
         StorageParameter.MIN_STORAGE_CHARGE,
         storage.storage_keys,
         float(storage.lowest_level or 0.0),
@@ -300,7 +294,7 @@ def _build_lowest_level_value(storage: StorageRow) -> StorageValue:
 # --- the technology that charges the storage ------------------------------------
 
 
-def _list_charge_values(storage: StorageRow) -> Iterator[StorageValue]:
+def _list_charge_values(storage: StorageRow) -> Iterator[WrittenValue]:
     """Its storage link, the electricity that one unit of its activity takes in, and its fleet."""
     technology = build_charge_technology(storage.name)
     stated = StatedField(_EFFICIENCY_IN_ATTRIBUTE, storage.efficiency_in, UNIT_PER_UNIT)
@@ -316,9 +310,9 @@ def _list_charge_values(storage: StorageRow) -> Iterator[StorageValue]:
     yield _build_charge_capacity_value(storage, technology)
 
 
-def _build_charge_capacity_value(storage: StorageRow, technology: str) -> StorageValue:
+def _build_charge_capacity_value(storage: StorageRow, technology: str) -> WrittenValue:
     stated = StatedField(_INPUT_LIMIT_ATTRIBUTE, storage.input_limit, UNIT_PER_UNIT)
-    return StorageValue(
+    return WrittenValue(
         SupplyParameter.RESIDUAL_CAPACITY,
         {REGION: storage.region, TECHNOLOGY: technology},
         storage.input_limit * storage.base_power_mw * storage.efficiency_in,
@@ -331,7 +325,7 @@ def _build_charge_capacity_value(storage: StorageRow, technology: str) -> Storag
 # --- the technology that discharges the storage ---------------------------------
 
 
-def _list_discharge_values(storage: StorageRow) -> Iterator[StorageValue]:
+def _list_discharge_values(storage: StorageRow) -> Iterator[WrittenValue]:
     """Its storage link, the electricity that one unit of its activity puts out, and its fleet."""
     technology = build_discharge_technology(storage.name)
     stated = StatedField(_EFFICIENCY_OUT_ATTRIBUTE, storage.efficiency_out, UNIT_PER_UNIT)
@@ -347,9 +341,9 @@ def _list_discharge_values(storage: StorageRow) -> Iterator[StorageValue]:
     yield _build_discharge_capacity_value(storage, technology)
 
 
-def _build_discharge_capacity_value(storage: StorageRow, technology: str) -> StorageValue:
+def _build_discharge_capacity_value(storage: StorageRow, technology: str) -> WrittenValue:
     stated = StatedField(_OUTPUT_LIMIT_ATTRIBUTE, storage.output_limit, UNIT_PER_UNIT)
-    return StorageValue(
+    return WrittenValue(
         SupplyParameter.RESIDUAL_CAPACITY,
         {REGION: storage.region, TECHNOLOGY: technology},
         storage.output_limit * storage.base_power_mw / storage.efficiency_out,
@@ -364,7 +358,7 @@ def _build_discharge_capacity_value(storage: StorageRow, technology: str) -> Sto
 
 def _build_link_value(
     storage: StorageRow, technology: str, parameter: str, stated: StatedField
-) -> StorageValue:
+) -> WrittenValue:
     """The storage link of one technology, which is 1 so that its activity is the energy."""
     keys = {
         REGION: storage.region,
@@ -372,7 +366,7 @@ def _build_link_value(
         STORAGE: storage.name,
         OPERATING_MODE: FIRST_MODE,
     }
-    return StorageValue(
+    return WrittenValue(
         parameter, keys, WHOLE_LINK, UNIT_PER_UNIT, storage.build_source(stated), _LINK_DERIVATION
     )
 
@@ -384,7 +378,7 @@ def _build_flow_value(
     ratio: float,
     stated: StatedField,
     derivation: str,
-) -> StorageValue:
+) -> WrittenValue:
     """The electricity that one unit of the activity of one technology takes in or puts out."""
     keys = {
         REGION: storage.region,
@@ -392,7 +386,7 @@ def _build_flow_value(
         FUEL: storage.fuel,
         OPERATING_MODE: FIRST_MODE,
     }
-    return StorageValue(
+    return WrittenValue(
         parameter, keys, ratio, UNIT_PER_UNIT, storage.build_source(stated), derivation
     )
 
@@ -402,7 +396,7 @@ def _build_flow_value(
 
 def _list_record_values(
     storage: StorageRow, records: ExtensionLookup[StorageExtension]
-) -> Iterator[StorageValue]:
+) -> Iterator[WrittenValue]:
     """The build cost of the energy and the life of the storage, which no Sienna field holds."""
     record = records.get_fields(storage.name, RECORD_MAPPED_FIELDS)
     if record.energy_overnight_cost is not None:
@@ -419,8 +413,8 @@ def _list_record_values(
         )
 
 
-def _build_record_value(storage: StorageRow, parameter: str, stated: StatedField) -> StorageValue:
-    return StorageValue(
+def _build_record_value(storage: StorageRow, parameter: str, stated: StatedField) -> WrittenValue:
+    return WrittenValue(
         parameter,
         storage.storage_keys,
         float(stated.value or 0.0),
