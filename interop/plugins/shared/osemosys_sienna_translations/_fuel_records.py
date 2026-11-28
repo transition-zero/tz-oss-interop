@@ -22,10 +22,13 @@ from interop.core.extensions import (
 from interop.core.pipeline import State
 from interop.plugins.shared.constants import (
     EXTENSIONS_PREFIX,
+    UNIT_DOLLARS_PER_MW,
+    UNIT_DOLLARS_PER_MW_YEAR,
     UNIT_DOLLARS_PER_MWH,
     UNIT_MW,
     UNIT_MWH,
     UNIT_TONNES_PER_MWH,
+    UNIT_YEARS,
 )
 from interop.plugins.shared.osemosys_canonical.constants import (
     FUEL,
@@ -63,8 +66,11 @@ from interop.plugins.shared.osemosys_sienna_translations._fuel_modes import (
     COST_MWH,
     E_MAX_MWH,
     E_MIN_MWH,
+    FOM_CHARGE_MW_YEAR,
     INPUTS,
     IS_EXTENDABLE,
+    IS_RELAYED,
+    LIFE_YEARS,
     MAX_ACTIVITY_MW,
     MODE_COUNT,
     MODE_LOWER,
@@ -72,6 +78,7 @@ from interop.plugins.shared.osemosys_sienna_translations._fuel_modes import (
     MODE_REPORT_NAME,
     MODE_UPPER,
     OUTPUTS,
+    OVERNIGHT_COST_MW,
     PENALTY_MWH,
     RATE_T_PER_MWH,
     RATED_RATIO,
@@ -162,7 +169,7 @@ def set_fuel_values_persisted(state: State, modes: pl.DataFrame) -> None:
     groups = (
         (_HELD_PARAMETERS, modes),
         (_TECHNOLOGY_LIMITS, modes.filter(pl.col(MODE_COUNT) == 1)),
-        (FREE_BUILD_PARAMETERS, modes.filter(pl.col(IS_EXTENDABLE))),
+        (FREE_BUILD_PARAMETERS, modes.filter(pl.col(IS_EXTENDABLE) | pl.col(IS_RELAYED))),
     )
     for parameters, rows in groups:
         for parameter in parameters:
@@ -184,6 +191,9 @@ _HELD_PARAMETERS: tuple[str, ...] = (
     SupplyParameter.EMISSION_RATE,
     ActivityParameter.BY_MODE_UPPER_LIMIT,
     ActivityParameter.BY_MODE_LOWER_LIMIT,
+    InvestmentParameter.CAPITAL_COST,
+    SupplyParameter.FIXED_COST,
+    InvestmentParameter.LIFETIME,
 )
 _TECHNOLOGY_LIMITS: tuple[str, ...] = (
     SupplyParameter.ACTIVITY_UPPER_LIMIT,
@@ -240,19 +250,26 @@ def _build_rated_fields(row: dict[str, Any], year: int) -> dict[str, Any]:
     """The values of a mode for each MWh of the fuel that rates it."""
     rated = row[RATED_RATIO]
     marginal_cost = (row[COST_MWH] + row[PENALTY_MWH]) / rated
+    is_built = row[IS_EXTENDABLE] or row[IS_RELAYED]
     fields: dict[str, Any] = {
         "p_nom": row[ACTIVITY_MW] * rated,
-        "p_nom_extendable": True if row[IS_EXTENDABLE] else None,
-        "p_nom_max": _build_rated_value(row[MAX_ACTIVITY_MW], rated)
-        if row[IS_EXTENDABLE]
-        else None,
+        "p_nom_extendable": True if is_built else None,
+        "p_nom_max": _build_rated_value(row[MAX_ACTIVITY_MW], rated) if is_built else None,
         "marginal_cost": marginal_cost if marginal_cost != NO_COST else None,
         "p_max_pu": row[AVAILABILITY] if row[AVAILABILITY] != WHOLE_CAPACITY else None,
         "emission_rates_t_per_mwh": _build_rates(row[RATES], rated),
         "e_sum_min": _build_yearly(row[E_MIN_MWH], rated, year),
         "e_sum_max": _build_yearly(row[E_MAX_MWH], rated, year),
+        "overnight_cost_per_mw": _build_charge(row[OVERNIGHT_COST_MW]),
+        "fom_charge_per_mw_year": _build_charge(row[FOM_CHARGE_MW_YEAR]),
+        "lifetime_years": _build_charge(row[LIFE_YEARS]),
     }
     return {name: value for name, value in fields.items() if value is not None}
+
+
+def _build_charge(value: float | None) -> float | None:
+    """A value of 0 states what the default of its parameter states, so no field holds it."""
+    return value if value else None
 
 
 def _build_rated_value(value: float | None, rated: float) -> float | None:
@@ -305,7 +322,7 @@ def _build_events(
 def _build_event(
     row: dict[str, Any], kind: ExtensionKind, field_name: str, stated: Any
 ) -> TranslationEvent:
-    value = _VALUES[field_name]
+    value = _get_value(row, field_name)
     return TranslationEvent(
         kind=EventKind.VALUE_DERIVED,
         sources=[
@@ -320,6 +337,18 @@ def _build_event(
         ],
         derivation=value.derivation,
     )
+
+
+def _get_value(row: dict[str, Any], field_name: str) -> _Value:
+    """How one field of the record derives; a field with no `_VALUES` row raises.
+
+    A relayed producer builds its capacity because the destination model holds no producer of
+    its fuel otherwise, and not because the build costs nothing, so its flag reads another
+    rule.
+    """
+    if field_name == _EXTENDABLE_FIELD and row[IS_RELAYED]:
+        return _RELAYED_EXTENDABLE
+    return _VALUES[field_name]
 
 
 def _build_parameter_sources(row: dict[str, Any], parameter: str) -> list[SourceField]:
@@ -407,6 +436,7 @@ _STATED_COLUMNS: dict[str, str] = {
     SupplyParameter.ACTIVITY_LOWER_LIMIT: TECHNOLOGY_LOWER,
     ActivityParameter.BY_MODE_UPPER_LIMIT: MODE_UPPER,
     ActivityParameter.BY_MODE_LOWER_LIMIT: MODE_LOWER,
+    InvestmentParameter.LIFETIME: LIFE_YEARS,
 }
 _MODE_PARAMETERS = (
     SupplyParameter.VARIABLE_OPERATION_COST,
@@ -418,7 +448,26 @@ _CAPACITY = (
     ActivityParameter.CAPACITY_TO_ACTIVITY_UNIT,
     *_FLOWS,
 )
+# The parameters that turn a cost for each unit of capacity into a cost for each MW.
+_CAPACITY_SCALE = (ActivityParameter.CAPACITY_TO_ACTIVITY_UNIT, *_FLOWS)
 _RATED = "for each MWh of the fuel that rates the component"
+_PER_MW = (
+    "/ (capacity_to_activity_unit, in MWh, / 8760 h), which is the MW of activity that one "
+    f"unit of capacity runs, {_RATED}"
+)
+# The field whose rule a relayed producer answers in its own way.
+_EXTENDABLE_FIELD = "p_nom_extendable"
+_RELAYED_EXTENDABLE = _Value(
+    (
+        SupplyParameter.RESIDUAL_CAPACITY,
+        InvestmentParameter.CAPITAL_COST,
+        SupplyParameter.FIXED_COST,
+    ),
+    None,
+    "the technology has no capacity that can run in the operations year, so the record states "
+    "0 MW and leaves the build to the destination model, which prices it with "
+    "overnight_cost_per_mw and fom_charge_per_mw_year",
+)
 _VALUES: dict[str, _Value] = {
     "bus": _Value(
         (FlowParameter.OUTPUT_ACTIVITY_RATIO,),
@@ -515,5 +564,20 @@ _VALUES: dict[str, _Value] = {
         (SupplyParameter.ACTIVITY_UPPER_LIMIT, ActivityParameter.BY_MODE_UPPER_LIMIT),
         UNIT_MWH,
         f"the smaller upper limit of the mode and of a one-mode technology, in MWh, {_RATED}",
+    ),
+    "overnight_cost_per_mw": _Value(
+        (InvestmentParameter.CAPITAL_COST, *_CAPACITY_SCALE),
+        UNIT_DOLLARS_PER_MW,
+        f"capital_cost, in $, {_PER_MW}",
+    ),
+    "fom_charge_per_mw_year": _Value(
+        (SupplyParameter.FIXED_COST, *_CAPACITY_SCALE),
+        UNIT_DOLLARS_PER_MW_YEAR,
+        f"fixed_cost, in $, {_PER_MW}",
+    ),
+    "lifetime_years": _Value(
+        (InvestmentParameter.LIFETIME,),
+        UNIT_YEARS,
+        "lifetime of the technology, which is how many years new capacity of it runs",
     ),
 }

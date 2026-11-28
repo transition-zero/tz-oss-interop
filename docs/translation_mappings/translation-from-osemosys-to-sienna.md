@@ -804,9 +804,21 @@ The step leaves out a mode, records it as `COMPONENT_SKIPPED` and warns once for
 | It takes in nothing and puts out more than one fuel | A PyPSA `Generator` has one bus. |
 | It takes in and puts out more than four fuels | A link of this translation has four buses at most. |
 | It exports more than three fuels | An export puts out nothing, so its link leaves `bus1` empty and holds three inputs at most. |
-| It has no residual capacity, and the model builds none at no cost | The fleet of the year holds none of it. |
+| It has no residual capacity, and the model builds none at no cost | The fleet of the year holds none of it. A producer keeps its record instead; the rule below states that. |
 | Its `availability_factor` in the year is 0 | It can run at none of its capacity in the year. |
 | Its annual activity upper limit is 0 | It may not run in the year. |
+
+**A producer with no capacity that can run in the year keeps its record.** A mode that takes in
+nothing is a producer of its fuel. OSeMOSYS holds new capacity as a decision variable in every
+model, one year included, so a destination model that holds the producer and its build cost
+solves. A destination model that holds no producer of a fuel with demand does not solve at all.
+So the record states `p_nom` 0, `p_nom_extendable` true, and the build cost, the yearly charge
+and the life that the technology states. `decisions.md` records one event against
+`p_nom_extendable` with that reason. A mode that takes a fuel in is not a producer, so the
+fleet rule still leaves it out.
+
+The Sienna system itself gains no component, so the Sienna dispatch and a PyPSA network of the
+same run both leave the producer at 0 MW. The relay closes the gap for an OSeMOSYS output only.
 
 ### The values of a mode
 
@@ -828,15 +840,26 @@ out, or the fuel that goes in at `bus0` of a link. The rating ratio is the
 | `emission_rates_t_per_mwh` | t/MWh | `EmissionActivityRatio` of the mode, for each pollutant, / the rating ratio |
 | `e_sum_min`, `e_sum_max` | MWh | The annual activity limit of the mode, and of a technology of one mode, in MWh × the rating ratio, keyed by the operations year |
 | `input_fuel`, `output_fuel` | | The largest fuel that a link takes in and puts out |
+| `overnight_cost_per_mw` | $/MW | `CapitalCost`, in $, / the MW of activity that one unit of capacity runs, / the rating ratio. A cost of 0 states the default of the parameter, so no field holds it. |
+| `fom_charge_per_mw_year` | $/MW/yr | `FixedCost`, converted as `overnight_cost_per_mw` is |
+| `lifetime_years` | yr | `OperationalLife`, where the model states it. A model that states none leaves the field out, because OSeMOSYS reads its own default of one year. |
+
+**A build cost needs the units of the mappings file.** One unit of capacity runs
+`capacity_to_activity_unit` of activity in a year, so the MW of that unit are that activity in
+MWh over 8760 h. The conversion therefore needs the currency unit and the energy unit, or the
+capacity unit where the model states no `capacity_to_activity_unit`. A file that states none of
+them leaves `overnight_cost_per_mw` and `fom_charge_per_mw_year` out. `decisions.md` records
+each such mode as `NOT_MAPPED`, and one warning names three.
 
 `CapacityToActivityUnit` converts the capacity, because the capacity of a fuel technology is
 often in units of energy a year rather than in the capacity unit of the mappings file. A model
 that declares no `CapacityToActivityUnit` takes the canonical default of 1, so its capacity is
 the energy of a year. Each mode can run at the whole capacity of the technology, where OSeMOSYS
 shares the capacity among the modes. The annual limit of a technology of two modes holds their
-sum, so no mode states it, and the report of the parameters that no step applies names it. An extendable mode applies `CapitalCost`,
-`FixedCost`, `TotalAnnualMaxCapacityInvestment` and `TotalAnnualMaxCapacity`, so the report does
-not name them for it. `decisions.md` records an event for each value.
+sum, so no mode states it, and the report of the parameters that no step applies names it. Every
+mode applies `CapitalCost`, `FixedCost` and `OperationalLife`, and a mode that builds its
+capacity also applies `TotalAnnualMaxCapacityInvestment` and `TotalAnnualMaxCapacity`, so the
+report does not name those for it. `decisions.md` records an event for each value.
 
 ### A demand for a fuel that is not electricity
 
@@ -1047,6 +1070,11 @@ in the region of the plant, at the operations mode:
 A fuel has one location, so the producer in the region makes the fuel at the place where the
 plant takes it in. The note of each fuel term gives the number of producers that the rule chose
 from.
+
+This rule prices a Sienna plant, so a producer that cannot run prices nothing. It still travels
+as a `generator` record of the sidecar, which "The technologies" above states, so a destination
+model that reads the sidecar can build it. The two rules read the same condition and answer
+different questions.
 
 The emission rate of the plant also adds the rate of the producer: `input_activity_ratio` × the
 `emission_rate` of the producer for each unit of its fuel. A plant with carbon capture keeps a
