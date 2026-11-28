@@ -233,11 +233,10 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       type. A parameter with no member column gets one event for each region, and a row that
       names a route gets one event for its route, as the trade route of gas does: the
       translation keeps a trade route of electricity only. A residual capacity that
-      no component holds is reported too, and so is the capital cost of the gas well, which has
-      no capacity to run in the year. No plant buys gas from a well that cannot run, so its
-      variable cost is reported too, and no other variable cost is. A parameter with no year
-      column holds in every year. A reserve margin with no tag binds nothing, so no record holds
-      it.
+      no component holds is reported too. The gas well has no capacity to run in the year, and
+      the leg relays it as a producer, so its record holds its capital cost and its variable
+      cost and the report names neither. A parameter with no year column holds in every year. A
+      reserve margin with no tag binds nothing, so no record holds it.
       Given the otoole parameter "CapitalCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
         | REGION | TECHNOLOGY | YEAR | VALUE |
         | R1     | ATGASCC    | 2030 | 900   |
@@ -262,16 +261,16 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
         | R1     | R1      | ATGAS | 2030 | 1     |
       When I translate the otoole model to Sienna for the year "2030"
       Then the pipeline exit code is 0
-      And the log contains "osemosys-to-sienna: 1 technology(ies) whose capital_cost states 1 row(s) for 2030 that no step of the pipeline applies or keeps. Technologies: R1/ATGASWELL"
+      And the log does not contain "capital_cost states"
       And the log contains "osemosys-to-sienna: 1 region(s) whose reserve_margin states 1 row(s) for 2030 that no step of the pipeline applies or keeps. Regions: R1"
       And the log contains "osemosys-to-sienna: 1 region(s) whose depreciation_method states 1 row(s) for every year that no step of the pipeline applies or keeps. Regions: R1"
       And the log contains "osemosys-to-sienna: 1 route(s) whose transport_route states 1 row(s) for 2030 that no step of the pipeline applies or keeps. Routes: R1/R1/ATGAS"
       And the log contains "osemosys-to-sienna: 3 technology(ies) whose residual_capacity states 3 row(s) for 2030 that no step of the pipeline applies or keeps. Technologies: R1/ATBATT, R1/ATBIO, R1/ATSPAREGASCC"
-      And the log contains "osemosys-to-sienna: 1 technology(ies) whose variable_operation_cost states 1 row(s) for 2030 that no step of the pipeline applies or keeps. Technologies: R1/ATGASWELL"
+      And the log does not contain "variable_operation_cost states"
       And the log does not contain "fixed_cost states"
       And the log does not contain "discount_rate states"
       And the log does not contain "days_in_day_type states"
-      And the file "decisions.md" contains "`osemosys.capital_cost.R1/ATGASWELL.year 2030` = 50.0 |  |  | 1 row(s) for 2030; no step of the pipeline applies this parameter, and no record of extensions.json holds it"
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" having "overnight_cost_per_mw" close to 0.05
       And the file "decisions.md" contains "`osemosys.reserve_margin.R1.year 2030` = 1.15 |  |  | 1 row(s) for 2030; no step of the pipeline applies this parameter"
       And the file "decisions.md" contains "`osemosys.transport_route.R1/R1/ATGAS.year 2030` = 1.0 |  |  | 1 row(s) for 2030; no step of the pipeline applies this parameter"
       And the file "decisions.md" does not contain "`osemosys.capital_cost.R1/ATGASCC.year 2030` = 900.0 |  |"
@@ -375,8 +374,9 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
     it needs at no cost. The LNG terminal ATGASLNG has 2 GW, which run 8760 GWh a year. The
     pipeline DEATPIPE moves gas from DE to AT in mode 1 and back in mode 2. The refinery
     ATREFINERY turns gas and some electricity into oil. The gas plant ATGASCC burns 2 units of
-    ATGAS for each unit of electricity. ATSHUT may not run in 2030, and ATCOSTLY has no
-    capacity and a capital cost.
+    ATGAS for each unit of electricity. ATSHUT may not run in 2030. ATCOSTLY makes gas, has no
+    capacity and costs money to build, so the leg relays it as a producer that a destination
+    model must build.
 
     Background:
       Given the otoole set "FUEL" holds "ATELEC DEELEC GAS ATGAS DEGAS ATOIL"
@@ -473,13 +473,57 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       And the file "decisions.md" contains "| `osemosys.residual_capacity.R1/ATGASLNG` = 2.0<br>`osemosys.capacity_to_activity_unit.R1/ATGASLNG` = 8760.0<br>`osemosys.output_activity_ratio.R1/ATGASLNG.ATGAS at mode 1` = 1.0 | `sienna.generator.ATGASLNG.extensions.p_nom` = 2000.0 MW |"
       And the log does not contain "variable_operation_cost states"
 
-    Scenario: A fuel technology that cannot run in the year is left out and reported
+    Scenario: A producer that cannot run in the year keeps its record, so a destination model can build it
+      ATCOSTLY makes gas, has no capacity in the operations year and costs money to build, so
+      no capacity of it can run. A destination model that holds no producer of a fuel with
+      demand does not solve at all. So the record states 0 MW, states that a model may build
+      the capacity, and carries the build cost, the yearly charge and the life of the source
+      technology. One GW runs 8760 GWh a year, so 100 USD for each GW is 0.1 $/MW and 20 USD
+      for each GW a year is 0.02 $/MW/yr.
+      Given the otoole parameter "FixedCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+        | REGION | TECHNOLOGY | YEAR | VALUE |
+        | R1     | ATCOSTLY   | 2030 | 20    |
+      And the otoole parameter "OperationalLife" keyed by "REGION TECHNOLOGY" with default 1 has the rows:
+        | REGION | TECHNOLOGY | VALUE |
+        | R1     | ATCOSTLY   | 35    |
+      When I translate the otoole model to Sienna for the year "2030"
+      Then the pipeline exit code is 0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" having "bus" set to "R1/ATGAS"
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" having "p_nom" set to 0.0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" having "p_nom_extendable" set to true
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" having "overnight_cost_per_mw" close to 0.1
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" having "fom_charge_per_mw_year" close to 0.02
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" having "lifetime_years" set to 35.0
+      And the file "decisions.md" contains "`sienna.generator.ATCOSTLY.extensions.p_nom_extendable` = True"
+      And the file "decisions.md" contains "the technology has no capacity that can run in the operations year, so the record states 0 MW"
+      And the log does not contain "capital_cost states"
+      And the log does not contain "fixed_cost states"
+
+    Scenario: A producer with no capital cost states no build cost, and keeps the life of its technology
+      The gas well builds at no cost, so it states no overnight_cost_per_mw. A model that
+      states no OperationalLife leaves the field out, because OSeMOSYS reads its own default.
+      When I translate the otoole model to Sienna for the year "2030"
+      Then the pipeline exit code is 0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" without field "overnight_cost_per_mw"
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" without field "fom_charge_per_mw_year"
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" without field "lifetime_years"
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASLNG" having "overnight_cost_per_mw" close to 0.05
+
+    Scenario: A fuel technology that may not run, and a link with no capacity, are left out and reported
+      ATSHUT may not run in 2030. The refinery takes a fuel in and puts one out, so it is a
+      link and not a producer. It has no capacity in the year and a capital cost, so no
+      capacity of it can run and nothing can build it.
+      Given the otoole parameter "ResidualCapacity" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+        | REGION | TECHNOLOGY | YEAR | VALUE |
+        | R1     | ATGASCC    | 2030 | 0.5   |
+        | R1     | ATGASLNG   | 2030 | 2     |
+        | R1     | DEATPIPE   | 2030 | 1     |
       When I translate the otoole model to Sienna for the year "2030"
       Then the pipeline exit code is 0
       And the file "outputs/extensions.json" parses as JSON with no generator extension record for "ATSHUT"
-      And the file "outputs/extensions.json" parses as JSON with no generator extension record for "ATCOSTLY"
+      And the file "outputs/extensions.json" parses as JSON with no conversion extension record for "ATREFINERY"
       And the log contains "fuel technology mode(s) may not run in the operations year, so each is left out. Technologies: R1/ATSHUT"
-      And the log contains "fuel technology mode(s) have no residual capacity in the operations year, and the model builds none at no cost, so each is left out. Technologies: R1/ATCOSTLY"
+      And the log contains "fuel technology mode(s) have no residual capacity in the operations year, and the model builds none at no cost, so each is left out. Technologies: R1/ATREFINERY"
 
     Scenario: A pipeline becomes one conversion record for each mode that it runs
       Mode 1 is the operations mode, so it takes the name of the technology. The 1 GW of the
@@ -651,17 +695,17 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       And the log contains "1 technology(ies) whose total_technology_annual_activity_upper_limit states 1 row(s) for 2030 that no step of the pipeline applies or keeps. Technologies: R1/DEATPIPE"
 
     Scenario: The flows of each mode that a record holds are not reported, and those of a mode left out are
-      ATSHUT may not run and ATCOSTLY has no capacity, so each is left out, and the report
-      names their output rows only.
+      ATSHUT may not run, so it is left out and the report names its output row only.
       When I translate the otoole model to Sienna for the year "2030"
       Then the pipeline exit code is 0
-      And the log contains "2 technology(ies) whose output_activity_ratio states 2 row(s) for 2030 that no step of the pipeline applies or keeps. Technologies: R1/ATCOSTLY, R1/ATSHUT"
+      And the log contains "1 technology(ies) whose output_activity_ratio states 1 row(s) for 2030 that no step of the pipeline applies or keeps. Technologies: R1/ATSHUT"
       And the log does not contain "whose input_activity_ratio states"
 
     Scenario: A fuel technology that builds at no cost may build up to the capacity limit of the year
       The gas well may build 0.5 GW in 2030 and hold 2 GW in total, so it may hold 0.5 GW,
       which runs 4380 GWh a year, 500 MW. The well in DE costs 5 USD a year for each GW that it
-      keeps, so the model does not build it at no cost.
+      keeps, so the model does not build it at no cost. It is a producer, so the leg relays it
+      with 0 MW and the yearly charge of 0.005 $/MW/yr that its technology states.
       Given the otoole parameter "TotalAnnualMaxCapacityInvestment" keyed by "REGION TECHNOLOGY YEAR" with default -1 has the rows:
         | REGION | TECHNOLOGY | YEAR | VALUE |
         | R1     | ATGASWELL  | 2030 | 0.5   |
@@ -675,8 +719,10 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       Then the pipeline exit code is 0
       And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" having "p_nom_extendable" set to true
       And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" having "p_nom_max" close to 500.0
-      And the file "outputs/extensions.json" parses as JSON with no generator extension record for "DEGASWELL"
-      And the log contains "have no residual capacity in the operations year, and the model builds none at no cost, so each is left out. Technologies: R1/ATCOSTLY, R1/DEGASWELL"
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "DEGASWELL" having "p_nom" set to 0.0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "DEGASWELL" having "p_nom_extendable" set to true
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "DEGASWELL" having "fom_charge_per_mw_year" close to 0.005
+      And the log does not contain "have no residual capacity in the operations year"
       And the log does not contain "total_annual_max_capacity_investment states"
       And the log does not contain "total_annual_max_capacity states"
       And the file "decisions.md" contains "min(total_annual_max_capacity, residual_capacity + total_annual_max_capacity_investment)"
@@ -706,3 +752,34 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       Then the pipeline exit code is 0
       And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASLNG" having "p_nom" close to 0.2283105
       And the file "outputs/extensions.json" parses as JSON conversion extension record for "DEATPIPE" having "p_nom" close to 0.1141553
+
+  Rule: A build cost that the units of the user mappings file cannot convert reaches no record, and the report names it
+    A cost for each unit of capacity needs the currency unit and the energy or the capacity
+    unit of the model. The file below states the carrier and the location of each gas fuel and
+    no units. The gas well ATGASWELL makes gas, has no capacity in 2030 and costs money to
+    build, so the leg relays it with no build price.
+
+    Background:
+      Given the otoole set "FUEL" holds "ATELEC DEELEC GAS ATGAS"
+      And the otoole set "TECHNOLOGY" holds "ATGASWELL"
+      And the otoole set "MODE_OF_OPERATION" holds "1"
+      And the otoole parameter "SpecifiedAnnualDemand" keyed by "REGION FUEL YEAR" with default 0 has no file
+      And the otoole parameter "SpecifiedDemandProfile" keyed by "REGION FUEL TIMESLICE YEAR" with default 0 has no file
+      And the otoole parameter "AccumulatedAnnualDemand" keyed by "REGION FUEL YEAR" with default 0 has no file
+      And the otoole parameter "OutputActivityRatio" keyed by "REGION TECHNOLOGY FUEL MODE_OF_OPERATION YEAR" with default 0 has the rows:
+        | REGION | TECHNOLOGY | FUEL  | MODE_OF_OPERATION | YEAR | VALUE |
+        | R1     | ATGASWELL  | ATGAS | 1                 | 2030 | 1     |
+      And the otoole parameter "CapitalCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+        | REGION | TECHNOLOGY | YEAR | VALUE |
+        | R1     | ATGASWELL  | 2030 | 100   |
+      And a file "user_mappings.yaml" containing the lines:
+        | line                                                                                                                 |
+        | osemosys: {objects: {fuels: [{match: "^(?P<country>[A-Z]{2})GAS$", carrier: gas, location: "{country}"}]}}            |
+
+    Scenario: A relayed producer whose build cost has no unit states no build price, and one event names it
+      When I translate the otoole model to Sienna for the year "2030"
+      Then the pipeline exit code is 0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" having "p_nom_extendable" set to true
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" without field "overnight_cost_per_mw"
+      And the log contains "1 fuel technology mode(s) state a capital_cost or a fixed_cost that the units of the user mappings file cannot convert, so each builds at no stated price. Technologies: R1/ATGASWELL"
+      And the file "decisions.md" contains "extensions.json holds no build price for the technology"

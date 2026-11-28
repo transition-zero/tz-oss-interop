@@ -16,6 +16,12 @@ A technology rates its capacity in units of activity. One unit of capacity runs
 of a year. Only a canonical stage with no default converts with the capacity unit. Each mode can
 run at the whole capacity, where OSeMOSYS shares the capacity among the modes. A technology that
 the model builds at no cost in the year is extendable, up to the limit that `_free_build` gives.
+
+A producer with no capacity that can run in the year keeps its record anyway, with 0 MW and the
+flag that a destination model may build it. OSeMOSYS holds new capacity as a decision variable
+in every model, so a destination model that holds the producer and its build cost solves, and
+one that holds no producer of a fuel with demand does not solve at all. A mode that takes a
+fuel in is not a producer, so it is left out as before.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ import polars as pl
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
+from interop.plugins.shared.constants import HOURS_PER_YEAR
 from interop.plugins.shared.osemosys_canonical.constants import (
     FUEL,
     MEMBER_NAME,
@@ -39,9 +46,11 @@ from interop.plugins.shared.osemosys_sienna_constants import (
     NO_COST,
     TECHNOLOGIES_LABEL,
     ActivityParameter,
+    InvestmentParameter,
     SupplyParameter,
 )
 from interop.plugins.shared.osemosys_sienna_translations._activity import (
+    CTAU,
     enrich_capacity_to_activity,
     express_activity_mw,
 )
@@ -56,6 +65,8 @@ from interop.plugins.shared.osemosys_sienna_translations._events import osemosys
 from interop.plugins.shared.osemosys_sienna_translations._free_build import (
     BUILD_AVAILABILITY,
     BUILD_LIMIT,
+    CAPITAL_COST,
+    FIXED_COST,
     IS_FREE_TO_BUILD,
     RESIDUAL,
     enrich_free_build,
@@ -92,6 +103,7 @@ from interop.plugins.shared.osemosys_sienna_translations._technology_costs impor
 )
 from interop.plugins.shared.osemosys_sienna_translations._technology_values import RATING_RATIO
 from interop.plugins.shared.osemosys_sienna_translations._units import (
+    ModelUnits,
     express_converted,
 )
 from interop.plugins.shared.translation_runner import (
@@ -99,6 +111,7 @@ from interop.plugins.shared.translation_runner import (
     SkipReport,
     SkipRule,
     drop_skipped,
+    report_not_mapped,
 )
 
 # One row for each operating mode, in OSeMOSYS words, before any record exists.
@@ -127,6 +140,13 @@ MODE_LOWER = "mode_lower"
 MODE_UPPER = "mode_upper"
 MODE_COUNT = "mode_count"
 IS_INPUT = "is_input"
+# $/MW of the fuel that rates the mode, for one MW that the model builds and keeps.
+OVERNIGHT_COST_MW = "overnight_cost_mw"
+FOM_CHARGE_MW_YEAR = "fom_charge_mw_year"
+# yr. How many years new capacity of the technology runs.
+LIFE_YEARS = "life_years"
+# Whether the mode keeps its record although it has no capacity that can run in the year.
+IS_RELAYED = "is_relayed"
 
 # What a mode does in the network.
 SUPPLY = "supply"
@@ -142,6 +162,8 @@ _MODE_KEYS = [REGION, TECHNOLOGY, OPERATING_MODE]
 _MODE_SUFFIX = "mode"
 _PENALTY_COST = "penalty_cost"
 _PER_ACTIVITY = 1.0
+# The charge of a mode that the mappings file states no unit for, which no field holds.
+_NO_CHARGE = pl.lit(None, dtype=pl.Float64)
 _COUNTED_NOUN = "fuel technology mode(s)"
 _LISTED = SkippedNames(column=MODE_REPORT_NAME, label=TECHNOLOGIES_LABEL)
 
@@ -192,6 +214,22 @@ CLOSED_SKIP = _build_skip(
     E_MAX_MWH,
 )
 
+UNPRICED_BUILD = osemosys_skip_report(
+    component=TECHNOLOGY,
+    name_col=MODE_REPORT_NAME,
+    reason=(
+        "state a capital_cost or a fixed_cost that the units of the user mappings file cannot "
+        "convert, so each builds at no stated price"
+    ),
+    counted_noun=_COUNTED_NOUN,
+    note=(
+        "a cost for each unit of capacity needs the currency unit and the energy or the "
+        "capacity unit of the model, and the user mappings file states none of them, so "
+        "extensions.json holds no build price for the technology"
+    ),
+    listed=_LISTED,
+)
+
 _PORT = pl.struct(
     pl.col(FUEL),
     pl.col(FUEL_BUS),
@@ -213,7 +251,15 @@ def build_fuel_modes_source(
     modes = _enrich_bounds(state, operations, modes)
     modes = drop_skipped(modes, _SKIP_RULES, recorder)
     modes = _enrich_costs(state, operations, modes)
+    _report_unpriced_builds(modes, recorder)
     return modes.sort(MODE_NAME)
+
+
+def _report_unpriced_builds(modes: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """Each mode whose build cost the units of the mappings file cannot convert."""
+    is_priced = pl.col(OVERNIGHT_COST_MW).is_not_null() & pl.col(FOM_CHARGE_MW_YEAR).is_not_null()
+    has_no_cost = (pl.col(CAPITAL_COST) == NO_COST) & (pl.col(FIXED_COST) == NO_COST)
+    report_not_mapped(modes, is_priced | has_no_cost, UNPRICED_BUILD, recorder)
 
 
 def express_port(ports: str, index: int, field: str) -> pl.Expr:
@@ -320,6 +366,7 @@ def _express_rated_ratio() -> pl.Expr:
 def _enrich_capacity(state: State, operations: OperationsYear, modes: pl.DataFrame) -> pl.DataFrame:
     table = enrich_free_build(state, operations.year, modes)
     table = enrich_capacity_to_activity(state, operations.year, table)
+    table = _enrich_life(state, operations.year, table)
     table = table.with_columns(
         pl.col(BUILD_AVAILABILITY).alias(AVAILABILITY), pl.col(BUILD_LIMIT).alias(MAX_ACTIVITY_MW)
     )
@@ -327,7 +374,32 @@ def _enrich_capacity(state: State, operations: OperationsYear, modes: pl.DataFra
         express_activity_mw(table, RESIDUAL, operations.units).alias(ACTIVITY_MW),
         express_activity_mw(table, MAX_ACTIVITY_MW, operations.units).alias(MAX_ACTIVITY_MW),
         pl.col(IS_FREE_TO_BUILD).alias(IS_EXTENDABLE),
+        _express_is_relayed().alias(IS_RELAYED),
     )
+
+
+def _enrich_life(state: State, year: int, modes: pl.DataFrame) -> pl.DataFrame:
+    """How many years new capacity of the technology runs, where the model states it.
+
+    A model that states none leaves the field out, because OSeMOSYS reads its own default of
+    one year and a field of one year would claim a life that no model stated.
+    """
+    stated = (
+        read_parameter(state, InvestmentParameter.LIFETIME, year)
+        .select(*_KEYS, pl.col(VALUE_COL).cast(pl.Float64).alias(LIFE_YEARS))
+        .collect()
+    )
+    return modes.join(stated, on=_KEYS, how="left")
+
+
+def _express_is_relayed() -> pl.Expr:
+    """A producer with no capacity that can run in the year keeps its record anyway.
+
+    OSeMOSYS builds new capacity in every model, so a destination model that holds the
+    producer and its build cost solves; one that holds no producer of a fuel with demand
+    does not solve at all.
+    """
+    return (pl.col(ROLE) == SUPPLY) & ~express_has_fleet()
 
 
 # --- the annual bounds -----------------------------------------------------------------------
@@ -395,9 +467,35 @@ def _enrich_costs(state: State, operations: OperationsYear, modes: pl.DataFrame)
     costs = read_rated_costs(state, operations, rated).rename({RATED_COST_MWH: COST_MWH})
     table = modes.join(costs, on=_MODE_KEYS, how="left")
     rates = _read_rates(state, operations, table)
-    return table.join(rates, on=_MODE_KEYS, how="left").with_columns(
+    table = table.join(rates, on=_MODE_KEYS, how="left").with_columns(
         pl.col(PENALTY_MWH).fill_null(NO_COST)
     )
+    return table.with_columns(
+        _express_cost_per_mw(CAPITAL_COST, operations.units).alias(OVERNIGHT_COST_MW),
+        _express_cost_per_mw(FIXED_COST, operations.units).alias(FOM_CHARGE_MW_YEAR),
+    )
+
+
+def _express_cost_per_mw(column: str, units: ModelUnits) -> pl.Expr:
+    """$/MW of the fuel that rates the mode, from a cost for each unit of capacity.
+
+    One unit of capacity runs `capacity_to_activity_unit` of activity in a year, so the MW of
+    that unit are that activity in MWh over 8760 h. A model that states no
+    `capacity_to_activity_unit` rates its capacity in the capacity unit instead. The result is
+    null where the mappings file states no unit that the conversion needs, and
+    `_UNPRICED_BUILD` reports each such mode.
+    """
+    if units.dollars_per_currency is None:
+        return _NO_CHARGE
+    dollars = pl.col(column) * units.dollars_per_currency
+    by_activity = (
+        _NO_CHARGE
+        if units.mwh_per_energy is None
+        else dollars * HOURS_PER_YEAR / (pl.col(CTAU) * units.mwh_per_energy)
+    )
+    by_capacity = _NO_CHARGE if units.mw_per_capacity is None else dollars / units.mw_per_capacity
+    stated = pl.col(CTAU).is_not_null()
+    return pl.when(stated).then(by_activity).otherwise(by_capacity) / pl.col(RATED_RATIO)
 
 
 def _read_rates(state: State, operations: OperationsYear, modes: pl.DataFrame) -> pl.DataFrame:
@@ -444,7 +542,7 @@ _SKIP_RULES = (
         (pl.col(ROLE) != EXPORT) | (_express_fuel_count() <= MAX_EXPORT_FUELS),
         MANY_EXPORT_FUELS_SKIP,
     ),
-    SkipRule(express_has_fleet(), NO_CAPACITY_SKIP),
+    SkipRule(express_has_fleet() | pl.col(IS_RELAYED), NO_CAPACITY_SKIP),
     SkipRule(express_is_available(), NO_AVAILABILITY_SKIP),
     SkipRule(pl.col(E_MAX_MWH).is_null() | (pl.col(E_MAX_MWH) > 0), CLOSED_SKIP),
 )
