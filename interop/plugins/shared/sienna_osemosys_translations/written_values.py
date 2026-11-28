@@ -26,7 +26,11 @@ class StatedField(NamedTuple):
 
 
 class WrittenValue(NamedTuple):
-    """One value of the written model, and the Sienna field behind it."""
+    """One value of the written model, and the Sienna field behind it.
+
+    `year` is the one year that the value holds in, where the Sienna field keys it by a year.
+    A value with no year of its own holds in every year of the model.
+    """
 
     parameter: str
     keys: Mapping[str, str]
@@ -34,6 +38,7 @@ class WrittenValue(NamedTuple):
     unit: str
     source: SourceField
     derivation: str
+    year: int | None = None
 
 
 class AbsentValue(NamedTuple):
