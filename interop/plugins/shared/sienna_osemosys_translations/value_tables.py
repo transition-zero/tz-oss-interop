@@ -15,7 +15,7 @@ from collections.abc import Sequence
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.osemosys_canonical.constants import REGION, YEAR
+from interop.plugins.shared.osemosys_canonical.constants import YEAR
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.constants import NAME_SEPARATOR
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
@@ -62,8 +62,15 @@ def _list_rows(stated: Sequence[WrittenValue], years: Sequence[int]) -> Paramete
     return [
         row
         for value in stated
-        for row in build_rows_over_years(value.parameter, value.keys, value.value, years)
+        for row in build_rows_over_years(
+            value.parameter, value.keys, value.value, _list_years(value, years)
+        )
     ]
+
+
+def _list_years(value: WrittenValue, years: Sequence[int]) -> Sequence[int]:
+    """The one year that the value states, or every year of the model where it states none."""
+    return years if value.year is None else [value.year]
 
 
 def _record_values(stated: Sequence[WrittenValue], recorder: ScopedRecorder) -> None:
@@ -76,9 +83,11 @@ def _record_values(stated: Sequence[WrittenValue], recorder: ScopedRecorder) -> 
 
 
 def _build_name(value: WrittenValue) -> str:
-    """A value is named by its region and by each other key that the schema names."""
-    keys = [key for column, key in value.keys.items() if column not in (REGION, YEAR)]
-    return NAME_SEPARATOR.join([value.keys[REGION], *keys])
+    """A value is named by each key member that the schema names, and by its own year."""
+    members = [key for column, key in value.keys.items() if column != YEAR]
+    if value.year is not None:
+        members.append(str(value.year))
+    return NAME_SEPARATOR.join(members)
 
 
 def _report_absent(sources: WrittenValues, recorder: ScopedRecorder) -> None:

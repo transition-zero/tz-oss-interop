@@ -703,7 +703,62 @@ and one warning names three of them under the Sienna type that states them.
 | A line whose two buses balance in two regions | OSeMOSYS keys a technology, and each activity ratio of that technology, by one region, so such a line has no one region to run in |
 | A line that carries no power either way | A technology of no capacity moves nothing |
 
-### The conversions and the trade
+### The trade routes
+
+`sienna_to_osemosys_map_trade` runs in `sienna_to_osemosys_map_components`, after the line
+group, because a trade route is keyed by two regions and a fuel.
+
+OSeMOSYS moves a fuel from one region to another with a trade route, and no Sienna component
+holds a route. So the forward leg wrote each route as a `conversion` record of the sidecar,
+whose `bus0` and `bus1` name the region and the fuel of each end as `<region>/<fuel>`.
+
+**A `conversion` record whose two buses balance in two regions is a trade route.** A record
+whose two buses balance in one region is a technology, which the section below states. The leg
+reads the region and the fuel of each bus under the same rule as the bus group, so a bus that
+the bus group placed gives its region and its fuel and the name of the bus alone answers a bus
+that the bus group did not place.
+
+| Parameter | Value | Source |
+| --- | --- | --- |
+| `TradeRoute` (`transport_route`) | 1, in each year that the record states the route as active in | `active` |
+| `TradeLossBetweenRegions` (`line_loss`) | 1 less the share of the flow that reaches the other end, in each year | `efficiency` |
+| `ResidualTradeCapacity` (`residual_transport_capacity`) | The MW of the route that already run, in each year | `p_nom` |
+| `AvailabilityFactorTrade` (`transport_availability_factor`) | The share of its capacity that the route may use, in each year | `p_max_pu` |
+| `CapitalCostTrade` (`transport_capital_cost`) | What one MW of new capacity costs, in $/MW, in each year | `overnight_cost_per_mw` |
+| `OperationalLifeTrade` (`transport_lifetime`) | How many years the route runs, in each year | `lifetime_years` |
+| `DiscountRateTrade` (`transport_discount_rate`) | The rate that the build cost annuitises at | `discount_rate` |
+| `TotalAnnualMinCapacityFactorTrade` (`transport_total_annual_min_capacity_factor`) | The share of its capacity that the route must move, in each year | `capacity_factor_min` |
+| `TradeCapacityToActivityUnit` (`transport_capacity_to_activity_unit`) | 8760, because one MW of the capacity of the route moves the energy of a whole year | The units of the model, else `capacity_to_activity_unit` |
+| `TotalAnnualMaxTradeInvestment` (`total_annual_max_transport_investment`) | The MW that one year may add, in that year | `max_growth` |
+| `TotalTradeAnnualActivityLowerLimit` | The MWh that the route must move in one year, in that year | `e_sum_min` |
+| `TotalTradeAnnualActivityUpperLimit` | The MWh that the route may move in one year, in that year | `e_sum_max` |
+
+**A value that the record keys by its own year reaches that year alone.** The last three rows
+of the table state a value for each year, so each one gets a row in the year that it names and
+no row in another year of the model. Every other row holds in each year of the model, which is
+the rule that the generator group states.
+
+**A year that the record closes the route in gets no `TradeRoute` row.** The default of the
+parameter is 0, which closes the route, so OSeMOSYS reads a year with no row as a year that the
+route is closed in. The `active` field of a second forward run over the written model therefore
+names the open years alone, and the two models move the same energy.
+
+**Eleven of these parameters are not core OSeMOSYS v1.0.1.** `TradeRoute` is the only one that
+OSeMOSYS v1.0.1 states, and every other row of the table comes from tz-osemosys v0.4.1. The
+default run writes `TradeRoute.csv` and names each of the other eleven in a warning, as "The
+parameter set" above states. Set the sink parameter `wants_every_parameter` to write them.
+
+#### What stops a record from reaching a trade route
+
+A model's data never stops a translation, so each record below is left out and every other
+record still gives its route. `decisions.md` carries a `COMPONENT_SKIPPED` event for each one,
+and one warning names three of them.
+
+| The record | Why it is left out |
+| --- | --- |
+| A record whose two ends name two fuels | OSeMOSYS keys a trade route by one fuel, so a record that takes one fuel out of a region and puts another fuel into the next has no fuel to key a route by |
+
+### The conversions
 
 Not written yet.
 
@@ -757,6 +812,10 @@ ones that a later component group reads.
 | The `operating_modes` of a `controllable_line` record | The Sienna system holds each mode of the line that puts out electricity and takes none in as a generator of its own, so writing those modes on the line would count each one twice. "The other operating modes of the line record reach no table" above states it. |
 | The `carrier`, the `is_conversion`, the `p_nom_extendable`, the `p_min_pu` and the three `has_time_varying_` fields of a `controllable_line` record | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for; each other field is a PyPSA field of the round trip, and this leg writes a dispatch model with no build. |
 | The `overnight_cost_per_mw`, the `fom_charge_per_mw_year`, the `technical_life_years`, the `e_sum_min`, the `e_sum_max`, the `capacity_factor_min` and the growth fields of a `controllable_line` record | A line record states every field that a generator record states, and this part reads none of them. The generator group already writes each one of a generator, so a later rung can write them for a line from the same fields: about 60 lines in this leg. |
+| A Sienna line whose two buses balance in two regions | OSeMOSYS holds a flow between two regions as a trade route and not as a technology, and the trade group reads a route from a `conversion` record of the sidecar alone. A system that a tz-oss-interop OSeMOSYS run wrote states no such line, because a transport technology of OSeMOSYS runs in one region. A system from PyPSA states one for each of its lines, because a PyPSA bus name holds no region. A later rung can hand each line that the region rule drops to the trade group: about 40 lines in this leg. |
+| The `input_fuel` and the `output_fuel` of a `conversion` record of a trade route | The fuel of the route comes from the name of each bus, under the rule that the bus group states, so the two fields state the same fuel again. |
+| The `carrier`, the `marginal_cost`, the `p_nom_extendable`, the `bus2`, the `efficiency2`, the `bus3`, the `efficiency3` and the `emission_rates_t_per_mwh` of a `conversion` record of a trade route | OSeMOSYS prices no trade route, states no third and fourth end of one, and charges no emission against one. A route that states any of them states a value that OSeMOSYS has no trade parameter for. |
+| The `unit_size_mw`, the `technical_life_years`, the `fom_charge_per_mw_year`, the `retirement_year`, the `p_nom_max`, the `p_nom_min`, the `build_year`, the growth rate fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `production_share_min`, the `production_share_max` and the `operating_modes` of a `conversion` record of a trade route | OSeMOSYS states no trade parameter for any of them. A route has no mode, no unit and no production share, and the trade parameters hold no fixed cost and no horizon limit. |
 
 ## Open questions
 

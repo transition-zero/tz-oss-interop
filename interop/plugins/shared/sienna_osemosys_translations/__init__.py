@@ -48,6 +48,9 @@ from interop.plugins.shared.sienna_osemosys_translations.sets import set_derived
 from interop.plugins.shared.sienna_osemosys_translations.storages import (
     build_storage_sources,
 )
+from interop.plugins.shared.sienna_osemosys_translations.trade_routes import (
+    build_trade_route_sources,
+)
 from interop.plugins.shared.sienna_osemosys_translations.value_tables import set_value_tables
 from interop.plugins.shared.sienna_osemosys_translations.written_values import WrittenValues
 
@@ -67,6 +70,7 @@ __all__ = [
     "build_model_years",
     "build_reservoir_sources",
     "build_storage_sources",
+    "build_trade_route_sources",
     "find_series_window",
     "list_bus_members",
     "list_destination_parameter_tables",
