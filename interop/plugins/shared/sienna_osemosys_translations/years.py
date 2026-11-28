@@ -1,8 +1,11 @@
-"""Every year that a `ByYear` field of the sidecar keys.
+"""Every year that a field of the sidecar names.
 
 A Sienna system states no year. The sidecar keys a yearly value by its year, so the years of
 those keys are the years of the model. A record that holds a list of further records, such as
 the operating modes of a technology, keys yearly values too, so the walk goes into it.
+
+A nested record can also name one year as a field of its own: the limit of a constraint record
+states the year that it holds in, so that year is a year of the model too.
 """
 
 from __future__ import annotations
@@ -16,6 +19,8 @@ from interop.core.extension_records import ByYear, ExtensionRecord, FlagByYear
 from interop.core.extensions import ExtensionReader, Extensions
 
 _YEAR_KEYED = (ByYear, FlagByYear)
+# The field that a nested record names one year of its own under.
+_STATED_YEAR_FIELD = "investment_period"
 
 
 def list_sidecar_years(reader: ExtensionReader) -> list[int]:
@@ -41,8 +46,15 @@ def _get_item_model(annotation: object) -> type[ExtensionRecord]:
 def _list_record_years(record: BaseModel) -> set[int]:
     model = type(record)
     years = {year for name in _list_year_fields(model) for year in (getattr(record, name) or {})}
+    years |= _list_stated_years(record)
     held = (value for name in _list_nested_fields(model) for value in (getattr(record, name) or ()))
     return years.union(*(_list_record_years(value) for value in held))
+
+
+def _list_stated_years(record: BaseModel) -> set[int]:
+    """The one year that a record names as a field of its own, where it names one."""
+    year = getattr(record, _STATED_YEAR_FIELD, None)
+    return {year} if isinstance(year, int) else set()
 
 
 @functools.cache

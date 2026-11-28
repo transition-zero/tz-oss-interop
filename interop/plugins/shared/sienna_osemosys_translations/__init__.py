@@ -43,6 +43,9 @@ from interop.plugins.shared.sienna_osemosys_translations.generators import (
 from interop.plugins.shared.sienna_osemosys_translations.hours import build_calendar_hours
 from interop.plugins.shared.sienna_osemosys_translations.line_tables import set_line_tables
 from interop.plugins.shared.sienna_osemosys_translations.lines import build_line_sources
+from interop.plugins.shared.sienna_osemosys_translations.policies import (
+    build_policy_sources,
+)
 from interop.plugins.shared.sienna_osemosys_translations.reservoirs import (
     build_reservoir_sources,
 )
@@ -72,6 +75,7 @@ __all__ = [
     "build_generator_sources",
     "build_line_sources",
     "build_model_years",
+    "build_policy_sources",
     "build_reservoir_sources",
     "build_storage_sources",
     "build_trade_route_sources",

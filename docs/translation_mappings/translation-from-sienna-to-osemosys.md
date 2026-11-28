@@ -125,6 +125,8 @@ and `decisions.md` records the count that it gained.
 | `TECHNOLOGY` (`technology`) | `sienna_to_osemosys_relate_components` | The `technology` column of each parameter table |
 | `MODE_OF_OPERATION` (`operating_mode`) | `sienna_to_osemosys_relate_components` | The `operating_mode` column of each parameter table |
 | `STORAGE` (`storage`) | `sienna_to_osemosys_relate_components` | The `storage` column of each parameter table |
+| `EMISSION` (`pollutant`) | `sienna_to_osemosys_relate_components` | The `pollutant` column of each parameter table |
+| `REGIONGROUP` (`region_group`) | `sienna_to_osemosys_relate_components` | The `region_group` column of each parameter table |
 
 #### A bus → one region and one fuel
 
@@ -148,6 +150,10 @@ two buses merge into one balance. The `Area` of the bus reaches no OSeMOSYS set.
 The model holds the years that the `ByYear` fields of `extensions.json` name, which is every
 year that a record keys a value by. A record that holds a list of further records, such as the
 operating modes of a technology, keys years of its own, so the walk goes into it.
+
+A nested record can also name one year as a field of its own: a `limits` entry of a
+`constraint` record states the year that the limit holds in, so that year is a year of the
+model too.
 
 Where no field names a year, the model holds one year:
 
@@ -826,7 +832,125 @@ one, and one warning names three of them.
 
 ### The emission policies
 
-Not written yet.
+`sienna_to_osemosys_map_policies` runs in `sienna_to_osemosys_map_components`, after the
+conversion group, because a tag of a policy names a technology that another group wrote.
+
+An operations system has no emission limit, no renewable target and no reserve margin, so the
+forward leg wrote each one as a `constraint` record of the sidecar. The `type` of the record
+names the policy, its `limits` hold one right-hand side for each span, and its `members` name
+what the weighted sum counts.
+
+#### Which policy a record states
+
+The `type` of the record names the kind of policy, and the member classes say whether OSeMOSYS
+keys it by one region or by a region group. A record that names a member of class `region` is a
+policy of a region group, and every other record is a policy of one region. Where a kind has
+one form only, which is the reserve margin, the record takes that form whatever it names.
+
+| `type` | Names a region member | The policy |
+| --- | --- | --- |
+| `primary_energy` | no | An emission limit of one region |
+| `primary_energy` | yes | An emission limit of a region group |
+| `renewable_share` | no | A renewable target of one region |
+| `renewable_share` | yes | A renewable target of a region group |
+| `reserve_margin` | either | A reserve margin of one region |
+
+#### The region or the region group that holds the policy
+
+OSeMOSYS keys each policy by one region or by one region group, and a Sienna system states
+neither against a record. So the leg reads the key off the record:
+
+- a policy of a region group takes the part of the name of the record before its pollutant, for
+  an emission limit, and before the kind of the policy for a renewable target;
+- a renewable target and a reserve margin of one region take the part of the name before the
+  kind of the policy, and the part must name a region of the written model;
+- an emission limit of one region takes the region of its technology members, else the part of
+  the name before the pollutant, else the one region of a model that holds one region.
+
+The forward leg named an emission limit after its region only where two regions held a limit on
+that pollutant, so the name alone does not always state the region. Its members are the
+technologies of one region that emit the pollutant, which is why the members answer first.
+
+#### A policy → one limit, one membership and one tag for each member
+
+| Parameter | Value | Source |
+| --- | --- | --- |
+| `AnnualEmissionLimit` (`annual_emission_limit`) | The tonnes that the region may emit in one year | A `limits` entry of the span `year` |
+| `ModelPeriodEmissionLimit` (`model_period_emission_limit`) | The tonnes that the region may emit over the whole model period | A `limits` entry of the span `horizon` |
+| `AnnualEmissionLimitRegionGroup` (`annual_emission_limit_region_group`) | The tonnes that the region group may emit in one year | A `limits` entry of the span `year` |
+| `REMinProductionTarget` (`generation_fraction_requirement`) | The least share of the tagged production of the region, in one year | A `limits` entry of the span `year` |
+| `RegionGroupREMinProductionTarget` (`region_group_generation_fraction_requirement`) | The least share of the tagged production of the region group, in one year | A `limits` entry of the span `year` |
+| `ReserveMargin` (`reserve_margin`) | The ratio of the tagged capacity to the tagged peak demand of the region, in one year | A `limits` entry of the span `year` |
+| `RegionGroupTagRegion` (`region_group_tag_region`) | 1, in each year of the model | A `members` entry of class `region` |
+| `RETagTechnology` (`renewable_tag_technology`) | The share of the production of the technology that counts as renewable, in each year of the model | A `members` entry of class `technology` of a renewable target |
+| `RETagFuel` (`renewable_tag_fuel`) | The share of the production of the fuel that counts toward the target, in each year of the model | A `members` entry of class `fuel` of a renewable target |
+| `ReserveMarginTagTechnology` (`reserve_margin_tag_technology`) | The share of the capacity of the technology that counts toward the margin, in each year of the model | A `members` entry of class `technology` of a reserve margin |
+| `ReserveMarginTagFuel` (`reserve_margin_tag_fuel`) | The share of the demand for the fuel that needs the margin, in each year of the model | A `members` entry of class `fuel` of a reserve margin |
+
+**A limit of one year holds in the year that it names.** The `investment_period` of the entry
+names that year, and the leg writes one row in that year alone. A limit of the span `year` that
+names no year holds in each year of the model. A limit of the span `horizon` takes no year,
+because `ModelPeriodEmissionLimit` is keyed by the region and the pollutant alone.
+
+**The year of a limit is a year of the model.** The years of the model are the years that the
+sidecar names, and the `investment_period` of a limit names one, so a sidecar that holds a
+policy and nothing else still gives the model the years of its limits.
+
+**A membership and a tag hold in each year of the model.** The forward leg kept the regions of
+a region group, and the value of a tag, of the earliest year that stated one, and it reported
+each later year that disagreed. So the record states one value for the whole model, and the leg
+writes it in every year.
+
+**A tag is keyed by the region of its member, and not by the key of the policy.** A member of a
+policy of one region takes the region of that policy. A fuel member of a region group takes the
+region of its bus, which the record names as `<region>/<fuel>`, under the rule that the bus
+group states. A technology member of a region group takes the region that a parameter table of
+the written model already states for that technology.
+
+**A member that the record does not weight counts whole.** The record names such a member
+without a coefficient, so the tag takes the whole share of 1. A member of class `region` always
+takes 1, because OSeMOSYS states a membership as a flag.
+
+**The exogenous emission reaches no row.** The forward leg wrote the limit less the exogenous
+emission as one number, so no Sienna field states the exogenous emission on its own. The
+written model states no `AnnualExogenousEmission` and no `AnnualExogenousEmissionRegionGroup`,
+and OSeMOSYS reads the default of 0 for both. `decisions.md` carries one `NOT_MAPPED` event for
+each emission limit that says so.
+
+**Four of these parameters are not core OSeMOSYS v1.0.1.**
+`AnnualEmissionLimitRegionGroup`, `AnnualExogenousEmissionRegionGroup`,
+`RegionGroupREMinProductionTarget` and `RegionGroupTagRegion` come from tz-osemosys v0.4.1, so
+the default run names each of them in a warning, as "The parameter set" above states. Set the
+sink parameter `wants_every_parameter` to write them. Every other row of the table is core
+OSeMOSYS v1.0.1.
+
+**The `EMISSION` and `REGIONGROUP` members follow from the parameter tables.** The pollutant
+column of `AnnualEmissionLimit` names an `EMISSION` member, and the region group column of
+`RegionGroupTagRegion` names a `REGIONGROUP` member, so
+`sienna_to_osemosys_relate_components` derives both sets. "Who writes a set" above states the
+rule.
+
+#### What stops a record from reaching a parameter
+
+A model's data never stops a translation, so each record below is left out and every other
+record still gives its policy. `decisions.md` carries a `COMPONENT_SKIPPED` event for each one,
+and one warning names three of them.
+
+| The record | Why it is left out |
+| --- | --- |
+| A record whose `type` names none of the three policies | OSeMOSYS holds an emission limit, a renewable target and a reserve margin, and no parameter holds another weighted sum over named components |
+| An emission limit that states no `carrier_attribute` | OSeMOSYS keys an emission limit by its pollutant, so a record that names none has no `EMISSION` member to key the limit by |
+| A record whose `sense` is not the sense of its policy | OSeMOSYS holds the sum of each policy one way only: an emission limit is a ceiling, and a renewable target and a reserve margin are floors |
+| A record whose region or region group the leg cannot read | OSeMOSYS keys each policy by one region or by one region group, and neither the members of the record nor its name state one |
+
+Two further values of a record that the leg keeps reach no parameter. `decisions.md` carries one
+`NOT_MAPPED` event for each one, and one warning names three of them.
+
+| The value | Why it reaches no parameter |
+| --- | --- |
+| A `limits` entry whose span is neither `year` nor `horizon` | OSeMOSYS holds a limit of one year and a limit of the whole model period, and it holds no limit of an hour, a day, a week or a month |
+| A `members` entry whose class the policy holds no tag for | OSeMOSYS holds an emission limit over the whole region, so the technologies that such a record names reach no parameter, and a region member of a policy of one region names no region group to join |
+| A `members` entry of a region group whose region the written model does not state | OSeMOSYS keys the tag of a member by the region of that member, and no parameter table of the written model states a region for it |
 
 ## Not translated
 
@@ -883,6 +1007,10 @@ ones that a later component group reads.
 | The `unit_size_mw`, the `p_nom_max`, the `p_nom_min`, the `discount_rate`, the `technical_life_years`, the `build_year`, the `retirement_year`, the growth fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `capacity_factor_min`, the `production_share_min` and the `production_share_max` of a `conversion` record of a technology | Each one bounds or prices new capacity, or bounds the model period, and this epic writes a dispatch model over the years that the sidecar names. OSeMOSYS holds each of them, and the generator group states the parameter of each one, so a later rung can write them from the same fields: about 50 lines in this leg. |
 | The `capacity_to_activity_unit` of a `conversion` record of a technology | The units of the written model are MW and MWh, so the frame group states 8760 as the default of `CapacityToActivityUnit` and every technology takes that number. |
 | The `operating_modes` of a `conversion` record of a technology | The sidecar already holds each other mode of the technology as a record of its own, so writing them on this record would state that mode twice. "The other operating modes of the record reach no table" above states it. |
+| The `applies_to_expansion_plan` of a `constraint` record | OSeMOSYS holds every limit against the whole model, the dispatch and the build alike, so it states no flag that applies a limit to one of the two. |
+| The `unit` of a `limits` entry of a `constraint` record | Every value of a Sienna system is in tonnes or in a share of 1, and the written model states those units, so the unit of the entry states them again. |
+| The `coefficient_property` of a `members` entry of a `constraint` record | The leg reads the tag parameter from the kind of the policy and the class of the member, so the property names the same parameter again. It also lets a record that another framework wrote reach a tag, because such a record names the property of that framework. |
+| `EmissionsPenalty` (`emission_penalty`) | The forward leg added the penalty of each pollutant into the variable cost of every technology that emits it, so no Sienna field states the penalty on its own. A later rung could relay the penalty of each region and pollutant through a field of the sidecar, which is about 20 lines in each leg, and the variable cost of each technology would then hold the cost of its fuel alone. |
 
 ## Open questions
 
@@ -936,6 +1064,14 @@ energy budget.
 invented calendar has one timeslice for each distinct snapshot of the first staged Sienna
 series. A `load` record whose companion parquet states another set of snapshots therefore
 reaches the timeslices of the hours that the two have in common, and no others.
+
+**An emission limit of a model of several regions whose members name no technology.** The
+forward leg named such a record after its pollutant alone where one region held the limit, and
+its members are the technologies of that region that emit the pollutant. A record with no
+technology member therefore states no region, and the leg leaves it out and reports it. A model
+of one region is not affected, because the one region of the model answers. A later rung could
+relay the region of the limit through a field of the `constraint` record, which is about 10
+lines in each leg.
 
 **The two activity ratios of a line whose rating never binds.** The forward leg divided the
 stand-in rating of such a line by the smallest activity ratio of the line, so the two ratios
