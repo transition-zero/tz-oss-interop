@@ -39,6 +39,8 @@ VARIABLE_COST_MWH = "variable_cost_mwh"
 COST_ATTRIBUTE = "cost_attribute"
 # Per unit of a whole year. Only a technology that no Sienna component holds states one.
 AVAILABILITY = "availability"
+# Whether a model may build the capacity of the technology. Only a record states it.
+IS_BUILT = "is_built"
 
 # The field of a Sienna generator that states what one MWh of its electricity costs.
 CURVE_COST_ATTRIBUTE = (
@@ -77,6 +79,7 @@ GENERATORS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     VARIABLE_COST_MWH: pl.Float64,
     COST_ATTRIBUTE: pl.Utf8,
     AVAILABILITY: pl.Float64,
+    IS_BUILT: pl.Boolean,
     SOURCE_COMPONENT: pl.Utf8,
 }
 
@@ -86,9 +89,11 @@ NO_BASE_POWER_NOTE = (
 )
 NO_CAPACITY_NOTE = (
     "OSeMOSYS states the share of a fleet that a technology can use, so a generator record of "
-    "no p_nom has no fleet to take a share of and is left out"
+    "no p_nom and no p_nom_extendable has no fleet to take a share of and is left out"
 )
+# The megawatts that already run of a technology that a model may build, which are none.
+NO_BUILT_CAPACITY = 0.0
 # What a warning counts, and what it says a generator with no capacity did.
 GENERATOR_COUNTED_NOUN = "generator(s)"
 NO_BASE_POWER_REASON = "state no base power"
-NO_CAPACITY_REASON = "state no capacity"
+NO_CAPACITY_REASON = "state no capacity that a model holds or may build"

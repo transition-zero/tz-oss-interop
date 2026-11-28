@@ -118,9 +118,58 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | GAS        | 2020 | 100   |
 
-  Scenario: a record that states no capacity is left out
+  Scenario: a record that a model may build keeps its technology, with the cost and the life of its build
+    The forward leg relays a producer that cannot run in its own model with 0 MW and the flag
+    that a model may build it. OSeMOSYS holds new capacity as a decision variable in every
+    model, so the written technology states its build cost, its yearly charge and its life,
+    and the solve builds what the demand for its fuel needs.
+    Given the system has a generator extension record "R1/gas supply" with "bus" set to "R1/gas"
+    And the system has a generator extension record "R1/gas supply" with "p_nom" set to 0.0
+    And the system has a generator extension record "R1/gas supply" with "p_nom_extendable" set to true
+    And the system has a generator extension record "R1/gas supply" with "marginal_cost" set to 3.0
+    And the system has a generator extension record "R1/gas supply" with "overnight_cost_per_mw" set to 100000.0
+    And the system has a generator extension record "R1/gas supply" with "fom_charge_per_mw_year" set to 2000.0
+    And the system has a generator extension record "R1/gas supply" with "lifetime_years" set to 35.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 1 rows
+    And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
+      | REGION | TECHNOLOGY    | FUEL | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | R1/gas supply | gas  | 1                 | 2020 | 1     |
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY    | YEAR | VALUE |
+      | R1     | R1/gas supply | 2020 | 0     |
+    And the otoole CSV file "outputs/model/csv/CapitalCost.csv" states the values:
+      | REGION | TECHNOLOGY    | YEAR | VALUE  |
+      | R1     | R1/gas supply | 2020 | 100000 |
+    And the otoole CSV file "outputs/model/csv/FixedCost.csv" states the values:
+      | REGION | TECHNOLOGY    | YEAR | VALUE |
+      | R1     | R1/gas supply | 2020 | 2000  |
+    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" states the values:
+      | REGION | TECHNOLOGY    | VALUE |
+      | R1     | R1/gas supply | 35    |
+    And the file "outputs/model/csv/CapacityFactor.csv" does not exist
+    And the log does not contain "state no capacity"
+
+  Scenario: a record that a model may build and that states no megawatts still gives a technology
+    OSeMOSYS reads the default of 0 for ResidualCapacity, so a record that a model may build
+    and that states no megawatts has a fleet of 0.
+    Given the system has a generator extension record "R1/gas supply" with "bus" set to "R1/gas"
+    And the system has a generator extension record "R1/gas supply" with "p_nom_extendable" set to true
+    And the system has a generator extension record "R1/gas supply" with "overnight_cost_per_mw" set to 100000.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 1 rows
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY    | YEAR | VALUE |
+      | R1     | R1/gas supply | 2020 | 0     |
+    And the otoole CSV file "outputs/model/csv/CapitalCost.csv" states the values:
+      | REGION | TECHNOLOGY    | YEAR | VALUE  |
+      | R1     | R1/gas supply | 2020 | 100000 |
+
+  Scenario: a record that states no capacity and that no model may build is left out
     OSeMOSYS states the share of a fleet that a technology can use, so a record of no
-    megawatts has no fleet to take a share of.
+    megawatts has no fleet to take a share of, and no model may build it one.
     Given the system has a generator extension record "R1/gas supply" with "bus" set to "R1/gas"
     And the system has a generator extension record "R1/gas supply" with "p_nom" set to 500.0
     And the system has a generator extension record "R1/coal supply" with "bus" set to "R1/coal"

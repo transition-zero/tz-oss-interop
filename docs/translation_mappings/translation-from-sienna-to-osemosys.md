@@ -428,6 +428,20 @@ that no Sienna field holds, and it states no `bus`, so it gives no second techno
 | `VariableCost` (`variable_operation_cost`) | What one MWh of the fuel costs, in $/MWh, in each year | `generator.marginal_cost` |
 | `AvailabilityFactor` (`availability_factor`) | The share of the energy of a year that the technology can make, in each year | `generator.p_max_pu` |
 
+**A record that a model may build keeps its technology although it states no megawatts.** The
+forward leg relays a producer that cannot run in its own model: the record states `p_nom` 0 and
+`p_nom_extendable` true, and it carries the build cost, the yearly charge and the life of the
+source technology. OSeMOSYS holds new capacity as a decision variable in every model, one year
+included, so the written technology builds what the demand for its fuel needs, at the price that
+the source model stated. A record that states neither `p_nom` nor `p_nom_extendable` is still
+left out. A record that a model may build and that states no `p_nom` has a fleet of 0.
+
+`CapacityFactor` is megawatts over the fleet of the technology, so a technology of no fleet has
+no share and gets no row. `AvailabilityFactor` alone then bounds what the built capacity makes.
+
+`TotalAnnualMaxCapacity` and `TotalAnnualMaxCapacityInvestment` have no rule yet, so the written
+model builds that capacity without the limit that `generator.p_nom_max` states.
+
 The region and the fuel of such a technology come from the bus of its record, under the same
 rule as the bus group. The record names the bus, so a bus that the bus group placed gives its
 region and its fuel, and the name of the bus alone answers a bus that the bus group did not
@@ -460,7 +474,7 @@ states them.
 | --- | --- |
 | A generator whose `power_units` is not `NATURAL_UNITS` | Its megawatts are a share of a base power, so reading them as megawatts would write a number nobody meant |
 | A generator of no base power | OSeMOSYS states the share of a fleet that a technology can use, and a generator of no fleet has no share to state |
-| A `generator` record of no `p_nom` | The same reason, because the megawatts of the fuel that already run are the fleet of such a technology |
+| A `generator` record of no `p_nom` and no `p_nom_extendable` | The same reason, because the megawatts of the fuel that already run are the fleet of such a technology, and no model may build it one |
 
 ### The storages
 
