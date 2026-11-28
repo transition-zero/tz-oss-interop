@@ -758,9 +758,71 @@ and one warning names three of them.
 | --- | --- |
 | A record whose two ends name two fuels | OSeMOSYS keys a trade route by one fuel, so a record that takes one fuel out of a region and puts another fuel into the next has no fuel to key a route by |
 
-### The conversions
+### The conversions and the exports
 
-Not written yet.
+`sienna_to_osemosys_map_conversions` runs in `sienna_to_osemosys_map_components`, after the
+trade group, because a technology is keyed by a region.
+
+Sienna holds electricity only, so a technology that moves or converts another fuel, and a
+technology that takes energy out of the model, have no Sienna component. Each one travels as a
+`conversion` record of the sidecar, which states the bus of the fuel that it takes in, the bus
+of each fuel that it puts out and the share of the first that reaches each of the others.
+
+**A `conversion` record whose two buses balance in one region is a technology.** A record whose
+two buses balance in two regions is a trade route, which the section above states. A record
+that states no `bus1` takes its fuel out of the model, so its technology takes one fuel in and
+puts nothing out.
+
+#### The input ratio of the fuel that rates the record is 1
+
+A record states each of its values for one megawatt hour of the fuel that it takes in at
+`bus0`: its `p_nom` is the megawatts that go in, its `efficiency` is the megawatt hours that
+reach `bus1` for each one, and its `marginal_cost` and its emission rates are both for one
+megawatt hour that goes in.
+
+So the leg writes the `InputActivityRatio` of that fuel as 1. One unit of the activity of the
+written technology is then one megawatt hour of the fuel that goes in, and every other value is
+the value that the record states.
+
+| Parameter | Value | Source |
+| --- | --- | --- |
+| `InputActivityRatio` (`input_activity_ratio`) | 1, for the fuel of `bus0`, at the held mode | The rule above |
+| `OutputActivityRatio` (`output_activity_ratio`) | The share of the fuel that goes in that reaches `bus1`, for the fuel of that bus | `efficiency` |
+| `OutputActivityRatio`, `InputActivityRatio` | The share of `bus2` and of `bus3`: a share above 0 is a fuel that goes out, and a share below 0 is a fuel that goes in | `efficiency2`, `efficiency3` |
+| `ResidualCapacity` (`residual_capacity`) | The MW of the fuel that goes in that already run, in each year | `p_nom` |
+| `AvailabilityFactor` (`availability_factor`) | The share of the energy of a year that the technology can make, in each year | `p_max_pu` |
+| `VariableCost` (`variable_operation_cost`) | What one MWh of the fuel that goes in costs, in $/MWh, at the held mode, in each year | `marginal_cost` |
+| `EmissionActivityRatio` (`emission_rate`) | The tonnes of each pollutant for one MWh of the fuel that goes in, at the held mode, in each year | `emission_rates_t_per_mwh` |
+| `CapitalCost` (`capital_cost`) | What one MW of new capacity costs, in $/MW, in each year | `overnight_cost_per_mw` |
+| `FixedCost` (`fixed_cost`) | The yearly charge on one MW of capacity, in each year | `fom_charge_per_mw_year` |
+| `OperationalLife` (`lifetime`) | How many years the technology runs | `lifetime_years` |
+| `TotalTechnologyAnnualActivityLowerLimit`, `UpperLimit` | The MWh that the technology must and may make in one year, in that year | `e_sum_min`, `e_sum_max` |
+
+The region and the fuel of each bus come from the name of the bus, under the same rule as the
+bus group. Every row takes the region of `bus0`, because OSeMOSYS keys an activity ratio by the
+region of the technology that states it.
+
+**A value that holds in every year, and a value of one year.** The last row of the table states
+a value for each year, so each one gets a row in the year that it names. Every other row holds
+in each year of the model, which is the rule that the generator group states.
+
+#### The other operating modes of the record reach no table
+
+A record of a fuel that is not electricity travels once for each mode of its technology that
+has a flow, and the forward leg names each mode after the first `<name>/mode<mode>`. So the
+sidecar already holds each other mode as a record of its own, and the `operating_modes` of a
+record state a mode that the written model holds twice. The leg records one `NOT_MAPPED` event
+for each record that states one, with one warning naming three records.
+
+#### What stops a record from reaching a technology
+
+A model's data never stops a translation, so each record below is left out and every other
+record still gives its technology. `decisions.md` carries a `COMPONENT_SKIPPED` event for each
+one, and one warning names three of them.
+
+| The record | Why it is left out |
+| --- | --- |
+| A record that states no `bus0` | A record states each of its values for one MWh of the fuel that it takes in at `bus0`, so there is no fuel to rate the technology on |
 
 ### The emission policies
 
@@ -816,6 +878,11 @@ ones that a later component group reads.
 | The `input_fuel` and the `output_fuel` of a `conversion` record of a trade route | The fuel of the route comes from the name of each bus, under the rule that the bus group states, so the two fields state the same fuel again. |
 | The `carrier`, the `marginal_cost`, the `p_nom_extendable`, the `bus2`, the `efficiency2`, the `bus3`, the `efficiency3` and the `emission_rates_t_per_mwh` of a `conversion` record of a trade route | OSeMOSYS prices no trade route, states no third and fourth end of one, and charges no emission against one. A route that states any of them states a value that OSeMOSYS has no trade parameter for. |
 | The `unit_size_mw`, the `technical_life_years`, the `fom_charge_per_mw_year`, the `retirement_year`, the `p_nom_max`, the `p_nom_min`, the `build_year`, the growth rate fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `production_share_min`, the `production_share_max` and the `operating_modes` of a `conversion` record of a trade route | OSeMOSYS states no trade parameter for any of them. A route has no mode, no unit and no production share, and the trade parameters hold no fixed cost and no horizon limit. |
+| The `input_fuel` and the `output_fuel` of a `conversion` record of a technology | The fuel of each end comes from the name of its bus, under the rule that the bus group states, so the two fields state the same fuels again. |
+| The `carrier` and the `p_nom_extendable` of a `conversion` record of a technology | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for, and this leg writes a dispatch model with no build. |
+| The `unit_size_mw`, the `p_nom_max`, the `p_nom_min`, the `discount_rate`, the `technical_life_years`, the `build_year`, the `retirement_year`, the growth fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `capacity_factor_min`, the `production_share_min` and the `production_share_max` of a `conversion` record of a technology | Each one bounds or prices new capacity, or bounds the model period, and this epic writes a dispatch model over the years that the sidecar names. OSeMOSYS holds each of them, and the generator group states the parameter of each one, so a later rung can write them from the same fields: about 50 lines in this leg. |
+| The `capacity_to_activity_unit` of a `conversion` record of a technology | The units of the written model are MW and MWh, so the frame group states 8760 as the default of `CapacityToActivityUnit` and every technology takes that number. |
+| The `operating_modes` of a `conversion` record of a technology | The sidecar already holds each other mode of the technology as a record of its own, so writing them on this record would state that mode twice. "The other operating modes of the record reach no table" above states it. |
 
 ## Open questions
 
