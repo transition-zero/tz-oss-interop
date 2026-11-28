@@ -19,6 +19,7 @@ from interop.plugins.shared.sienna_osemosys_translations import (
 )
 from interop.plugins.steps.sienna_to_osemosys.map_buses import map_buses
 from interop.plugins.steps.sienna_to_osemosys.map_calendar import map_calendar
+from interop.plugins.steps.sienna_to_osemosys.map_conversions import map_conversions
 from interop.plugins.steps.sienna_to_osemosys.map_demands import map_demands
 from interop.plugins.steps.sienna_to_osemosys.map_generators import map_generators
 from interop.plugins.steps.sienna_to_osemosys.map_lines import map_lines
@@ -34,6 +35,7 @@ _MAP_STORAGES = "sienna_to_osemosys_map_storages"
 _MAP_RESERVOIRS = "sienna_to_osemosys_map_reservoirs"
 _MAP_LINES = "sienna_to_osemosys_map_lines"
 _MAP_TRADE = "sienna_to_osemosys_map_trade"
+_MAP_CONVERSIONS = "sienna_to_osemosys_map_conversions"
 _MAP_FRAME = "sienna_to_osemosys_map_frame"
 
 
@@ -58,6 +60,7 @@ class SiennaToOsemosysMapComponents(TranslationStep):
         map_reservoirs(state, self._scoped(_MAP_RESERVOIRS), generators, mapped.years)
         map_lines(state, self._scoped(_MAP_LINES), reader, hours, mapped.years)
         map_trade(state, self._scoped(_MAP_TRADE), reader, mapped.years)
+        map_conversions(state, self._scoped(_MAP_CONVERSIONS), reader, mapped.years)
         return state
 
     def _map_frame(self, state: State) -> None:

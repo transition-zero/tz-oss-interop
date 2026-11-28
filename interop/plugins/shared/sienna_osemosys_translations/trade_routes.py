@@ -195,11 +195,11 @@ def _list_routes(
     state: State, records: ExtensionLookup[ConversionExtension], recorder: ScopedRecorder
 ) -> list[RouteRow]:
     """Each record whose two buses balance in two regions, keyed by the fuel that it moves."""
-    placed = _build_members_by_bus(find_bus_members(state))
+    placed = build_bus_members_by_name(find_bus_members(state))
     held = [
         records.get_fields(record.name, ROUTE_MAPPED_FIELDS)
         for record in records.list_records()
-        if _is_route(record, placed)
+        if is_trade_route(record, placed)
     ]
     table = pl.DataFrame([_build_row(record, placed) for record in held], schema=ROUTES_SCHEMA)
     kept = drop_skipped(table, [_build_fuel_rule()], recorder)
@@ -213,7 +213,7 @@ def _list_routes(
     ]
 
 
-def _build_members_by_bus(members: pl.DataFrame | None) -> dict[str, BusMembers]:
+def build_bus_members_by_name(members: pl.DataFrame | None) -> dict[str, BusMembers]:
     """The region and the fuel of each bus that the bus group placed."""
     if members is None:
         return {}
@@ -225,21 +225,23 @@ def _build_members_by_bus(members: pl.DataFrame | None) -> dict[str, BusMembers]
     }
 
 
-def _is_route(record: ConversionExtension, placed: Mapping[str, BusMembers]) -> bool:
+def is_trade_route(record: ConversionExtension, placed: Mapping[str, BusMembers]) -> bool:
     """Whether the two buses of the record balance in two regions, which a route joins."""
     if record.bus0 is None or record.bus1 is None:
         return False
-    return _read_bus(record.bus0, placed).region != _read_bus(record.bus1, placed).region
+    return (
+        read_record_bus(record.bus0, placed).region != read_record_bus(record.bus1, placed).region
+    )
 
 
-def _read_bus(bus: str, placed: Mapping[str, BusMembers]) -> BusMembers:
+def read_record_bus(bus: str, placed: Mapping[str, BusMembers]) -> BusMembers:
     """The bus group's own reading of the bus, or the same rule over the name alone."""
     return placed.get(bus) or build_bus_members(bus)
 
 
 def _build_row(record: ConversionExtension, placed: Mapping[str, BusMembers]) -> dict[str, Any]:
-    start = _read_bus(str(record.bus0), placed)
-    end = _read_bus(str(record.bus1), placed)
+    start = read_record_bus(str(record.bus0), placed)
+    end = read_record_bus(str(record.bus1), placed)
     return {
         ROUTE_NAME: record.name,
         START_REGION: start.region,
