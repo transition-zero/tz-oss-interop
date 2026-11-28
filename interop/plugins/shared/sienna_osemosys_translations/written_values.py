@@ -1,0 +1,51 @@
+"""One value of the written model, and one value that no field of the Sienna system states.
+
+A component group reads its Sienna components and gives back the values that they state. Each
+value names the canonical parameter that holds it and the key columns that name it, so one
+writer serves every parameter of every group. `value_tables.py` holds that writer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from interop.ports.outbound.reporting import SourceField
+
+# The name of the first operating mode of a model, which OSeMOSYS numbers from 1.
+FIRST_MODE = "1"
+
+
+class StatedField(NamedTuple):
+    """The Sienna field behind one written value: its name, its value and its unit."""
+
+    attribute: str
+    value: float | None
+    unit: str
+
+
+class WrittenValue(NamedTuple):
+    """One value of the written model, and the Sienna field behind it."""
+
+    parameter: str
+    keys: Mapping[str, str]
+    value: float
+    unit: str
+    source: SourceField
+    derivation: str
+
+
+class AbsentValue(NamedTuple):
+    """One value that no field of the Sienna system states, so the model takes the default."""
+
+    source: SourceField
+    note: str
+
+
+@dataclass(frozen=True)
+class WrittenValues:
+    """Each value that the components of one group state, and each value that none states."""
+
+    values: tuple[WrittenValue, ...]
+    absent: tuple[AbsentValue, ...]

@@ -43,13 +43,11 @@ from interop.plugins.shared.sienna_osemosys_translations.reservoirs import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import find_series_window
 from interop.plugins.shared.sienna_osemosys_translations.sets import set_derived_set_tables
-from interop.plugins.shared.sienna_osemosys_translations.storage_tables import (
-    set_storage_tables,
-)
 from interop.plugins.shared.sienna_osemosys_translations.storages import (
-    StorageSources,
     build_storage_sources,
 )
+from interop.plugins.shared.sienna_osemosys_translations.value_tables import set_value_tables
+from interop.plugins.shared.sienna_osemosys_translations.written_values import WrittenValues
 
 __all__ = [
     "BUS_MEMBERS_TABLE",
@@ -57,7 +55,7 @@ __all__ = [
     "Calendar",
     "DemandSources",
     "GeneratorSources",
-    "StorageSources",
+    "WrittenValues",
     "build_bus_members",
     "build_calendar",
     "build_calendar_hours",
@@ -76,7 +74,7 @@ __all__ = [
     "set_derived_set_tables",
     "set_generator_tables",
     "set_generator_value_tables",
-    "set_storage_tables",
+    "set_value_tables",
     "set_frame_parameters",
     "set_parameter_table",
     "set_set_table",

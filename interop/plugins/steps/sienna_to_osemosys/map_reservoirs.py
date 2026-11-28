@@ -15,7 +15,7 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.sienna_osemosys_translations import (
     GeneratorSources,
     build_reservoir_sources,
-    set_storage_tables,
+    set_value_tables,
 )
 
 
@@ -27,4 +27,4 @@ def map_reservoirs(
 ) -> None:
     """Write the energy of each reservoir of the system and the links that move it."""
     sources = build_reservoir_sources(state, generators, recorder)
-    set_storage_tables(state, sources, years, recorder)
+    set_value_tables(state, sources, years, recorder)
