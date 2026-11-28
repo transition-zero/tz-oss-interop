@@ -608,7 +608,102 @@ one, and one warning names three of them.
 | A reservoir that feeds no `HydroTurbine` that reached a technology | The bus of such a turbine is what states the region of the storage, so the reservoir has no region and nothing that spends its energy |
 | A reservoir whose turbines name more than one region | OSeMOSYS keys a storage by one region |
 
-### The lines, the conversions and the trade
+### The lines
+
+`sienna_to_osemosys_map_lines` runs in `sienna_to_osemosys_map_components`, after the reservoir
+group, because a line is keyed by a region and its hourly share by a timeslice.
+
+Each Sienna line becomes one OSeMOSYS technology that takes the fuel of its first bus in and
+puts the fuel of its second bus out. The `Line` and the `TwoTerminalGenericHVDCLine` of the
+system both become technologies, because each one carries electricity between two buses. The
+staged lines table also holds a `MonitoredLine`, which the leg reads as a `Line`; SiennaSchemas
+0.2 states no such type, so no input document of this leg holds one.
+
+#### One mode for each direction
+
+OSeMOSYS states the flow of a technology at one operating mode, and a mode takes one fuel in
+and puts another fuel out. A line that carries power both ways therefore gets two modes: the
+direction forward, from the first bus to the second, and the direction back.
+
+The mode of the direction forward is the held mode, which "The held mode and the other modes"
+above states the rule for. The mode of the direction back takes the first mode name, counting
+from 1, that neither the held mode nor an `operating_modes` entry of the line record claims. A
+line that carries nothing back gets no second mode.
+
+#### The two directions share one capacity
+
+OSeMOSYS gives one capacity to the whole technology and shares it among its modes, and Sienna
+states the megawatts of each direction on its own. So `ResidualCapacity` is the megawatts that
+the larger direction carries, and the `InputActivityRatio` of each mode is the share of that
+capacity that its own direction carries. One unit of the activity of the larger direction is
+then one megawatt hour of the fuel that the line takes in.
+
+The megawatts of each direction come from the Sienna type:
+
+| Sienna type | The megawatts of the direction forward and of the direction back |
+| --- | --- |
+| `Line` | `rating` x `base_power`, each way, because a Line carries its rating both ways |
+| `TwoTerminalGenericHVDCLine` | `operational_flow_limit.from_to_max` and `.to_from_max`, each capped by the smallest of `rating`, `rating_from` and `rating_to`. A line that states no `operational_flow_limit` carries that cap each way. |
+
+#### The loss is the quotient of the two activity ratios
+
+The forward leg wrote the loss of the line as 1 less the output ratio over the input ratio of
+its mode. So the `OutputActivityRatio` of each mode is the `InputActivityRatio` of that mode
+times 1 less the loss, and a second forward run over the written model gives the loss of the
+input system. A `Line` states no loss curve, so each of its modes puts out what it takes in.
+
+| Parameter | Value | Source |
+| --- | --- | --- |
+| `ResidualCapacity` (`residual_capacity`) | The megawatts that the larger direction carries / the share of its capacity that the line may use, in each year | The table above, and `p_max_pu` of the record |
+| `InputActivityRatio` (`input_activity_ratio`) | The megawatts of one direction / the megawatts of the larger direction, for the fuel that the direction takes in, at its own mode | The table above |
+| `OutputActivityRatio` (`output_activity_ratio`) | That ratio x 1 less the loss of the line, for the fuel that the direction puts out, at its own mode | `loss.value_curve.function_data.proportional_term` |
+| `AvailabilityFactor` (`availability_factor`) | The share of its capacity that the line may use, in each year | `p_max_pu` of the record |
+| `VariableCost` (`variable_operation_cost`) | What one MWh that the line sends costs, in $/MWh, at the held mode, in each year | `marginal_cost` of the record |
+| `CapacityFactor` (`capacity_factor`) | The share of its capacity that the line may use in the hour of the timeslice | The `p_max_pu` column of the companion parquet that `p_max_pu_series` of the record names |
+
+**Sienna holds the capacity of the line and its availability in one number.** The forward leg
+wrote `operational_flow_limit.from_to_max` as the capacity times the `AvailabilityFactor` of
+the year, and it kept that factor in the `p_max_pu` of the line record. So the leg divides the
+megawatts of the larger direction by that share and writes the share as `AvailabilityFactor`. A
+line whose record states no `p_max_pu` keeps the megawatts that it states, and
+`AvailabilityFactor` takes its default of 1.
+
+**A line whose record states `has_stand_in_limit` gets no `ResidualCapacity` row.** The source
+model stated no binding limit for such a line, so the forward leg gave it a finite rating that
+never binds. With no `ResidualCapacity` row, and with `CapitalCost` and `FixedCost` at their
+default of 0 and both capacity limits at their default of -1, OSeMOSYS builds whatever the flow
+of the line needs at no cost. That is the capacity that the source model stated.
+`decisions.md` carries a `NOT_MAPPED` event against the line, and one warning names three
+lines. The activity ratios of such a line are written as they stand, so its loss survives.
+
+**A share of 1 gets no `CapacityFactor` row**, which is the rule that the generator group
+states.
+
+#### The other operating modes of the line record reach no table
+
+The record of a line holds each mode of the technology that the Sienna line does not run, with
+the flows of that mode in full. The forward leg wrote each such mode that puts out electricity
+and takes none in as a `ThermalStandard` of its own, named `<line>/import/<mode>`, and the
+generator group already writes that component as a technology. So writing the
+`operating_modes` of the record on the line would count that mode twice.
+
+The leg therefore reads the two directions of the line from the line itself, and records one
+`NOT_MAPPED` event for each line whose record states a mode of its own, with one warning naming
+three lines. The cost and the bounds of such a mode are left out with it.
+
+#### What stops a line from reaching a technology
+
+A model's data never stops a translation, so each line below is left out and every other line
+still gives its technology. `decisions.md` carries a `COMPONENT_SKIPPED` event for each one,
+and one warning names three of them under the Sienna type that states them.
+
+| The line | Why it is left out |
+| --- | --- |
+| A `Line` whose `power_units` is not `COMPONENT_BASE` | The rating of a `Line` is a share of its own base power, so reading the rating of a line on another basis as megawatts would write a number nobody meant |
+| A line whose two buses balance in two regions | OSeMOSYS keys a technology, and each activity ratio of that technology, by one region, so such a line has no one region to run in |
+| A line that carries no power either way | A technology of no capacity moves nothing |
+
+### The conversions and the trade
 
 Not written yet.
 
@@ -652,6 +747,16 @@ ones that a later component group reads.
 | The `available`, the `intake_elevation`, the `head_to_volume_factor` and the `upstream_reservoirs` of a reservoir | OSeMOSYS holds no cascade and no water, so a chain of reservoirs reaches one storage for each reservoir and no flow between them. |
 | The `operation_cost` of a reservoir | OSeMOSYS prices the activity of a technology and the capacity of a storage, and it prices neither a level shortage, nor a level surplus, nor spillage. |
 | The `efficiency`, the `conversion_factor`, the `outflow_limits`, the `travel_time` and the `powerhouse_elevation` of a `HydroTurbine` | The level of an energy reservoir is already the energy that its turbines can deliver, so the storage link of a turbine is 1 and its efficiency has no part in it. OSeMOSYS holds no water and no travel time. |
+| The `r`, the `x`, the `b`, the `g`, the `angle_limits` and the `parameter_units` of a `Line` | OSeMOSYS holds no electrical network, so a written model is a transport model with no impedance. |
+| The `rating_b` and the `rating_c` of a `Line` | Nothing applies the emergency ratings of a line, so the written model holds the normal rating only. |
+| The `available` of a line | OSeMOSYS states no availability of a technology, so the leg writes the technology of every line. |
+| The `active_power_flow` and the `reactive_power_flow` of a line | Each one is a solved flow and not an input of the model. |
+| The `reactive_power_limits_from` and the `reactive_power_limits_to` of a `TwoTerminalGenericHVDCLine` | OSeMOSYS holds no reactive power. |
+| The `from_to_min` and the `to_from_min` of an `operational_flow_limit` | OSeMOSYS states no lowest flow that a technology must carry in one hour. `TechnologyActivityByModeLowerLimit` bounds the energy of a whole year and not the power of an hour. |
+| The `constant_term` of the loss curve of a line | OSeMOSYS states the loss of a technology as the quotient of two activity ratios, which is a share of the flow and not a fixed number of megawatts. `decisions.md` carries one `NOT_MAPPED` event for each line that loses a fixed number of megawatts, and one warning names three of them. |
+| The `operating_modes` of a `controllable_line` record | The Sienna system holds each mode of the line that puts out electricity and takes none in as a generator of its own, so writing those modes on the line would count each one twice. "The other operating modes of the line record reach no table" above states it. |
+| The `carrier`, the `is_conversion`, the `p_nom_extendable`, the `p_min_pu` and the three `has_time_varying_` fields of a `controllable_line` record | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for; each other field is a PyPSA field of the round trip, and this leg writes a dispatch model with no build. |
+| The `overnight_cost_per_mw`, the `fom_charge_per_mw_year`, the `technical_life_years`, the `e_sum_min`, the `e_sum_max`, the `capacity_factor_min` and the growth fields of a `controllable_line` record | A line record states every field that a generator record states, and this part reads none of them. The generator group already writes each one of a generator, so a later rung can write them for a line from the same fields: about 60 lines in this leg. |
 
 ## Open questions
 
@@ -705,3 +810,8 @@ energy budget.
 invented calendar has one timeslice for each distinct snapshot of the first staged Sienna
 series. A `load` record whose companion parquet states another set of snapshots therefore
 reaches the timeslices of the hours that the two have in common, and no others.
+
+**The two activity ratios of a line whose rating never binds.** The forward leg divided the
+stand-in rating of such a line by the smallest activity ratio of the line, so the two ratios
+that this leg writes are the quotient that the forward leg left and not the publisher's own.
+The loss of the line, which is the quotient of the two ratios, still comes back exactly.

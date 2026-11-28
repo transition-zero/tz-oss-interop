@@ -584,6 +584,31 @@ def given_hvdc_line_converter_ratings(
     sienna_system_builder.set_link_converter_ratings(name, rating_from, rating_to)
 
 
+@given(
+    parsers.parse(
+        'the HVDC line "{name}" carries {from_to_max:g} MW forward and {to_from_max:g} MW back'
+    )
+)
+def given_hvdc_line_flow_limit(
+    sienna_system_builder: SiennaSystemBuilder, name: str, from_to_max: float, to_from_max: float
+) -> None:
+    sienna_system_builder.set_link_flow_limit(name, from_to_max, to_from_max)
+
+
+@given(parsers.parse('the HVDC line "{name}" has a p_max_pu series {series}'))
+def given_hvdc_line_p_max_pu_series(
+    sienna_system_builder: SiennaSystemBuilder, name: str, series: str
+) -> None:
+    """The share of its capacity that the line may use in each hour, in its companion
+    parquet."""
+    sienna_system_builder.add_companion_series(
+        "TwoTerminalGenericHVDCLine",
+        name,
+        "p_max_pu_series",
+        [float(value) for value in series.split()],
+    )
+
+
 @given(parsers.parse('the HVDC line "{name}" has a constant loss of {megawatts:g} MW'))
 def given_hvdc_line_constant_loss(
     sienna_system_builder: SiennaSystemBuilder, name: str, megawatts: float
