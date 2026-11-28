@@ -350,6 +350,15 @@ def assert_otoole_config_parameter(path: str, name: str, indices: str, expected:
     )
 
 
+@then(parsers.parse('the otoole config "{path}" declares {count:d} parameters'))
+def assert_otoole_config_parameter_count(path: str, count: int) -> None:
+    entries = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    declared = [name for name, entry in entries.items() if entry[_CONFIG_TYPE_KEY] == _PARAM_TYPE]
+    assert len(declared) == count, (
+        f"expected {count} parameters in {path}, got {len(declared)}: {sorted(declared)}"
+    )
+
+
 @then(parsers.parse('the otoole config "{path}" declares the set "{name}"'))
 def assert_otoole_config_set(path: str, name: str) -> None:
     entry = _read_config_entry(Path(path), name)
