@@ -788,6 +788,13 @@ class SiennaSystemBuilder:
         link["rating_from"] = rating_from
         link["rating_to"] = rating_to
 
+    def set_link_flow_limit(self, name: str, from_to_max: float, to_from_max: float) -> None:
+        """The megawatts that an HVDC line carries each way, which the add call sets to 0 back."""
+        self._check_not_saved(f"operational flow limit for HVDC line {name!r}")
+        limit = self._link_by_name(name)["operational_flow_limit"]
+        limit["from_to_max"] = from_to_max
+        limit["to_from_max"] = to_from_max
+
     def set_link_constant_loss(self, name: str, megawatts: float) -> None:
         self._check_not_saved(f"constant loss for HVDC line {name!r}")
         self._link_by_name(name)["loss"]["value_curve"]["function_data"]["constant_term"] = (

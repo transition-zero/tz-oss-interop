@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from interop.core.extensions import GeneratorExtension, OperatingMode
+from interop.core.extensions import ActivityExtension, OperatingMode
 
 # The record field that the modes of a technology come from.
 MODE_MAPPED_FIELDS = ("operating_modes",)
@@ -19,7 +19,7 @@ MODE_MAPPED_FIELDS = ("operating_modes",)
 FIRST_MODE_NUMBER = 1
 
 
-def list_mode_records(record: GeneratorExtension) -> list[OperatingMode]:
+def list_mode_records(record: ActivityExtension) -> list[OperatingMode]:
     """Each mode that the sidecar states for the technology of one record."""
     return list(record.operating_modes or [])
 
@@ -33,10 +33,11 @@ def build_held_mode(modes: Sequence[OperatingMode]) -> str:
     for mode in modes:
         if mode.input_ratios is None and mode.output_ratios is None:
             return mode.mode
-    return _build_unclaimed_mode({mode.mode for mode in modes})
+    return build_unclaimed_mode({mode.mode for mode in modes})
 
 
-def _build_unclaimed_mode(claimed: set[str]) -> str:
+def build_unclaimed_mode(claimed: set[str]) -> str:
+    """The first mode name, counting from 1, that no name in `claimed` holds."""
     number = FIRST_MODE_NUMBER
     while str(number) in claimed:
         number += 1
