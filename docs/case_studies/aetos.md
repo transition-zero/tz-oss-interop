@@ -807,6 +807,247 @@ These causes remain:
 We did not measure the cause of the storage output, or of the low output of `oil-steam` and
 `other-gas`.
 
+## Write the Sienna system back as an OSeMOSYS model
+
+The `sienna-to-osemosys-csv` pipeline reads a Sienna system and its `extensions.json` sidecar
+and writes an otoole CSV model again. This section writes the system of
+[Translate the model into a Sienna system](#translate-the-model-into-a-sienna-system) back, reads
+the written model with `stage_osemosys_csv`, and gives the difference of each parameter against
+the AETOS input.
+
+We did the runs of this section on 2026-11-28, on the branch `issue-196-aetos-round-trip` of
+tz-oss-interop. They read the three files of `outputs/operations/`. Get the AETOS input as
+[Get the input](#get-the-input) says, and make the project and the mappings file as
+[The mappings file](#the-mappings-file) says.
+
+### Write the model
+
+Do this command in the `aetos` directory:
+
+```bash
+INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemosys-csv \
+  --override 'source.system_json_path=outputs/operations/system.json' \
+  --override 'source.time_series_h5_path=outputs/operations/system_time_series_storage.h5' \
+  --override 'source.extensions_json_path=outputs/operations/extensions.json' \
+  --override 'sink[0].output_config_path=outputs/round_trip/model/config.yaml' \
+  --override 'sink[0].output_csv_dir=outputs/round_trip/model/csv' \
+  --override 'sink[0].output_mappings_path=outputs/round_trip/osemosys_mappings.yaml' \
+  --override 'sink[0].wants_every_parameter=true'
+```
+
+`wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
+and not for the 54 of OSeMOSYS v1.0.1 alone. The run writes 41 CSV files, the otoole
+configuration and the mappings file to `outputs/round_trip/`. The CSV files are 119 MB.
+
+The console shows six warnings:
+
+```
+WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 1305 technology(ies): AOBMCHPH1, AOHFGCPH1, AOLFRCPH1 and 1302 more
+WARNING ... sienna-to-osemosys: 156 line(s) state a rating that never binds. Each one: AOEL00D00, AOEL00T00, ATEL00D00 and 153 more
+WARNING ... sienna-to-osemosys: 113 line(s) state an operating mode of their own. Each one: ATELCHPH1, ATELCZPH1, ATELDEPH1 and 110 more
+WARNING ... sienna-to-osemosys: 604 constraint member(s) name a member that no tag of the policy holds. Each one: AOCO2, ATCO2, BECO2 and 75 more
+WARNING ... 248 extension record(s) reach no mapping, so each is dropped: bus REGION1/ALE1, bus REGION1/AOE1, bus REGION1/AOE2 and 245 more
+WARNING ... 6400 field(s) of extension records reach no mapping and no relay, so each is dropped: bus REGION1/ALNG.carrier, bus REGION1/AOBM.carrier, bus REGION1/AOHF.carrier and 6397 more
+```
+
+The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
+`validation-report.md` holds "No validation issues found". Each fuel of the system has a
+producer, because the forward leg relays each producer of the source model through
+`extensions.json`.
+
+### Read the written model again
+
+The repository holds no otoole dependency and no OSeMOSYS solver, so the written model is proved
+by reading it again:
+
+```bash
+INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \
+  --override 'source.config_path=outputs/round_trip/model/config.yaml' \
+  --override 'source.csv_dir=outputs/round_trip/model/csv' \
+  --override 'sink[0].output_dir=outputs/canonical_out' \
+  --user-mappings-path outputs/round_trip/osemosys_mappings.yaml
+```
+
+The run gives exit code 0 and no warning. The two warnings of the AETOS staging do not come, so
+every written file answers a canonical parameter and every technology of the written model gets
+a kind.
+
+The mappings file that the sink writes states the units of the written values and nothing else.
+To translate the written model into a Sienna system again, add the `objects:` and the `carriers:`
+rows of [The mappings file](#the-mappings-file) to it.
+
+To get the counts below, stage the AETOS input beside the written model:
+
+```bash
+INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \
+  --override 'source.config_path=../case_study_inputs/aetos/AETOS_Runner/config_otoole_AETOS.yaml' \
+  --override 'source.csv_dir=../case_study_inputs/aetos/AETOS_Runner/CSVFiles' \
+  --override 'sink[0].output_dir=outputs/canonical_in' \
+  --user-mappings-path inputs/aetos_mappings.yaml
+```
+
+### What the round trip gives
+
+| Part of the canonical stage | AETOS input | Round trip output |
+| --- | --- | --- |
+| Sets | 11 | 11 |
+| Parameters with a file | 54 | 30 |
+| Parameter rows | 1,024,108 | 3,184,803 |
+| Extension tables | 159 | 0 |
+
+The written model holds three times the rows of the input and fewer parameters. Two rules give
+most of that difference. The input states 16 timeslices and the output states 96, which is one
+timeslice for each hour of the four representative days. And the output states the value of the
+operations year in each of the 35 years, where the input states a value for each year that it
+names.
+
+These are the members of each set:
+
+| Set | AETOS input | Round trip output |
+| --- | --- | --- |
+| `REGION` | 1 | 1 |
+| `YEAR` | 35 | 35 |
+| `SEASON` | 4 | 4 |
+| `DAYTYPE` | 1 | 1 |
+| `TIMESLICE` | 16 | 96 |
+| `DAILYTIMEBRACKET` | 4 | 24 |
+| `FUEL` | 804 | 697 |
+| `TECHNOLOGY` | 3158 | 1753 |
+| `STORAGE` | 125 | 26 |
+| `EMISSION` | 163 | 85 |
+| `MODE_OF_OPERATION` | 2 | 2 |
+
+Each set holds the members that the written parameters name, so a fuel, a technology, a storage
+or a pollutant that no component of the Sienna system and of its sidecar holds is absent.
+
+The 1753 technologies of the written model are the components of the Sienna system and of its
+sidecar, one technology for each:
+
+- 794 are the Sienna generators, of which 21 are the import generators of a transport line;
+- 511 are `generator` records of the sidecar that no Sienna generator holds, which are the
+  producers of the fuels that are not electricity;
+- 269 are the Sienna lines, which are the 113 transport lines and the 156 conversions;
+- 127 are the `conversion` records of the sidecar;
+- 52 are the charging technology and the discharging technology of each of the 26 storages.
+
+### How each value compares
+
+The comparison below reads the two canonical stages, `outputs/canonical_in` and
+`outputs/canonical_out`, and compares the operations year, 2021. The AETOS value converts to the
+unit of the written model two ways:
+
+- with the `units:` block of `inputs/aetos_mappings.yaml`, which is GW, PJ, million USD and Mt;
+- and, for a capacity and for a cost of one unit of capacity, with the `CapacityToActivityUnit`
+  of the technology, which AETOS states as 31.536 for an electricity technology and leaves at
+  its default of 1 for a technology of another fuel. One unit of capacity of such a technology
+  is 1 PJ of activity in a year, which is 31.71 MW.
+
+The comparison covers each row whose key both models hold. A key that only one of the two holds
+is in [The difference of each parameter](#the-difference-of-each-parameter) below.
+
+**Every row that both models hold agrees exactly after that conversion, except the rows of four
+causes.** These are the four:
+
+| Cause | Rows of 2021 that it moves |
+| --- | --- |
+| The output ratio of the fuel that rates a record comes back as 1, and each value of that record carries the quotient. 16 gas import pipelines state 0.99. | 16 of `OutputActivityRatio`, 13 of `ResidualCapacity`, 16 of `CapitalCost`, 16 of `FixedCost`, 16 of `VariableCost`, 32 of `EmissionActivityRatio` |
+| The variable cost carries the emission penalty of each pollutant, because the forward leg wrote the two as one cost. Each such row equals the cost of the activity plus the penalty, to the last digit. | 204 of 1,349 `VariableCost` |
+| The emission limit is the limit less the exogenous emission. Each such row equals that difference exactly. | 41 of 78 `AnnualEmissionLimit` |
+| The weight of each hour of a representative day rounds, so the annual demand that the leg reads back from the hourly load is between 0.99975 and 0.99991 of the demand that went in. | 78 `SpecifiedAnnualDemand`, 42 `AccumulatedAnnualDemand` |
+
+Every electricity technology of AETOS states an output ratio of 1, so the first cause moves no
+row of the electricity side. The storage link is 1 in both models, so it moves no row either.
+
+### The difference of each parameter
+
+The table counts the rows of each parameter over every year of the stage. The difference
+column names the cause, and
+[The way back to OSeMOSYS](../translation_mappings/osemosys-to-sienna-gap-analysis.md#the-way-back-to-osemosys)
+holds one entry for each cause.
+
+| Parameter | AETOS input | Round trip output | The difference and its cause |
+| --- | --- | --- | --- |
+| `AccumulatedAnnualDemand` | 2,730 | 1,470 | 42 of the 78 gas demands come back, each as 0.99990 of its value. The other 36 state 0, which is the default of the parameter. |
+| `AnnualEmissionLimit` | 2,730 | 2,730 | Each limit is the limit of the input less its exogenous emission. |
+| `AnnualExogenousEmission` | 2,730 | 0 | No row. `AnnualEmissionLimit` holds it. |
+| `AvailabilityFactor` | 46,025 | 0 | No row. The forward leg folded the factor of the year into the rating of the component, and the written model states the share of each hour as `CapacityFactor`. |
+| `CapacityFactor` | 269,920 | 2,594,830 | 773 technologies over 96 timeslices, against 482 technologies over 16. The output states the hourly share where the input states the share of a timeslice. |
+| `CapacityToActivityUnit` | 2,204 | 0 | No row. The written configuration states the default 8760, which is the activity of one MW in a year. |
+| `CapitalCost` | 85,050 | 35,560 | 1,016 technologies in all 35 years. 950 rows of 2021 share a key with the input, of which 934 match it exactly and 16 carry the quotient of the rating ratio. The other 66 rows name a mode that travels as a record of its own, `<name>/mode<mode>`, and each one repeats the cost of its base technology. |
+| `CapitalCostStorage` | 4,340 | 910 | The 26 storages that reach the system, in all 35 years. |
+| `Conversionld` | 16 | 96 | One row for each of the 96 timeslices. |
+| `Conversionlh` | 16 | 96 | One row for each of the 96 timeslices, each at its own hour bracket. |
+| `Conversionls` | 16 | 96 | One row for each of the 96 timeslices. |
+| `DaySplit` | 140 | 840 | 24 brackets of one hour each, in all 35 years. Each value is 1 / 8760 and the input states the share of the bracket that it holds. |
+| `DaysInDayType` | 0 | 140 | The input states no row and takes the default. The leg writes the days of each season and day type that the `representative_period` record states. |
+| `EmissionActivityRatio` | 31,080 | 34,825 | 995 components in all 35 years. 453 rows of 2021 share a key with the input, of which 421 match it exactly and 32 carry the quotient of the rating ratio. The other 542 rows are 132 modes and 410 plants that draw their fuel from a bus. [The written model counts the emission of a fuel two times](#the-written-model-counts-the-emission-of-a-fuel-two-times) states what the plant rows do. |
+| `EmissionsPenalty` | 1,050 | 0 | No row. `VariableCost` holds it. |
+| `FixedCost` | 71,295 | 32,830 | 938 technologies in all 35 years. 872 rows of 2021 share a key with the input, of which 856 match it exactly and 16 carry the quotient of the rating ratio. The other 66 rows name a mode, as `CapitalCost` does. |
+| `InputActivityRatio` | 74,760 | 37,485 | 1,071 flows in all 35 years. 184 rows of 2021 name a flow that the input does not name under that key: the 26 charging technologies, 66 modes and the flow back of 92 lines. The flow back takes the first mode name that the held mode and the record do not claim, and the share of the capacity that its direction carries, so its mode name and its two ratios differ from the input. |
+| `OperationalLife` | 2,280 | 977 | 977 technologies, of which 911 match the input exactly. The other 66 name a mode, as `CapitalCost` does. The input states a life for 2,280 technologies, and 1,369 of them reach no component of the system. |
+| `OperationalLifeStorage` | 125 | 26 | The 26 storages that reach the system. |
+| `OutputActivityRatio` | 120,295 | 63,665 | 1,819 flows in all 35 years. 16 rows of 2021 come back as 1, because they rate their record. 205 rows name a flow that the input does not name under that key: 21 import generators, the 26 discharging technologies, 66 modes and the flow back of 92 lines. |
+| `ReserveMargin` | 35 | 25 | The 25 years whose margin is not 1. A margin of 1 is the default of the parameter. |
+| `ReserveMarginTagFuel` | 2,730 | 2,730 | No difference. |
+| `ResidualCapacity` | 36,749 | 55,895 | 1,597 technologies in all 35 years. 977 rows of 2021 share a key with the input, of which 964 match it exactly and 13 carry the quotient of the rating ratio. The other 620 rows name a component that the input does not name: 21 import generators, 52 storage technologies, 66 modes, and 481 relayed producers that cannot run, each with a capacity of 0. |
+| `ResidualStorageCapacity` | 2,590 | 910 | The 26 storages that reach the system, in all 35 years. |
+| `SpecifiedAnnualDemand` | 2,730 | 2,730 | Each demand is between 0.99975 and 0.99991 of the demand of the input. |
+| `SpecifiedDemandProfile` | 43,680 | 262,080 | 78 fuels over 96 timeslices, against 78 over 16. |
+| `TechnologyActivityByModeUpperLimit` | 4,130 | 0 | No row. 98 of the 137 `TotalTechnologyAnnualActivityUpperLimit` rows of 2021 hold the same limit against the whole technology, because the forward leg wrote the limit of the mode as the annual energy bound of the component. |
+| `TechnologyActivityDecreaseByModeLimit` | 7,840 | 0 | No row. The parameter limits the fall of the activity of a mode from one year to the next, and a model of one year of values cannot hold it. |
+| `TechnologyFromStorage` | 125 | 26 | One row for each of the 26 storages, with the value 1 as the input states it. |
+| `TechnologyToStorage` | 125 | 26 | As `TechnologyFromStorage`. |
+| `TotalAnnualMaxCapacityInvestment` | 78,400 | 0 | No row. The leg reads no `p_nom_max`, so a relayed producer builds with no limit. |
+| `TotalAnnualMinCapacity` | 350 | 0 | No row. Each of the 350 rows states 0, which is the default of the parameter. |
+| `TotalAnnualMinCapacityInvestment` | 26,040 | 0 | No row. The leg reads no `p_nom_min`. |
+| `TotalTechnologyAnnualActivityLowerLimit` | 840 | 48 | The 24 technologies whose record states an annual lower bound, in 2021 and 2022, which are the years that the record names. Each row matches the input. The input states the limit in all 35 years. |
+| `TotalTechnologyAnnualActivityUpperLimit` | 1,365 | 137 | Every row is in 2021. 39 of them match the upper limit of the input. The other 98 hold a by-mode limit of the input, of which 33 sit on a technology named `<name>/mode<mode>`, which is a mode that travels as a record of its own. 16 rows carry the quotient of the rating ratio. |
+| `TotalTechnologyModelPeriodActivityUpperLimit` | 12 | 0 | No row. The leg reads no horizon bound of a record. |
+| `VariableCost` | 99,005 | 50,260 | 1,436 technology modes in all 35 years. 1,349 rows of 2021 share a key with the input: 204 of them carry the emission penalty of their pollutants and 16 carry the quotient of the rating ratio. The other 87 rows are 21 import generators and 66 modes. |
+| `YearSplit` | 560 | 3,360 | 96 timeslices in all 35 years. The weights add up to 1.0000623 of the year, against 0.999999999 in the input. |
+
+The other 44 parameters of the canonical schema hold no row on either side.
+
+### The written model counts the emission of a fuel two times
+
+A plant that burns a fuel pays no price for the fuel in the written model. Its `VariableCost` is
+the `own_marginal_cost` of its record, which is its own cost without the fuel, and the producer
+of the fuel states the price. For example `ATCOCHPH1` writes 2.97 USD/MWh and the coal producer
+`ATCO00I00` writes 39.04 USD/MWh.
+
+The emission rate does not follow the same rule. The forward leg added the rate of the producer
+of each fuel to the rate of the plant, and it writes the sum in `emission_rates_t_per_mwh` of the
+record. It sets `own_emission_rates_t_per_mwh`, which holds the rate of the plant alone, on 1 of
+the 557 records of a plant that draws a fuel from a bus. The reverse leg reads
+`own_emission_rates_t_per_mwh` first and `emission_rates_t_per_mwh` after it, so 411 plants of
+this model get the rate of their fuel. The producer of the fuel states the same rate against the
+fuel. So an `AnnualEmissionLimit` of the written model counts the CO2 of each MWh of coal, gas
+and oil two times: one time at the producer and one time at the plant.
+
+`ATCOCHPH1` is one of the 411. The written model gives it 0.828657 t/MWh of electricity, which is
+2.43322 MWh of coal for each MWh of electricity times the 0.34056 t/MWh of the coal producer. The
+written model also gives `ATCO00I00` its 0.34056 t/MWh.
+
+This is a defect and not a rule. #196 scopes new translation behaviour out, so this rung records
+it. The forward leg must set `own_emission_rates_t_per_mwh` on each record that states
+`fuel_buses`, which is about 10 lines in
+`interop/plugins/shared/osemosys_sienna_translations/_generators.py` and two scenarios. A solve
+of the written model is not in this case study, so the size of the double count in tonnes is not
+measured.
+
+### What the AETOS round trip does not exercise
+
+- **A reservoir.** The forward leg writes no `HydroReservoir` and no `HydroTurbine` for this
+  model, so the round trip does not reach the reservoir group of the reverse leg. The 89 hydro
+  plants of the system are `HydroDispatch` generators.
+- **A trade route.** The leg writes a `TradeRoute` row for a cross-region `conversion` record.
+  AETOS has one region, and each transport technology of AETOS comes back as a technology of two
+  modes, so no record of this system reaches the trade group. A Sienna system that came from
+  PyPSA, whose lines cross two Sienna areas, needs the trade group instead.
+- **A parameter outside OSeMOSYS v1.0.1.** The run asks the sink for all 82 parameters of the
+  canonical schema. Every parameter that this leg builds comes from OSeMOSYS v1.0.1, so the sink
+  leaves none out and a run that asks for the core 54 writes the same model.
+
 ## Expand the portfolio
 
 ### The full model

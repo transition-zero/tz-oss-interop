@@ -21,6 +21,7 @@ flowchart LR
     sienna[Sienna]
     investments[Sienna investments]
     pypsa_out[PyPSA]
+    osemosys_out[OSeMOSYS]
 
     plexos -->|"plexos-to-sienna<br/><i>plexos-to-pypsa, part 1</i>"| sienna
     pypsa_in -->|"pypsa-to-sienna<br/>pypsa-to-sienna-ensemble"| sienna
@@ -29,6 +30,7 @@ flowchart LR
     plexos -->|plexos-to-sienna-investments| investments
     pypsa_in -->|pypsa-to-sienna-investments| investments
     osemosys -->|"osemosys-csv-to-sienna-investments<br/>tz-osemosys-to-sienna-investments"| investments
+    sienna -->|sienna-to-osemosys-csv| osemosys_out
 ```
 
 | Pipeline | From | To |
@@ -45,6 +47,9 @@ flowchart LR
 | `tz-osemosys-to-sienna-investments` | TZ-format OSeMOSYS `model.json` | Sienna system and Sienna investments portfolio over every model year |
 | `osemosys-csv-to-canonical` | otoole OSeMOSYS model | Canonical OSeMOSYS stage, as Parquet files |
 | `tz-osemosys-to-canonical` | TZ-format OSeMOSYS `model.json` | Canonical OSeMOSYS stage, as Parquet files |
+| `osemosys-csv-to-osemosys-csv` | otoole OSeMOSYS model | The same model in the canonical shape |
+| `tz-osemosys-to-osemosys-csv` | TZ-format OSeMOSYS `model.json` | otoole OSeMOSYS model |
+| `sienna-to-osemosys-csv` | Sienna system and its `extensions.json` | otoole OSeMOSYS model, as a dispatch of the years that the sidecar names |
 | `sienna-to-pypsa` | Sienna system and its `extensions.json` | PyPSA network and its `extensions.json` |
 | `sienna-to-pypsa-ensemble` | Sienna system ensemble | PyPSA network ensemble |
 | `sienna-to-power-simulations` | Sienna system | PowerSimulations.jl system, which `solve` dispatches |
@@ -373,7 +378,7 @@ Use cases live under `interop/core/use_cases/`, each implementing a Protocol por
 - `docs/developer_documentation/capacity-expansion.md` covers running a Sienna portfolio as a capacity expansion in PowerSystemsInvestments.jl.
 - `docs/developer_documentation/comparison.md` covers the `compare` command and the report it produces.
 - `docs/developer_documentation/extending.md` shows how to write project-local plugins, ship plugin packages, and contribute upstream plugins.
-- `docs/developer_documentation/osemosys-canonical-format.md` describes how an OSeMOSYS model stages into the canonical OSeMOSYS stage, and the user mappings file that controls it.
+- `docs/developer_documentation/osemosys-canonical-format.md` describes how an OSeMOSYS model stages into the canonical OSeMOSYS stage, the user mappings file that controls it, and the two sinks that write the stage back out.
 - `docs/tutorials/osemosys-mappings.md` is a tutorial for the `osemosys:` part of the mappings file. Each lesson changes one small OSeMOSYS model, and fixes the change with a minimal mappings file.
 - `docs/tutorials/osemosys-default-names.md` lists the default OSeMOSYS names that tz-oss-interop maps with no mappings file, and the facts that a mappings file must state.
 - `docs/translation_mappings/translation-from-pypsa-to-sienna.md` is the authoritative mapping reference for PyPSA / Sienna field translation.
