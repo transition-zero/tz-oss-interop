@@ -68,6 +68,16 @@ so the validator finds no fault in it.
 states that relay. A system from another source carries no such record, and that is the case
 this validator reports.
 
+**The validator passes a bus whose only supply is a line that the line group drops.** A line
+counts as a supply of each of its two buses, and the line group leaves out a line whose two
+buses balance in two regions. A system whose bus names state no fuel gives one region for each
+bus, so every line of such a system is out and the validator still reports nothing. The written
+model then holds a region with a demand and no supply, and an OSeMOSYS solve of it is
+infeasible. [The CEN round trip](../case_studies/cen-po12meses-2026-09.md#what-reaches-no-row)
+measures it at 28 of 140 regions with a demand. Reading the region of the two buses in the
+validator, and counting a line only where both buses balance in one region, is about 20 lines
+in `interop/plugins/validators/sienna/fuel_supply.py`.
+
 ## What the written model states
 
 ### The file of each table
@@ -212,11 +222,23 @@ model declares no file and no set for it.
 #### An invented calendar
 
 `extensions.json` is an optional input. A system that states no `representative_period` record
-gets one timeslice for each hour of the series, named for the hour and counting from 1. Each
-one covers an equal share of the year, so `YearSplit` is 1 / the hours of the series and the
-shares still sum to 1. Such a calendar states no season, no day type and no daily time bracket.
+gets one timeslice for each step of the series, named for the step and counting from 1. Each
+one covers an equal share of the year, so `YearSplit` is 1 / the steps of the series and the
+shares still sum to 1. Such a calendar states no season, no day type and no daily time bracket,
+so `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` each get no
+row and the `SEASON`, `DAYTYPE` and `DAILYTIMEBRACKET` sets each get no member.
 `decisions.md` records the whole calendar as a translator default, and one warning names the
-hours.
+steps.
+
+**The invented calendar reads no step length and no window.** A system of 8,760 hourly steps
+gives a timeslice of one hour, which is exact. A system whose series covers part of the year,
+or whose step is not one hour, gives a timeslice whose weight does not match the clock. A month
+of 720 hourly steps gives 720 timeslices of 12.1667 hours each, so the written model states
+that month as the whole year.
+[The CAISO round trip](../case_studies/caiso-sa26.md#what-the-written-model-holds) measures that
+case, and
+[the CEN round trip](../case_studies/cen-po12meses-2026-09.md#what-the-written-model-holds)
+measures a two-hour step.
 
 A system that states no series at all gets one timeslice.
 
@@ -1037,7 +1059,7 @@ ones that a later component group reads.
 | The `operating_modes` of a `controllable_line` record | The Sienna system holds each mode of the line that puts out electricity and takes none in as a generator of its own, so writing those modes on the line would count each one twice. "The other operating modes of the line record reach no table" above states it. |
 | The `carrier`, the `is_conversion`, the `p_nom_extendable`, the `p_min_pu` and the three `has_time_varying_` fields of a `controllable_line` record | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for; each other field is a PyPSA field of the round trip, and this leg writes a dispatch model with no build. |
 | The `overnight_cost_per_mw`, the `fom_charge_per_mw_year`, the `technical_life_years`, the `e_sum_min`, the `e_sum_max`, the `capacity_factor_min` and the growth fields of a `controllable_line` record | A line record states every field that a generator record states, and this part reads none of them. The generator group already writes each one of a generator, so a later rung can write them for a line from the same fields: about 60 lines in this leg. |
-| A Sienna line whose two buses balance in two regions | OSeMOSYS holds a flow between two regions as a trade route and not as a technology, and the trade group reads a route from a `conversion` record of the sidecar alone. A system that a tz-oss-interop OSeMOSYS run wrote states no such line, because a transport technology of OSeMOSYS runs in one region. A system from PyPSA states one for each of its lines, because a PyPSA bus name holds no region. A later rung can hand each line that the region rule drops to the trade group: about 40 lines in this leg. |
+| A Sienna line whose two buses balance in two regions | OSeMOSYS holds a flow between two regions as a trade route and not as a technology, and the trade group reads a route from a `conversion` record of the sidecar alone. A system that a tz-oss-interop OSeMOSYS run wrote states no such line, because a transport technology of OSeMOSYS runs in one region. A system from PyPSA or from PLEXOS states one for each of its lines, because neither a PyPSA bus name nor a PLEXOS node name holds a region. A later rung can hand each line that the region rule drops to the trade group: about 40 lines in this leg. |
 | The `input_fuel` and the `output_fuel` of a `conversion` record of a trade route | The fuel of the route comes from the name of each bus, under the rule that the bus group states, so the two fields state the same fuel again. |
 | The `carrier`, the `marginal_cost`, the `p_nom_extendable`, the `bus2`, the `efficiency2`, the `bus3`, the `efficiency3` and the `emission_rates_t_per_mwh` of a `conversion` record of a trade route | OSeMOSYS prices no trade route, states no third and fourth end of one, and charges no emission against one. A route that states any of them states a value that OSeMOSYS has no trade parameter for. |
 | The `unit_size_mw`, the `technical_life_years`, the `fom_charge_per_mw_year`, the `retirement_year`, the `p_nom_max`, the `p_nom_min`, the `build_year`, the growth rate fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `production_share_min`, the `production_share_max` and the `operating_modes` of a `conversion` record of a trade route | OSeMOSYS states no trade parameter for any of them. A route has no mode, no unit and no production share, and the trade parameters hold no fixed cost and no horizon limit. |
@@ -1049,6 +1071,7 @@ ones that a later component group reads.
 | The `applies_to_expansion_plan` of a `constraint` record | OSeMOSYS holds every limit against the whole model, the dispatch and the build alike, so it states no flag that applies a limit to one of the two. |
 | The `unit` of a `limits` entry of a `constraint` record | Every value of a Sienna system is in tonnes or in a share of 1, and the written model states those units, so the unit of the entry states them again. |
 | The `coefficient_property` of a `members` entry of a `constraint` record | The leg reads the tag parameter from the kind of the policy and the class of the member, so the property names the same parameter again. It also lets a record that another framework wrote reach a tag, because such a record names the property of that framework. |
+| The emission of a technology of a system that no tz-oss-interop OSeMOSYS run wrote | `EmissionActivityRatio` comes from the `emission_rates_t_per_mwh` of a `generator` record, because no Sienna field states a rate. A `generator` record of a PLEXOS run states no such field, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row, and an emission limit of that model binds nothing. The four PLEXOS case studies each measure it. |
 | `EmissionsPenalty` (`emission_penalty`) | The forward leg added the penalty of each pollutant into the variable cost of every technology that emits it, so no Sienna field states the penalty on its own. A later rung could relay the penalty of each region and pollutant through a field of the sidecar, which is about 20 lines in each leg, and the variable cost of each technology would then hold the cost of its fuel alone. |
 
 ## Open questions
