@@ -320,9 +320,9 @@ Contributions are welcome — bug reports, case studies, translation mappings, a
 | Import contracts | `uv run lint-imports` |
 | Tests (pytest-bdd) | `uv run pytest` |
 | Mutation tests | `uv run python scripts/run_mutmut.py run` (see [`docs/developer_documentation/mutation-testing.md`](docs/developer_documentation/mutation-testing.md)) |
-| Install pre-commit hook (once) | `uv run pre-commit install` |
+| Install pre-commit hooks (once) | `uv run pre-commit install` |
 
-The pre-commit hook runs ruff (autofix + format), mypy strict, `lint-imports`, a plugin-inheritance check, and basic file-hygiene checks (trailing whitespace, EOF newlines, YAML/TOML validity) on every `git commit`. Config: `.pre-commit-config.yaml`.
+The pre-commit hook runs ruff (autofix + format), mypy strict, `lint-imports`, a plugin-inheritance check, and basic file-hygiene checks (trailing whitespace, EOF newlines, YAML/TOML validity) on every `git commit`. A second hook, `prepare-commit-msg`, adds the `Signed-off-by` trailer that the DCO check requires, so `git commit -s` is not something you have to remember. Config: `.pre-commit-config.yaml`.
 
 CI runs the lint, test, and mutation suites on every push to a PR branch targeting `main` (`.github/workflows/lint.yml`, `test.yml`, `mutation.yml`). The mutation workflow builds a kill-score report, and `pr-comment.yml` posts it as a sticky comment on the PR. `pr-comment.yml` runs from `main`, so a PR from a fork gets the comment too.
 

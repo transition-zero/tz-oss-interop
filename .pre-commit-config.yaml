@@ -1,10 +1,31 @@
-# Run `uv run pre-commit install` once after cloning to wire the git hook.
+# Run `uv run pre-commit install` once after cloning to wire the git hooks.
 # Hooks shell out via `uv run` so the versions match the dev environment
 # (and what CI runs); upgrading a tool in pyproject.toml needs no rev bump here.
+#
+# `pre-commit install` installs both hook types named below. `default_stages`
+# keeps every hook that names no stage on the pre-commit one: a hook with no
+# `stages:` runs in every installed stage, so the sign-off hook type would
+# otherwise hand each of them the commit message file.
+
+default_install_hook_types: [pre-commit, prepare-commit-msg]
+default_stages: [pre-commit]
 
 exclude: '^(mutants/|\.mutmut-cache/)'
 
 repos:
+  # --- Developer Certificate of Origin -------------------------------------
+  # Adds the `Signed-off-by` trailer that scripts/check_dco.sh and the DCO
+  # workflow require, so no commit reaches a pull request without one. A
+  # worktree uses the main checkout's hooks, so one install covers every
+  # worktree.
+  - repo: local
+    hooks:
+      - id: sign-off
+        name: add the Signed-off-by trailer
+        entry: scripts/sign_off_commit_message.sh
+        language: script
+        stages: [prepare-commit-msg]
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:

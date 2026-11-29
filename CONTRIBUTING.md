@@ -45,8 +45,12 @@ uv run pre-commit install
 ```
 
 That creates `.venv/`, installs the runtime and dev dependencies, registers the
-`interop` console script, and wires the git hook. Run every command through
+`interop` console script, and wires the git hooks. Run every command through
 `uv run`, from the repository root, so uv finds that environment.
+
+`pre-commit install` wires two hooks. The `pre-commit` one runs the lint gates
+over the files you changed. The `prepare-commit-msg` one signs your commit off,
+which the next section describes.
 
 Check it works:
 
@@ -121,6 +125,13 @@ what you wrote.
 ```
 Signed-off-by: Jane Developer <jane@example.com>
 ```
+
+You do not have to remember that flag. `uv run pre-commit install` wires
+`scripts/sign_off_commit_message.sh` as a `prepare-commit-msg` hook, which adds
+the trailer as git writes the message. The hook adds no second trailer to a
+commit that `git commit -s` signed, and it signs no merge commit.
+`git commit --no-verify` does not bypass it. A commit that the hook never saw,
+for example one made before you installed it, still needs the trailer.
 
 Use a real name and an address you read. CI checks every commit in a pull
 request and fails if one is missing a sign-off. No later commit can add the

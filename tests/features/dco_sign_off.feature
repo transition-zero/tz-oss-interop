@@ -1,0 +1,56 @@
+Feature: every commit carries a sign-off without a contributor remembering one
+  Each commit of a pull request must carry a `Signed-off-by` trailer whose address matches its
+  author. `scripts/check_dco.sh` and the DCO workflow fail a commit that carries none, and no
+  later commit can add the trailer to an earlier one, so the contributor must rewrite the
+  branch to repair it.
+
+  pre-commit runs `scripts/sign_off_commit_message.sh` as a `prepare-commit-msg` hook, so git
+  adds the trailer as it writes the message. `git commit --no-verify` does not bypass that
+  hook type.
+
+  Scenario: a message that carries no trailer gets the sign-off of its author
+    Given a commit message of "a subject and nothing else" and no trailer
+    When the sign-off hook runs
+    Then the message ends with the sign-off of its author
+
+  Scenario: a message that "git commit -s" signed gets no second sign-off
+    Given a commit message of "a subject" that its author signed off
+    When the sign-off hook runs
+    Then the message holds the sign-off of its author one time
+
+  Scenario: the sign-off joins the trailer block that a co-author opened
+    Given a commit message of "a subject" and the trailer "Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
+    When the sign-off hook runs
+    Then the message ends with the sign-off of its author
+    And the message holds the trailer "Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
+
+  Scenario: the sign-off of the author joins the sign-off of another person
+    Given a commit message of "a subject" and the trailer "Signed-off-by: Someone Else <other@example.com>"
+    When the sign-off hook runs
+    Then the message ends with the sign-off of its author
+    And the message holds the trailer "Signed-off-by: Someone Else <other@example.com>"
+
+  Scenario: a merge commit gets no sign-off
+    The person who merges did not write the content, and the commits that a merge joins carry
+    their own sign-offs, so `scripts/check_dco.sh` exempts a merge commit.
+    Given a commit message of "Merge branch 'other'" and no trailer
+    And git writes the message of a merge
+    When the sign-off hook runs
+    Then the message holds no sign-off
+
+  Scenario: the sign-off sits above the comments that the editor shows
+    Given a commit message of "a subject" and the comments that git adds
+    When the sign-off hook runs
+    Then the message ends with the comments that git adds
+    And the message holds the sign-off of its author above those comments
+
+  Scenario: a commit whose message the hook prepared passes the DCO check
+    Given a commit message of "a subject and nothing else" and no trailer
+    When the sign-off hook runs
+    And the repository commits the message
+    Then the DCO check passes
+
+  Scenario: a commit that the hook never saw fails the DCO check
+    Given a commit message of "a subject and nothing else" and no trailer
+    When the repository commits the message
+    Then the DCO check fails
