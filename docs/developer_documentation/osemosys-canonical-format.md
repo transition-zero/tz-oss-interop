@@ -909,9 +909,16 @@ and writes one warning. It does not apply this rule to an extension table.
 
 ## The reporting
 
-The engine records one event for each raw table and raw set. For each member in each region,
-it records one event for the row that annotates it, and one for its inferences. It records no
-event for a single value row, because a table can hold millions of rows.
+The engine records one event for each raw table and raw set. For each member that reaches the
+report, it records one event for the row that annotates it, and one for its inferences. It
+records no event for a single value row, because a table can hold millions of rows.
+
+An annotation table holds one row for each region and each member, and a model of many regions
+says nothing at all about nearly every pair of them. So a pair reaches the report only where a
+parameter of the model states a row for it. A member that no parameter names in any region
+sits in no region in particular, so each of its pairs reaches the report. A pair that an
+`objects:` row annotates always reaches the report, so a user reads what their own row did.
+The annotation table itself still holds a row for every pair.
 
 | Decision | Event kind |
 | --- | --- |

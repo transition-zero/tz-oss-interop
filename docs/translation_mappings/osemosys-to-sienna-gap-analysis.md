@@ -284,7 +284,6 @@ These losses happen and leave no event in `decisions.md`. Each one is a defect o
 | A demand of a year after the first year on a fuel that is not an electricity load | Left out of the portfolio, with no event. |
 | An annual demand whose value is null | Left out, with no event. |
 | A storage in a model with two or more regions | The storage step can report a storage as having no link in a region that does not hold it. |
-| A technology in a model with two or more regions | The annotation step of `stage_osemosys_csv` reads each technology of the model against each region of the model, so it reports a missing kind for every pair that holds no flow. A read of a model of 241 regions and 2,281 technologies writes 547,440 `NOT_MAPPED` events and a `decisions.md` of 351 MB. [The CEN round trip](../case_studies/cen-po12meses-2026-09.md#read-the-written-model-again) measures it. |
 
 ## The way back to OSeMOSYS
 

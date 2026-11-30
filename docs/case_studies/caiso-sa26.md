@@ -551,18 +551,13 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to
   --user-mappings-path outputs/round_trip/osemosys_mappings.yaml
 ```
 
-The run gives exit code 0, so every written file answers a canonical parameter. It shows one
-warning:
+The run gives exit code 0, so every written file answers a canonical parameter, and it shows no
+warning.
 
-```
-WARNING ... no kind fits 4505 technology(ies) in their region, so each keeps an empty kind: CIPB/ADLIN_1_UNITS, CIPB/AGRICO_6_PL3N5, CIPB/AGRICO_7_UNIT and 4502 more
-```
-
-The staging annotates each region of the model against each technology of the model, which is
-6 x 901 = 5,406 pairs. 901 of those pairs hold a flow and take a kind, and the other 4,505 hold
-none.
-[Losses that the report does not name](../translation_mappings/osemosys-to-sienna-gap-analysis.md#losses-that-the-report-does-not-name)
-holds this cause.
+The annotation table of this read holds one row for each region and each technology of the
+model, which is 6 x 901 = 5,406 pairs. A parameter of the model names 901 of them, one for each
+technology in its own region, and each of those takes a kind. The report holds those 901 pairs,
+and the other 4,505 reach no event.
 
 ### What the written model holds
 

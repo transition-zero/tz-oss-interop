@@ -187,6 +187,25 @@ Feature: The objects part of a user mappings file and the inferences annotate ea
       | R2     | ATE1 |         | R2       | R2/ATE1 |
     And the file "decisions.md" contains "location R1: a fuel takes the location of its region"
 
+  Scenario: A member that a parameter names in one region is reported in that region alone
+    The annotation table holds one row for each region and each member, and a model of many
+    regions states nothing at all about nearly every pair of them. A report of each such pair
+    buries the rest, so only the pairs that a parameter names reach `decisions.md`.
+    Given the otoole set "REGION" holds "R1 R2"
+    And the otoole set "TECHNOLOGY" holds "WIND"
+    And the otoole parameter "TotalAnnualMaxCapacity" keyed by "REGION TECHNOLOGY YEAR" with default -1 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | WIND       | 2030 | 50    |
+    When I stage the otoole model into "canonical"
+    Then the pipeline exit code is 0
+    And the canonical table "canonical/annotations/technology.parquet" has the rows:
+      | region | technology | kind | category | location | name    |
+      | R1     | WIND       |      |          | R1       | R1/WIND |
+      | R2     | WIND       |      |          | R2       | R2/WIND |
+    And the log contains "no kind fits 1 technology(ies) in their region, so each keeps an empty kind: R1/WIND"
+    And the file "decisions.md" contains "R1/WIND"
+    And the file "decisions.md" does not contain "R2/WIND"
+
   Scenario: A technology that no kind fits keeps an empty kind
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "IDLE"
