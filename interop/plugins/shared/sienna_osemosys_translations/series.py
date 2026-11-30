@@ -25,6 +25,8 @@ _SECONDS_PER_HOUR = 3600.0
 _ONE_SNAPSHOT_HOURS = 1.0
 # How many timeslices of the calendar the series of one component states an hour for.
 _COVERED = "covered_timeslices"
+# The count of a component whose series shares no hour with the calendar.
+_NO_TIMESLICE = 0
 
 
 class SeriesWindow(NamedTuple):
@@ -111,12 +113,21 @@ def list_short_series(
     A component of a shorter series keeps the hours that it states, and the hours it does not
     state take the default of the parameter: a capacity factor of 1 and no demand. So the
     caller reports the component and writes nothing from its series.
+
+    A component whose series shares no hour with the calendar covers 0 timeslices. It states a
+    series, so a caller that builds one value for each component of no series leaves it out
+    too, and the written model then holds no value of that component at all.
     """
     whole = hours.select(pl.col(timeslice).n_unique()).item()
-    covered = (
+    stated = series.select(pl.col(component)).unique()
+    matched = (
         series.join(hours.lazy(), on=StagedTimeSeriesCol.SNAPSHOT, how="inner")
         .group_by(component)
         .agg(pl.col(timeslice).n_unique().alias(_COVERED))
+    )
+    covered = (
+        stated.join(matched, on=component, how="left")
+        .with_columns(pl.col(_COVERED).fill_null(_NO_TIMESLICE))
         .collect()
     )
     short = covered.filter(pl.col(_COVERED) < whole)

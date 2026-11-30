@@ -305,6 +305,13 @@ def _build_values_by_key(rows: list[list[str]], index: int) -> dict[tuple[str, .
     return values
 
 
+@then(parsers.parse('the otoole model holds no CSV file "{path}"'))
+def assert_otoole_csv_absent(path: str) -> None:
+    """The sink writes no file for a parameter that holds no row, so the model takes its
+    default."""
+    assert not Path(path).is_file(), f"expected no file at {path}"
+
+
 @then(parsers.parse('the otoole CSV file "{path}" has {count:d} rows'))
 def assert_otoole_csv_row_count(path: str, count: int) -> None:
     _header, *rows = _read_csv_rows(Path(path))

@@ -143,6 +143,18 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
       | R1     | DC         | 3         | 2020 | 0.5   |
     And the file "decisions.md" contains "CapacityFactor"
 
+  Scenario: a line whose companion parquet states no hour of the calendar keeps its rating
+    A companion parquet that shares no hour with the calendar covers no timeslice at all. The
+    leg writes no share from it, so the line carries its whole rating in each timeslice, and
+    the report names it as a short series does.
+    Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 100 efficiency 1
+    And the HVDC line "DC" states a p_max_pu series from "2021-01-01T00:00:00" of 1 1 0.5 1
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole model holds no CSV file "outputs/model/csv/CapacityFactor.csv"
+    And the log contains "line(s) state a share for fewer than the 4 timeslices of the calendar"
+    And the file "decisions.md" contains "states an hour of this line for 0 of the 4"
+
   Scenario: an AC line becomes a technology that carries its rating each way
     A Sienna Line states its rating as a share of its own base power, and it carries that
     rating in each direction.

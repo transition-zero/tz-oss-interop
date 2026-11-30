@@ -198,6 +198,23 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the log contains "generator(s) state a series that covers fewer than the 4 timeslices of the calendar"
     And the file "decisions.md" contains "the hours that it does not state would let the technology run at its whole fleet"
 
+  Scenario: a generator whose series states no hour of the calendar gets no capacity factor
+    A series that shares no hour with the calendar covers no timeslice at all. The leg writes
+    no share from it, so the generator takes the share of its fleet that its rating states,
+    and the report names it as a short series does.
+    Given the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 100 rating 50 active_power 0 marginal_cost 0 prime_mover "WT"
+    And the RenewableDispatch "WIND" states a max_active_power series from "2021-01-01T00:00:00" of 0.2 0.4 0.6 0.8
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
+      | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
+      | R1     | WIND       | 1         | 2020 | 0.5   |
+      | R1     | WIND       | 2         | 2020 | 0.5   |
+      | R1     | WIND       | 3         | 2020 | 0.5   |
+      | R1     | WIND       | 4         | 2020 | 0.5   |
+    And the log contains "generator(s) state a series that covers fewer than the 4 timeslices of the calendar"
+    And the file "decisions.md" contains "states an hour for 0 of the 4 timeslices"
+
   Scenario: a cost curve that bends keeps its proportional term and is reported
     OSeMOSYS prices one unit of the activity of a mode with one number, so a curve that bends
     has no home.

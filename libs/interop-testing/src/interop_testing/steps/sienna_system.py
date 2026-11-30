@@ -340,6 +340,20 @@ def given_renewable_dispatch_max_active_power_series(
     sienna_system_builder.add_time_series("RenewableDispatch", name, "max_active_power", values)
 
 
+@given(
+    parsers.parse(
+        'the RenewableDispatch "{name}" states a max_active_power series from "{start}" of {series}'
+    )
+)
+def given_renewable_dispatch_max_active_power_series_from(
+    sienna_system_builder: SiennaSystemBuilder, name: str, start: str, series: str
+) -> None:
+    values = [float(value) for value in series.split()]
+    sienna_system_builder.add_time_series_from(
+        "RenewableDispatch", name, "max_active_power", values, start
+    )
+
+
 @given(parsers.parse('the ThermalStandard "{name}" has a max_active_power series {series}'))
 def given_thermal_standard_max_active_power_series(
     sienna_system_builder: SiennaSystemBuilder, name: str, series: str
@@ -606,6 +620,20 @@ def given_hvdc_line_p_max_pu_series(
         name,
         "p_max_pu_series",
         [float(value) for value in series.split()],
+    )
+
+
+@given(parsers.parse('the HVDC line "{name}" states a p_max_pu series from "{start}" of {series}'))
+def given_hvdc_line_p_max_pu_series_from(
+    sienna_system_builder: SiennaSystemBuilder, name: str, start: str, series: str
+) -> None:
+    """The share of each hour that the companion parquet states, from the hour of `start`."""
+    sienna_system_builder.add_companion_series_from(
+        "TwoTerminalGenericHVDCLine",
+        name,
+        "p_max_pu_series",
+        [float(value) for value in series.split()],
+        start,
     )
 
 

@@ -917,14 +917,23 @@ class SiennaSystemBuilder:
         The file and the value column are the ones that the kind of the owner states for the
         field, so a reader finds the values where it looks for them.
         """
+        self.add_companion_series_from(
+            owner_type, owner_name, field, values, TIME_SERIES_INITIAL_TIME
+        )
+
+    def add_companion_series_from(
+        self, owner_type: str, owner_name: str, field: str, values: list[float], start: str
+    ) -> None:
+        """Add a companion series whose first value falls at ``start``, not at the default
+        start."""
         companion = get_companion(ExtensionKind(KIND_BY_SIENNA_TYPE[owner_type]))
         filename = companion.filename
         column = companion.columns[field]
         self.add_ext(owner_type, owner_name, {field: filename})
-        start = datetime.fromisoformat(TIME_SERIES_INITIAL_TIME)
+        first = datetime.fromisoformat(start)
         step = timedelta(seconds=TIME_SERIES_RESOLUTION_SECONDS)
         self._companions.setdefault(filename, []).extend(
-            {"snapshot": start + index * step, "name": owner_name, column: value}
+            {"snapshot": first + index * step, "name": owner_name, column: value}
             for index, value in enumerate(values)
         )
 
