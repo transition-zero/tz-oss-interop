@@ -32,13 +32,24 @@ Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supp
     Then the file "validation-report.md" contains "| WARNING | fuel | R1/electricity |  |  | has a demand and no component or record that supplies it, so an OSeMOSYS model of this system cannot meet that demand and does not solve | sienna_fuel_supply |"
     And the log contains "1 fuel(s) have a demand and nothing that supplies them, so a written OSeMOSYS model does not solve. Fuels: R1/electricity"
 
-  Scenario: a bus that a line reaches is supplied from the other region
-    A technology that moves a fuel between two regions supplies the region that it reaches, so
-    a bus at the end of a line has a producer.
+  Scenario: a line that joins two regions supplies neither of its buses
+    OSeMOSYS keys a technology by one region, so the leg writes no technology for a line whose
+    two buses balance in two regions. That line moves nothing in the written model, and the bus
+    that it reaches still has no producer.
     Given the system contains an area "R2"
     And the system contains a bus "R2/electricity" in area "R2"
     And the system contains a ThermalStandard "GAS" on bus "R2/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the system contains a Line "R2-R1" from "R2/electricity" to "R1/electricity" with rating 50
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R1/electricity |"
+    And the log contains "Fuels: R1/electricity"
+
+  Scenario: a line inside one region supplies the bus that it reaches
+    A line between two fuels of one region is one OSeMOSYS technology, and it supplies the fuel
+    at each of its two ends.
+    Given the system contains a bus "R1/transmission" in area "R1"
+    And the system contains a ThermalStandard "GAS" on bus "R1/transmission" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system contains a Line "R1-transmission" from "R1/transmission" to "R1/electricity" with rating 50
     When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
     Then the file "validation-report.md" contains "No validation issues found."
 

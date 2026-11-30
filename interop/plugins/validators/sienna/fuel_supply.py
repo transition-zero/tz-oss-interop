@@ -13,18 +13,25 @@ A Sienna system that a tz-oss-interop OSeMOSYS run wrote carries a `generator` r
 producer of a fuel that is not electricity, including a producer that its own model cannot
 run, so this validator finds no fault in it. A system from another source, for example a
 PLEXOS run, carries no such record, and that is the case this validator reports.
+
+A branch is a supply of each of its two buses, but only where both of them balance in one
+OSeMOSYS region. OSeMOSYS keys a technology by one region, so the lines group writes no
+technology for a branch that joins two regions, and such a branch moves nothing in the written
+model. A branch that the lines group leaves out for another reason, for example a rating of 0
+both ways, still counts as a supply here.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import ClassVar, NamedTuple, TypeVar
+from typing import Any, ClassVar, NamedTuple, TypeVar
 
 import polars as pl
 from pydantic import BaseModel
 
 from interop.core.extension_records import ExtensionRecord
 from interop.core.extensions import (
+    BusExtension,
     ConversionExtension,
     ExtensionKind,
     GeneratorExtension,
@@ -41,6 +48,7 @@ from interop.plugins.shared.sienna_constants import (
     SiennaStorageCol,
     SiennaTable,
 )
+from interop.plugins.shared.sienna_osemosys_translations.buses import build_bus_members
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
@@ -59,15 +67,16 @@ class _BusColumns(NamedTuple):
     columns: tuple[str, ...]
 
 
-# Each component that puts energy into a bus. Both ends of a branch take energy from the one
-# region and put it into the other, so each end is a supply of its own bus.
+# Each component that sits on one bus and puts energy into it.
 _SUPPLIES: tuple[_BusColumns, ...] = (
     _BusColumns(SiennaTable.GENERATORS, (SiennaGeneratorCol.BUS,)),
     _BusColumns(SiennaTable.STORAGE, (SiennaStorageCol.BUS,)),
-    _BusColumns(SiennaTable.LINES, (SiennaLineCol.BUS0, SiennaLineCol.BUS1)),
-    _BusColumns(SiennaTable.TRANSFORMERS, (SiennaLineCol.BUS0, SiennaLineCol.BUS1)),
-    _BusColumns(SiennaTable.LINKS, (SiennaLineCol.BUS0, SiennaLineCol.BUS1)),
 )
+# Each table of branches. Both ends of a branch take energy from the one region and put it
+# into the other, so each end is a supply of its own bus, where both ends balance in one
+# region.
+_BRANCHES: tuple[str, ...] = (SiennaTable.LINES, SiennaTable.TRANSFORMERS, SiennaTable.LINKS)
+_BRANCH_COLUMNS: tuple[str, ...] = (SiennaLineCol.BUS0, SiennaLineCol.BUS1)
 _DEMANDS = _BusColumns(SiennaTable.LOADS, (SiennaLoadCol.BUS,))
 
 # The column that holds the bus ids of one table while they explode into one id per row.
@@ -138,7 +147,56 @@ def _list_supplied_buses(state: State, buses: dict[int, str]) -> set[str]:
     held: set[str] = set()
     for supply in _SUPPLIES:
         held |= _list_named_buses(state, supply, buses)
-    return held | _list_record_buses(state)
+    return held | _list_branch_buses(state, buses) | _list_record_buses(state)
+
+
+def _list_branch_buses(state: State, buses: dict[int, str]) -> set[str]:
+    """Both buses of each branch whose two ends balance in one OSeMOSYS region."""
+    regions = _build_bus_regions(state, buses)
+    held: set[str] = set()
+    for table in _BRANCHES:
+        held |= _list_balanced_ends(state, table, buses, regions)
+    return held
+
+
+def _list_balanced_ends(
+    state: State, table: str, buses: dict[int, str], regions: dict[str, str]
+) -> set[str]:
+    """The buses of one branch table that a branch of one region names."""
+    ends = [
+        (buses.get(first), buses.get(second)) for first, second in _read_branch_ends(state, table)
+    ]
+    return {
+        bus for pair in ends if _is_one_region(pair, regions) for bus in pair if bus is not None
+    }
+
+
+def _read_branch_ends(state: State, table: str) -> list[tuple[Any, Any]]:
+    """The two bus ids of each row of one staged branch table."""
+    staged = state.source_topology.get(table)
+    if staged is None:
+        return []
+    rows = staged.collect()
+    if any(column not in rows.columns for column in _BRANCH_COLUMNS):
+        return []
+    return list(rows.select(*_BRANCH_COLUMNS).iter_rows())
+
+
+def _is_one_region(pair: tuple[str | None, str | None], regions: dict[str, str]) -> bool:
+    """Whether both ends of one branch are known and balance in the same region."""
+    first, second = pair
+    if first is None or second is None:
+        return False
+    return regions[first] == regions[second]
+
+
+def _build_bus_regions(state: State, buses: dict[int, str]) -> dict[str, str]:
+    """The OSeMOSYS region of each bus, under the rule that the bus group applies."""
+    locations = {
+        record.name: record.location
+        for record in _read_records(state, ExtensionKind.BUS, BusExtension)
+    }
+    return {name: build_bus_members(name, locations.get(name)).region for name in buses.values()}
 
 
 def _list_named_buses(state: State, held: _BusColumns, buses: dict[int, str]) -> set[str]:

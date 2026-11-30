@@ -52,10 +52,10 @@ findings to `validation-report.md`.
 OSeMOSYS states no unserved energy variable, so a region that cannot meet its demand for a fuel
 makes the whole written model infeasible. A Sienna bus is one OSeMOSYS region and one OSeMOSYS
 fuel, so the validator names each bus that a demand sits on and that nothing supplies. A bus is
-supplied when a Sienna generator, a storage, a line, a transformer or an HVDC line reaches it,
-or when a `generator` record of the sidecar puts its fuel out at it, or when a `conversion`
-record puts a fuel out at it. A demand is a Sienna load on the bus, or a `load` record that
-names it.
+supplied when a Sienna generator or a storage sits on it, when a line, a transformer or an HVDC
+line whose two buses balance in one region reaches it, when a `generator` record of the sidecar
+puts its fuel out at it, or when a `conversion` record puts a fuel out at it. A demand is a
+Sienna load on the bus, or a `load` record that names it.
 
 Each finding is a WARNING and not a CRITICAL one, so a translate run carries on: the written
 model holds what the system holds, and the user chooses what to add. One warning on the console
@@ -68,15 +68,20 @@ so the validator finds no fault in it.
 states that relay. A system from another source carries no such record, and that is the case
 this validator reports.
 
-**The validator passes a bus whose only supply is a line that the line group drops.** A line
-counts as a supply of each of its two buses, and the line group leaves out a line whose two
-buses balance in two regions. A system whose bus names state no fuel gives one region for each
-bus, so every line of such a system is out and the validator still reports nothing. The written
-model then holds a region with a demand and no supply, and an OSeMOSYS solve of it is
-infeasible. [The CEN round trip](../case_studies/cen-po12meses-2026-09.md#what-reaches-no-row)
-measures it at 28 of 140 regions with a demand. Reading the region of the two buses in the
-validator, and counting a line only where both buses balance in one region, is about 20 lines
-in `interop/plugins/validators/sienna/fuel_supply.py`.
+**A branch supplies its two buses only where both of them balance in one region.** OSeMOSYS
+keys a technology by one region, so the line group writes no technology for a branch whose two
+buses balance in two regions, and that branch moves nothing in the written model. The validator
+reads the region of each bus under the same rule as the bus group, which is the name of the bus
+before its last `/`, or the `location` of its `bus` record. A system whose bus names state no
+fuel gives one region for each bus, so no branch of such a system is a supply.
+[The CEN round trip](../case_studies/cen-po12meses-2026-09.md#what-reaches-no-row) is the run
+that showed this: 28 of its 140 regions with a demand hold no supply, and the validator reported
+nothing before the rule.
+
+A branch that the line group leaves out for another reason still counts as a supply here. The
+group also drops a branch that carries no power either way, and a `Line` whose `power_units` is
+not `COMPONENT_BASE`. The validator reads neither the rating nor the power basis, so it passes a
+bus whose only supply is such a branch.
 
 ## What the written model states
 

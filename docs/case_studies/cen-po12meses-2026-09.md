@@ -305,12 +305,19 @@ WARNING ... 1072 extension record(s) reach no mapping, so each is dropped: bus A
 WARNING ... 6936 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ABASTIBLE_CONCON_FV.carrier, generator ABASTIBLE_CONCON_FV.p_nom_extendable, generator ABASTIBLE_CONCON_FV.category and 6933 more
 ```
 
-The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
-`validation-report.md` holds "No validation issues found". The validator counts each end of a
-line as a supply of its own bus, and the leg then leaves every line out, so the validator
-passes a model that cannot solve.
-[Losses that the report does not name](../translation_mappings/osemosys-to-sienna-gap-analysis.md#losses-that-the-report-does-not-name)
-holds this cause.
+The validator `sienna_fuel_supply` runs before the sink, and on this model it names 28 fuels:
+
+```
+WARNING ... sienna-to-osemosys: 28 fuel(s) have a demand and nothing that supplies them, so a written OSeMOSYS model does not solve. Fuels: AltoNorte110, Antofagasta110, Apoquindo110 and 25 more
+```
+
+`validation-report.md` holds one row for each of the 28. Each bus of this model states no fuel
+in its name, so each bus is one OSeMOSYS region, and every line of the model joins two regions.
+The leg writes no technology for such a line, so 28 of the 140 regions that hold a demand hold
+nothing that supplies electricity. An OSeMOSYS solve of the written model is infeasible, and the
+28 names say where to add a producer.
+[The validator of the Sienna pipeline](../translation_mappings/translation-from-sienna-to-osemosys.md#the-validator-of-the-sienna-pipeline)
+states the rule.
 
 ### Read the written model again
 
@@ -399,7 +406,9 @@ technologies. `VariableCost` holds a cost for 620 technologies.
 **28 of the 140 regions that hold a demand hold no supply.** A region of this written model
 supplies electricity only where a generator or a storage sits on its bus. Every line is out,
 so no region draws on another. 44 further regions hold neither a demand nor a supply. An
-OSeMOSYS solve of this model is therefore infeasible.
+OSeMOSYS solve of this model is therefore infeasible. The validator `sienna_fuel_supply` names
+each of the 28 before the sink writes anything, which [Write the model](#write-the-model)
+shows.
 
 `decisions.md` groups every event of the run:
 
