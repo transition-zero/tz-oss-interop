@@ -198,4 +198,4 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the log contains "load(s) state a series that covers fewer than the 4 timeslices of the calendar"
-    And the file "decisions.md" contains "states an hour for 2 of the 4 timeslices of the calendar"
+    And the file "decisions.md" contains "`sienna.PowerLoad.heat.max_active_power` MW |  |  | the series of this load states an hour for 2 of the 4 timeslices"

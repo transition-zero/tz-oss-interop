@@ -83,7 +83,7 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     defaults = _build_table_defaults(held)
     parameters = held[TableKind.PARAMETER]
     files = [
-        *_build_set_files(schema, held[TableKind.SET], origins),
+        *_build_set_files(schema, held[TableKind.SET], origins, held[TableKind.EXTENSION]),
         *_build_parameter_files(schema, defaults, parameters, origins),
         *_build_extension_files(schema, defaults, held[TableKind.EXTENSION]),
     ]
@@ -125,9 +125,12 @@ def _build_units(held: HeldTables) -> Units:
 
 
 def _build_set_files(
-    schema: CanonicalSchema, sets: dict[str, pl.LazyFrame], origins: frozenset[str]
+    schema: CanonicalSchema,
+    sets: dict[str, pl.LazyFrame],
+    origins: frozenset[str],
+    extensions: dict[str, pl.LazyFrame],
 ) -> list[OtooleFile]:
-    declared = _list_declared_sets(schema, origins)
+    declared = _list_declared_sets(schema, origins) | _list_extension_sets(schema, extensions)
     return [
         _build_set_file(schema, name, table) for name, table in sets.items() if name in declared
     ]
@@ -140,6 +143,24 @@ def _list_declared_sets(schema: CanonicalSchema, origins: frozenset[str]) -> fro
         for name, entry in schema.parameters.items()
         if _is_written_parameter(schema, name, origins)
         for column in entry.column_names
+    )
+
+
+def _list_extension_sets(
+    schema: CanonicalSchema, extensions: dict[str, pl.LazyFrame]
+) -> frozenset[str]:
+    """Each set that an extension table of the stage keys by, which the run writes whole.
+
+    The sink writes every extension table, whatever the origins the run asks for, and each
+    column of one takes the OSeMOSYS name of the set that the reader matched it to. So a set
+    that an extension keys by is a symbol of the datafile and the model must declare it.
+    """
+    held = frozenset(schema.sets)
+    return frozenset(
+        column
+        for table in extensions.values()
+        for column in table.collect_schema().names()
+        if column in held
     )
 
 

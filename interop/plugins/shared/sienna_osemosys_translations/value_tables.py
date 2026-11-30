@@ -66,7 +66,7 @@ def set_value_tables(
         stated = [value for value in sources.values if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
         append_parameter_rows(state, parameter, _list_rows(single, years))
-        _record_values(single, recorder)
+        _record_values(stated, recorder)
     _report_absent(sources, recorder)
 
 
@@ -133,7 +133,11 @@ def _list_years(value: WrittenValue, years: Sequence[int]) -> Sequence[int]:
 
 
 def _record_values(stated: Sequence[WrittenValue], recorder: ScopedRecorder) -> None:
-    """One event for each value, and not one for each year that the value holds in."""
+    """One event for each value, and not one for each year that the value holds in.
+
+    Every value gets its event, and not only the one that writes the row, so the field of a
+    second component that states the same number for one key keeps its place in the trail.
+    """
     for value in stated:
         destination = build_osemosys_parameter(
             value.parameter, _build_name(value), value.value, value.unit

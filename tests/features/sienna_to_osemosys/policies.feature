@@ -275,6 +275,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
       | EU          | R1     | 2020 | 1     |
       | EU          | R2     | 2020 | 1     |
     And the log does not contain "state another number for a key of a parameter"
+    And the file "decisions.md" contains "`sienna.constraint.EU/CO2.extensions.members.R1`"
+    And the file "decisions.md" contains "`sienna.constraint.EU/NOx.extensions.members.R1`"
 
   Scenario: a limit of a year that names no year of its own is reported
     A value that states no year of its own holds in every year of the model, so a limit of one
@@ -314,3 +316,41 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     Then the pipeline exit code is 0
     And the log contains "name a member that no tag of the policy holds"
     And the file "decisions.md" contains "OSeMOSYS holds no tag of this policy for a member of this class"
+
+  Scenario: two policies that weight one member differently keep the first weight
+    `RETagTechnology` is keyed by the region of the member and by the member, and no column of
+    it names the policy. A target of one region and a target of a region group can both name
+    one technology of that region, so the two state one number between them: the leg keeps the
+    first and says what the second cost.
+    Given the system contains a ThermalStandard "WIND" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 0 prime_mover "WT" fuel "OTHER"
+    And the system has a constraint extension record "R1/renewable_share" with "type" set to "renewable_share"
+    And the system has a constraint extension record "R1/renewable_share" with "members" set to [{"name": "WIND", "member_class": "technology", "coefficient": 1.0}]
+    And the system has a constraint extension record "R1/renewable_share" with "limits" set to [{"period": "year", "value": 0.4, "unit": "fraction", "investment_period": 2020}]
+    And the system has a constraint extension record "EU/renewable_share" with "type" set to "renewable_share"
+    And the system has a constraint extension record "EU/renewable_share" with "members" set to [{"name": "R1", "member_class": "region"}, {"name": "WIND", "member_class": "technology", "coefficient": 0.5}]
+    And the system has a constraint extension record "EU/renewable_share" with "limits" set to [{"period": "year", "value": 0.6, "unit": "fraction", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/RETagTechnology.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | WIND       | 2020 | 1     |
+    And the log contains "state another number for a key of a parameter that a value of the group already states"
+    And the file "decisions.md" contains "another component of the group states 1 for this key of"
+
+  Scenario: a weight of 0 on one policy does not hide the weight of another
+    A value that equals the default of its parameter needs no row, so it writes none. The rule
+    that keeps one value for each key reads the values that write a row, so a weight of 0 on
+    the first policy leaves the weight of the second to reach the written model.
+    Given the system contains a ThermalStandard "WIND" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 0 prime_mover "WT" fuel "OTHER"
+    And the system has a constraint extension record "R1/renewable_share" with "type" set to "renewable_share"
+    And the system has a constraint extension record "R1/renewable_share" with "members" set to [{"name": "WIND", "member_class": "technology", "coefficient": 0.0}]
+    And the system has a constraint extension record "R1/renewable_share" with "limits" set to [{"period": "year", "value": 0.4, "unit": "fraction", "investment_period": 2020}]
+    And the system has a constraint extension record "EU/renewable_share" with "type" set to "renewable_share"
+    And the system has a constraint extension record "EU/renewable_share" with "members" set to [{"name": "R1", "member_class": "region"}, {"name": "WIND", "member_class": "technology", "coefficient": 0.5}]
+    And the system has a constraint extension record "EU/renewable_share" with "limits" set to [{"period": "year", "value": 0.6, "unit": "fraction", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/RETagTechnology.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | WIND       | 2020 | 0.5   |
+    And the log does not contain "state another number for a key of a parameter"

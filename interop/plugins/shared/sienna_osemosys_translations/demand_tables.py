@@ -148,18 +148,19 @@ def _report_hours_off_each_load(
         .collect()
     )
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
-    short = covered.filter(pl.col(_COVERED_TIMESLICES) < whole)
-    for row in short.sort(StagedTimeSeriesCol.COMPONENT).iter_rows(named=True):
+    behind = sources.table.select(LOAD_NAME, SOURCE_COMPONENT, SOURCE_ATTRIBUTE)
+    short = covered.join(behind, left_on=StagedTimeSeriesCol.COMPONENT, right_on=LOAD_NAME).filter(
+        pl.col(_COVERED_TIMESLICES) < whole
+    )
+    held = StagedTimeSeriesCol.COMPONENT
+    for row in short.sort(held).iter_rows(named=True):
         source = build_sienna_source(
-            Framework.SIENNA,
-            row[StagedTimeSeriesCol.COMPONENT],
-            StagedTimeSeriesCol.SNAPSHOT,
-            row[_COVERED_TIMESLICES],
+            row[SOURCE_COMPONENT], row[held], row[SOURCE_ATTRIBUTE], unit=UNIT_MW
         )
         note = _SHORT_SERIES_NOTE.format(covered=row[_COVERED_TIMESLICES], whole=whole)
         recorder.append(build_not_mapped([source], note))
     if short.height:
-        names = sorted(short[StagedTimeSeriesCol.COMPONENT].to_list())
+        names = sorted(short[held].to_list())
         log.warning(
             _SHORT_SERIES_WARNING,
             SIENNA_TO_OSEMOSYS_PIPELINE,
