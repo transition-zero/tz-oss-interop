@@ -119,7 +119,11 @@ def _list_named_pairs(canonical: dict[str, pl.LazyFrame], column: str) -> set[Me
     tables = [table for table in canonical.values() if _has_pair_columns(table, column)]
     if not tables:
         return set()
-    pairs = pl.concat([table.select(REGION, column).unique() for table in tables])
+    # `vertical_relaxed` takes the supertype of a column that two tables hold under different
+    # types, because a model's data never stops a translation.
+    pairs = pl.concat(
+        [table.select(REGION, column).unique() for table in tables], how="vertical_relaxed"
+    )
     return {MemberKey(region, member) for region, member in pairs.unique().collect().rows()}
 
 
