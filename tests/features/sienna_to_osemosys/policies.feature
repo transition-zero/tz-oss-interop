@@ -256,7 +256,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
   Scenario: two policies of one region group write one membership row for each region
     `RegionGroupTagRegion` is keyed by the group, the region and the year, and no column of it
     names the policy. So two records of one group state one membership between them, and the
-    leg keeps the first and reports the second.
+    leg writes one row of each key. Both records state the same membership of 1, so the
+    written model loses nothing and the leg reports nothing.
     Given the system contains an area "R2"
     And the system contains a bus "R2/electricity" in area "R2"
     And the system has a constraint extension record "EU/CO2" with "type" set to "primary_energy"
@@ -273,7 +274,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
       | REGIONGROUP | REGION | YEAR | VALUE |
       | EU          | R1     | 2020 | 1     |
       | EU          | R2     | 2020 | 1     |
-    And the log contains "name a key of a parameter that another value of the group already names"
+    And the log does not contain "state another number for a key of a parameter"
 
   Scenario: a limit of a year that names no year of its own is reported
     A value that states no year of its own holds in every year of the model, so a limit of one

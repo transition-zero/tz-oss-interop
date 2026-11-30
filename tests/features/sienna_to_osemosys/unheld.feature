@@ -42,7 +42,7 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the file "decisions.md" contains "OSeMOSYS holds no supplemental attribute of a technology"
     And the log contains "1 component(s) state an attribute of the type GeometricDistributionForcedOutage"
 
-  Scenario: a name that two Sienna types hold is reported
+  Scenario: two components that reach one member of the TECHNOLOGY set are reported
     PowerSystems.jl names a component once for each concrete type, and OSeMOSYS holds one flat
     set of technologies. So two components of one name reach one member of that set, and the
     rows of each join the rows of the other.
@@ -50,8 +50,17 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the system contains a RenewableDispatch "UNIT" on bus "R1/electricity" with base_power 50 rating 50 active_power 0 marginal_cost 0 prime_mover "WT"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log contains "1 component name(s) are held by more than one Sienna type"
-    And the file "decisions.md" contains "two Sienna components of two types hold this name"
+    And the log contains "1 member(s) of a set of the written model are reached by more than one Sienna component"
+    And the file "decisions.md" contains "reach this member of the technology set"
+
+  Scenario: a load and a generator of one name reach two sets and are no clash
+    A demand is keyed by the region and the fuel of its bus, so the name of a load reaches no
+    member of the technology set and no member of the storage set.
+    Given the system contains a ThermalStandard "UNIT" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system contains a PowerLoad "UNIT" on bus "R1/electricity" with max_active_power 50
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log does not contain "reached by more than one Sienna component"
 
   Scenario: a name that the leg derives and a component of that name collide
     The leg names the charging technology of a storage `<storage>/charge`, so a generator of
@@ -60,5 +69,5 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the system contains a ThermalStandard "B/charge" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log contains "component name(s) are held by more than one Sienna type"
-    And the file "decisions.md" contains "two Sienna components of two types hold this name"
+    And the log contains "member(s) of a set of the written model are reached by more than one Sienna component"
+    And the file "decisions.md" contains "reach this member of the technology set"

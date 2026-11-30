@@ -61,8 +61,11 @@ def append_parameter_rows(state: State, parameter: str, rows: ParameterRows) -> 
     """Add rows to one canonical parameter table, and keep the rows another group wrote.
 
     Two component groups can fill one parameter: a Sienna generator and the technology that
-    discharges a Sienna storage both state a `ResidualCapacity`.
+    discharges a Sienna storage both state a `ResidualCapacity`. A group that states no row
+    writes no table, so a parameter that no group fills reaches no file of the model.
     """
+    if not rows:
+        return
     written = list_destination_parameter_tables(state).get(parameter)
     table = pl.DataFrame(list(rows), schema=build_parameter_schema(parameter))
     whole = table if written is None else pl.concat([written.collect(), table])

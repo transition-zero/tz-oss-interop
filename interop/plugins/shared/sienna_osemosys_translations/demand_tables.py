@@ -280,7 +280,7 @@ def _set_annual_tables(
 ) -> None:
     for parameter in _ANNUAL_PARAMETERS:
         stated = annual.filter(pl.col(LOAD_PARAMETER) == parameter.value)
-        _append_table_rows(state, parameter.value, _list_annual_rows(stated, years))
+        append_parameter_rows(state, parameter.value, _list_annual_rows(stated, years))
         _record_demands(stated, parameter.value, _ANNUAL_DERIVATION, recorder, behind)
 
 
@@ -303,7 +303,7 @@ def _set_profile_table(
     """The share of the annual demand that each timeslice of a specified demand holds."""
     specified = pl.col(LOAD_PARAMETER) == DemandParameter.SPECIFIED_ANNUAL_DEMAND.value
     shares = _build_shares(demands.filter(specified), annual.filter(specified))
-    _append_table_rows(state, SPECIFIED_DEMAND_PROFILE, _list_profile_rows(shares, years))
+    append_parameter_rows(state, SPECIFIED_DEMAND_PROFILE, _list_profile_rows(shares, years))
     _record_demands(
         annual.filter(specified),
         SPECIFIED_DEMAND_PROFILE,
@@ -332,12 +332,6 @@ def _list_profile_rows(shares: pl.DataFrame, years: Sequence[int]) -> ParameterR
         for row in shares.iter_rows(named=True)
         for year in years
     ]
-
-
-def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
-    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
-    if rows:
-        append_parameter_rows(state, parameter, rows)
 
 
 def _record_demands(

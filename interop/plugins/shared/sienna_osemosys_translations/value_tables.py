@@ -9,9 +9,10 @@ default where a model states nothing. So a storage that may empty writes no `Min
 row.
 
 An OSeMOSYS CSV file holds one row for each key of its parameter, so the writer keeps the
-first value of each key and reports a later value of the same key. Two `constraint` records
-that name one member reach this, because OSeMOSYS keys the tag of a member by the member and
-not by the policy.
+first value of each key and writes no second row for it. Two `constraint` records that name
+one member reach this, because OSeMOSYS keys the tag of a member by the member and not by the
+policy. Two values of one key that agree cost the written model nothing, so the writer reports
+only a later value that states a different number.
 """
 
 from __future__ import annotations
@@ -47,13 +48,13 @@ from interop.plugins.shared.warning_text import name_a_few
 log = logging.getLogger(__name__)
 
 _REPEATED_NOTE = (
-    "another component of the group already states {kept:g} for this key of {parameter}, and "
-    "an OSeMOSYS CSV file holds one row for each key, so the written model keeps that value"
+    "another component of the group states {kept:g} for this key of {parameter}, and an "
+    "OSeMOSYS CSV file holds one row for each key, so the written model keeps that value"
 )
 _ABSENT_WARNING = "%s: %d value(s) reach no row of the written model: %s. Each one: %s"
 _REPEATED_WARNING = (
-    "%s: %d value(s) name a key of a parameter that another value of the group already names, "
-    "so the written model keeps the first of each: %s"
+    "%s: %d value(s) state another number for a key of a parameter that a value of the group "
+    "already states, so the written model keeps the first of each: %s"
 )
 
 
@@ -61,11 +62,11 @@ def set_value_tables(
     state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
-    single = _list_single_values(sources.values, recorder)
-    for parameter in _list_parameters(single):
-        stated = [value for value in single if _is_stated(value, parameter)]
-        _append_rows(state, parameter, _list_rows(stated, years))
-        _record_values(stated, recorder)
+    for parameter in _list_parameters(sources.values):
+        stated = [value for value in sources.values if _is_stated(value, parameter)]
+        single = _list_single_values(stated, recorder)
+        append_parameter_rows(state, parameter, _list_rows(single, years))
+        _record_values(single, recorder)
     _report_absent(sources, recorder)
 
 
@@ -77,12 +78,16 @@ def _list_parameters(values: Sequence[WrittenValue]) -> list[str]:
 def _list_single_values(
     values: Sequence[WrittenValue], recorder: ScopedRecorder
 ) -> list[WrittenValue]:
-    """The first value of each key of each parameter, and a report of every later one."""
+    """The first value of each key, and a report of every later one of another number.
+
+    The values that reach here state a number that the default of their parameter does not
+    hold, so each one writes a row and two of one key would write two rows of it.
+    """
     kept: dict[tuple[str, tuple[tuple[str, str], ...], int | None], WrittenValue] = {}
     repeated = []
     for value in values:
         held = kept.setdefault(_build_key(value), value)
-        if held is not value:
+        if held is not value and held.value != value.value:
             repeated.append((value, held))
     _report_repeated(repeated, recorder)
     return list(kept.values())
@@ -168,8 +173,3 @@ def _warn_absent(absent: Sequence[AbsentValue]) -> None:
 def _build_absent_name(absent: AbsentValue) -> str:
     """How a warning names one value, which is the component and the field behind it."""
     return f"{absent.source.name}.{absent.source.attribute}"
-
-
-def _append_rows(state: State, parameter: str, rows: ParameterRows) -> None:
-    if rows:
-        append_parameter_rows(state, parameter, rows)

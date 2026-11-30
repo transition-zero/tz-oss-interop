@@ -86,7 +86,7 @@ def set_generator_value_tables(
     values = build_generator_values(sources)
     for parameter in GENERATOR_VALUE_PARAMETERS:
         stated = _list_stated(values, parameter)
-        _append_table_rows(state, parameter, _list_rows(stated, parameter, years))
+        append_parameter_rows(state, parameter, _list_rows(stated, parameter, years))
         _record_values(stated, parameter, recorder)
 
 
@@ -147,9 +147,3 @@ def _build_name(row: dict[str, Any], parameter: str) -> str:
     keys = [column for column in columns if column not in (REGION, TECHNOLOGY, YEAR)]
     parts = [row[REGION], row[TECHNOLOGY], *(str(row[column]) for column in keys)]
     return NAME_SEPARATOR.join(parts)
-
-
-def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
-    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
-    if rows:
-        append_parameter_rows(state, parameter, rows)

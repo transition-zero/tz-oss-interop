@@ -122,7 +122,7 @@ def _set_residual_capacity(
     state: State, generators: pl.DataFrame, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     rows = _list_capacity_rows(generators, years)
-    _append_table_rows(state, SupplyParameter.RESIDUAL_CAPACITY, rows)
+    append_parameter_rows(state, SupplyParameter.RESIDUAL_CAPACITY, rows)
     _record_capacities(generators, recorder)
 
 
@@ -157,7 +157,7 @@ def _set_activity_ratios(
     flows = build_generator_flows(sources)
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
-        _append_table_rows(state, parameter, _list_flow_rows(stated, years))
+        append_parameter_rows(state, parameter, _list_flow_rows(stated, years))
         _record_flows(stated, parameter, recorder)
 
 
@@ -202,7 +202,7 @@ def _set_capacity_factor(
     if hours.height == 0:
         return
     shares = _build_shares(sources, hours)
-    _append_table_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
+    append_parameter_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
     _record_shares(shares, sources.table, recorder)
 
 
@@ -305,12 +305,6 @@ def _report_unrecovered_ratio(generators: pl.DataFrame, recorder: ScopedRecorder
 
 
 # --- the tables and the names they take -----------------------------------------
-
-
-def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
-    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
-    if rows:
-        append_parameter_rows(state, parameter, rows)
 
 
 def _build_source(row: dict[str, Any], attribute: str, value: Any, unit: str) -> Any:

@@ -153,3 +153,20 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
       | VALUE              |
       | gas-combined-cycle |
+
+  Scenario: a model whose only parameter the run leaves out still declares its core sets
+    A set reaches the written model where a parameter that the run asks for could key by it,
+    and not where this model happens to fill it. `REGION` and `STORAGE` are both sets of
+    OSeMOSYS v1.0.1, so a model whose one parameter comes from tz-osemosys keeps them, and
+    `REGIONGROUP`, which no core parameter keys by, still goes out.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "STORAGE" holds "DAM"
+    And the otoole parameter "StorageBalanceDay" keyed by "REGION STORAGE" with default 0 has the rows:
+      | REGION | STORAGE | VALUE |
+      | R1     | DAM     | 1     |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "outputs/model/csv/REGION.csv" exists
+    And the file "outputs/model/csv/STORAGE.csv" exists
+    And the file "outputs/model/csv/REGIONGROUP.csv" does not exist
+    And the file "outputs/model/csv/StorageBalanceDay.csv" does not exist

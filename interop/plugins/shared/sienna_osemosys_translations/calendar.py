@@ -19,6 +19,7 @@ not sum to 1 rather than changing a weight that a model stated.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -46,7 +47,10 @@ _HOURS_FIELD = "hours"
 _TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
 
-_UNUSABLE_REASON = "states {hours} hour(s) and a weight of {weight}, so the leg leaves it out"
+_UNUSABLE_REASON = (
+    "states {hours} hour(s) and a weight of {weight}, which is no span of a finite number of "
+    "hours, so the leg leaves it out"
+)
 _ZONED_REASON = (
     "states the time zone of {timestamp}, and the snapshots of the series state none, so the "
     "leg leaves it out"
@@ -190,7 +194,7 @@ def list_usable_records(
 
 def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
     """The first fault of the record, or None where the leg can read its span."""
-    if record.hours < 1 or record.weight <= 0:
+    if record.hours < 1 or not math.isfinite(record.weight) or record.weight <= 0:
         return _RecordFault(
             _HOURS_FIELD,
             record.hours,

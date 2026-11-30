@@ -72,12 +72,6 @@ def set_calendar_tables(
     _set_memberships(state, calendar, recorder)
 
 
-def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
-    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
-    if rows:
-        append_parameter_rows(state, parameter, rows)
-
-
 def _set_year_split(
     state: State, calendar: Calendar, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
@@ -86,7 +80,7 @@ def _set_year_split(
         for timeslice in calendar.timeslices
         for year in years
     ]
-    _append_table_rows(state, YEAR_SPLIT, rows)
+    append_parameter_rows(state, YEAR_SPLIT, rows)
     for timeslice in calendar.timeslices:
         recorder.append(_build_year_split_event(timeslice))
 
@@ -109,7 +103,7 @@ def _set_day_split(
         for bracket in brackets
         for year in years
     ]
-    _append_table_rows(state, DAY_SPLIT, rows)
+    append_parameter_rows(state, DAY_SPLIT, rows)
     for bracket in brackets:
         destination = build_osemosys_parameter(DAY_SPLIT, bracket, _BRACKET_SHARE)
         recorder.append(build_defaulted([destination], _DAY_SPLIT_NOTE))
@@ -130,7 +124,7 @@ def _set_days_in_day_type(
         for days in calendar.day_type_days
         for year in years
     ]
-    _append_table_rows(state, DAYS_IN_DAY_TYPE, rows)
+    append_parameter_rows(state, DAYS_IN_DAY_TYPE, rows)
     for days in calendar.day_type_days:
         name = f"{days.season}{NAME_SEPARATOR}{days.day_type}"
         source = build_sienna_source(_RECORD_KIND, name, _DAYS_FIELD, days.days)
@@ -142,7 +136,7 @@ def _set_memberships(state: State, calendar: Calendar, recorder: ScopedRecorder)
     """Each flag that puts one timeslice in a season, a day type or a daily time bracket."""
     for membership in _MEMBERSHIPS:
         rows = _list_membership_rows(calendar, membership)
-        _append_table_rows(state, membership.parameter, rows)
+        append_parameter_rows(state, membership.parameter, rows)
         _record_membership(membership, _list_members(rows, membership.column), recorder)
 
 

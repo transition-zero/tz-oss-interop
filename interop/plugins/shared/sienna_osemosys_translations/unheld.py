@@ -25,6 +25,7 @@ import polars as pl
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
+from interop.plugins.shared.osemosys_canonical.constants import STORAGE, TECHNOLOGY
 from interop.plugins.shared.sienna_constants import (
     SIENNA_ID_COLUMN,
     SIENNA_NAME_COLUMN,
@@ -68,13 +69,13 @@ _ATTRIBUTE_NOTE = (
 )
 
 _SHARED_NAME_NOTE = (
-    "two Sienna components of two types hold this name, and the written model holds one flat "
-    "set of technologies and one of fuels, so the rows of one component join the rows of the "
-    "other and the values of both are wrong"
+    "two Sienna components of two types reach this member of the {set_name} set of the written "
+    "model, which is flat, so the rows of one component join the rows of the other and the "
+    "values of both are wrong"
 )
 _SHARED_NAME_WARNING = (
-    "%s: %d component name(s) are held by more than one Sienna type, and one member of a set "
-    "of the written model cannot tell two components apart: %s"
+    "%s: %d member(s) of a set of the written model are reached by more than one Sienna "
+    "component, and a flat set cannot tell two components apart: %s"
 )
 
 _TRANSFORMER_WARNING = (
@@ -101,58 +102,76 @@ def report_unheld(state: State, recorder: ScopedRecorder) -> None:
     _report_shared_names(state, recorder)
 
 
-# The staged tables whose rows each reach one member of a set of the written model.
-_NAMED_TABLES: tuple[str, ...] = (
+# The staged tables whose rows reach one member of the TECHNOLOGY set, by the name that each
+# gives that member: a generator and a line give their own name, and a storage and a reservoir
+# name the technologies that charge and discharge them.
+_TECHNOLOGY_TABLES: tuple[str, ...] = (
     SiennaTable.GENERATORS,
-    SiennaTable.STORAGE,
     SiennaTable.LINES,
     SiennaTable.LINKS,
-    SiennaTable.LOADS,
+    SiennaTable.STORAGE,
     SiennaTable.RESERVOIRS,
+)
+# The staged tables whose rows reach one member of the STORAGE set.
+_STORAGE_TABLES: tuple[str, ...] = (SiennaTable.STORAGE, SiennaTable.RESERVOIRS)
+# Each set of the written model that two components can collide in, and the tables behind it.
+_NAMED_SETS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (TECHNOLOGY, _TECHNOLOGY_TABLES),
+    (STORAGE, _STORAGE_TABLES),
 )
 
 
 def _report_shared_names(state: State, recorder: ScopedRecorder) -> None:
-    """Each component name that two Sienna types hold, which one set member cannot tell apart."""
-    shared = sorted(
-        (name, types) for name, types in _build_types_by_name(state).items() if len(types) > 1
-    )
-    for name, types in shared:
+    """Each member of a set that two Sienna components reach, which the model cannot tell apart.
+
+    A set of the written model is flat, so two components whose names reach one member of it
+    share every row of every parameter that keys by that member. Two components that reach
+    two different sets collide in nothing, so a load and a generator of one name are no clash.
+    """
+    shared = [
+        (set_name, name, types)
+        for set_name, tables in _NAMED_SETS
+        for name, types in sorted(_build_types_by_name(state, tables).items())
+        if len(types) > 1
+    ]
+    for set_name, name, types in shared:
         source = build_sienna_source(", ".join(sorted(types)), name, SIENNA_NAME_COLUMN, name)
-        recorder.append(build_not_mapped([source], _SHARED_NAME_NOTE))
+        recorder.append(build_not_mapped([source], _SHARED_NAME_NOTE.format(set_name=set_name)))
     if shared:
-        names = [name for name, _ in shared]
+        names = [f"{set_name} {name}" for set_name, name, _ in shared]
         log.warning(
             _SHARED_NAME_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
         )
 
 
-def _build_types_by_name(state: State) -> dict[str, set[str]]:
-    """The Sienna types that hold each technology name of the written model.
-
-    A storage and a reservoir each give a technology a name of their own, such as
-    `<storage>/charge`, so a component of that name collides with it in the one flat set.
-    """
+def _build_types_by_name(state: State, tables: tuple[str, ...]) -> dict[str, set[str]]:
+    """The Sienna types behind each member that `tables` name, by that member's name."""
     held: dict[str, set[str]] = {}
-    for table_key in _NAMED_TABLES:
+    for table_key in tables:
         for row in _list_rows(state, table_key, SIENNA_NAME_COLUMN):
             name = row.get(SIENNA_NAME_COLUMN)
             if name is None:
                 continue
             found = str(row.get(SiennaGeneratorCol.SIENNA_TYPE) or table_key)
-            held.setdefault(str(name), set()).add(found)
-            for derived in _list_derived_names(str(name), table_key):
-                held.setdefault(derived, set()).add(f"{found} ({table_key})")
+            for member in _list_member_names(str(name), table_key, tables):
+                held.setdefault(member, set()).add(found)
     return held
 
 
-def _list_derived_names(name: str, table_key: str) -> list[str]:
-    """Each technology that the leg names after one component of the system."""
+def _list_member_names(name: str, table_key: str, tables: tuple[str, ...]) -> list[str]:
+    """The members of the set that one component reaches, under the name of each.
+
+    A storage and a reservoir reach a member of the `STORAGE` set under their own name, and
+    members of the `TECHNOLOGY` set under the names that the leg gives the technologies that
+    charge and discharge them.
+    """
+    if tables is _STORAGE_TABLES:
+        return [name]
     if table_key == SiennaTable.STORAGE:
         return [build_charge_technology(name), build_discharge_technology(name)]
     if table_key == SiennaTable.RESERVOIRS:
         return [build_inflow_technology(name)]
-    return []
+    return [name]
 
 
 def _report_transformers(state: State, recorder: ScopedRecorder) -> None:

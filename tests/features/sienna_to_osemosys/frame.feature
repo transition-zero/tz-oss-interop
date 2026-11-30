@@ -125,6 +125,16 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log contains "the series states no snapshot at the hour of 2 timeslice(s)"
     And the file "decisions.md" contains "no snapshot of the series states the hour"
 
+  Scenario: a representative period of a weight that is not a number is left out
+    A span of the year needs a finite weight, and a weight that is not a number states none.
+    A model's data never stops a translation, so the record goes out with a report.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight nan
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "which is no span of a finite number of hours"
+    And the log contains "no usable span of hours"
+
   Scenario: two records of one season and one day type that disagree keep the first value
     `DaysInDayType` is keyed by the season, the day type and the year, so two records of one
     season and one day type state one value between them.
