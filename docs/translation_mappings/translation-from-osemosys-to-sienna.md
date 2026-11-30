@@ -490,7 +490,7 @@ penalty as an event of its own, and the cost event reads them.
 | `fuel_buses` | MWh/MWh | For each fuel that the plant takes in at the operations mode and that is not electricity, `input_activity_ratio` / the electricity output ratio, keyed by the bus of the fuel, `<region>/<fuel>`. No PyPSA field: PyPSA states it as the `bus0` and the `efficiency` of a `Link`. |
 | `output_buses` | MWh/MWh | For each fuel that the plant puts out at the operations mode and that is not electricity, `output_activity_ratio` / the electricity output ratio, keyed by the bus of the fuel, `<region>/<fuel>`. No PyPSA field: PyPSA states it as a further port of a `Link` with a positive efficiency. |
 | `own_marginal_cost` | $/MWh | The own cost, plus the penalty of the own emissions of the plant, without a fuel term. Only where `fuel_buses` is stated. |
-| `own_emission_rates_t_per_mwh` | t/MWh | For each pollutant, `EmissionActivityRatio` at the operations mode / the electricity output ratio, without the rate of a fuel. Only where `fuel_buses` is stated. |
+| `own_emission_rates_t_per_mwh` | t/MWh | For each pollutant, `EmissionActivityRatio` at the operations mode / the electricity output ratio, without the rate of a fuel. Only where `fuel_buses` is stated, and empty where the plant states no rate of its own, because the producer of the fuel carries the emission of the fuel. |
 | Each other field | | Refer to [The values that Sienna has no field for](#the-values-that-sienna-has-no-field-for). |
 
 The Sienna to PyPSA hop reads `fuel_buses`, `output_buses`, `own_marginal_cost` and

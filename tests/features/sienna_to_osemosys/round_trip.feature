@@ -171,6 +171,17 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
     Then the pipeline exit code is 0
     And the file "validation-report.md" contains "No validation issues found"
 
+  Scenario: the emission of the gas comes back at its producer alone
+    The gas well emits 0.2 t of CO2 for each MWh of gas, and the plant that burns the gas
+    states no rate of its own. The sidecar record of the plant states that its own rate is
+    empty, so the written model holds the rate of the well alone. A rate on the plant as well
+    would count the emission of the gas two times.
+    When I run the round trip "osemosys-round-trip" from "model" into "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/EmissionActivityRatio.csv" states the values:
+      | REGION | TECHNOLOGY | EMISSION | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | ATGASWELL  | CO2      | 1                 | 2030 | 0.2   |
+
   Scenario: the emission penalty of the source model reaches no row of the written model
     The forward leg folded the penalty of each pollutant into the variable cost of the
     technology that emits it, so the written variable cost carries the penalty and

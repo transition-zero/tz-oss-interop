@@ -815,8 +815,9 @@ and writes an otoole CSV model again. This section writes the system of
 the written model with `stage_osemosys_csv`, and gives the difference of each parameter against
 the AETOS input.
 
-We did the runs of this section on 2026-11-28, on the branch `issue-196-aetos-round-trip` of
-tz-oss-interop. They read the three files of `outputs/operations/`. Get the AETOS input as
+We did the runs of this section again on 2026-11-30, on the branch
+`issue-188-emit-osemosys-csv` of tz-oss-interop, after the leg stopped writing the emission of
+a fuel at the plant that burns it. They read the three files of `outputs/operations/`. Get the AETOS input as
 [Get the input](#get-the-input) says, and make the project and the mappings file as
 [The mappings file](#the-mappings-file) says.
 
@@ -837,7 +838,7 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemo
 
 `wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
 and not for the 54 of OSeMOSYS v1.0.1 alone. The run writes 41 CSV files, the otoole
-configuration and the mappings file to `outputs/round_trip/`. The CSV files are 119 MB.
+configuration and the mappings file to `outputs/round_trip/`. The CSV files are 118 MB.
 
 The console shows six warnings:
 
@@ -892,7 +893,7 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to
 | --- | --- | --- |
 | Sets | 11 | 11 |
 | Parameters with a file | 54 | 30 |
-| Parameter rows | 1,024,108 | 3,184,803 |
+| Parameter rows | 1,024,108 | 3,170,453 |
 | Extension tables | 159 | 0 |
 
 The written model holds three times the rows of the input and fewer parameters. Two rules give
@@ -980,7 +981,7 @@ holds one entry for each cause.
 | `Conversionls` | 16 | 96 | One row for each of the 96 timeslices. |
 | `DaySplit` | 140 | 840 | 24 brackets of one hour each, in all 35 years. Each value is 1 / 8760 and the input states the share of the bracket that it holds. |
 | `DaysInDayType` | 0 | 140 | The input states no row and takes the default. The leg writes the days of each season and day type that the `representative_period` record states. |
-| `EmissionActivityRatio` | 31,080 | 34,825 | 995 components in all 35 years. 453 rows of 2021 share a key with the input, of which 421 match it exactly and 32 carry the quotient of the rating ratio. The other 542 rows are 132 modes and 410 plants that draw their fuel from a bus. [The written model counts the emission of a fuel two times](#the-written-model-counts-the-emission-of-a-fuel-two-times) states what the plant rows do. |
+| `EmissionActivityRatio` | 31,080 | 20,475 | 585 components in all 35 years. 453 rows of 2021 share a key with the input, of which 421 match it exactly and 32 carry the quotient of the rating ratio. The other 132 rows name a mode that travels as a record of its own. No row names a plant that draws its fuel from a bus, which [The emission of a fuel comes back at its producer](#the-emission-of-a-fuel-comes-back-at-its-producer) states. |
 | `EmissionsPenalty` | 1,050 | 0 | No row. `VariableCost` holds it. |
 | `FixedCost` | 71,295 | 32,830 | 938 technologies in all 35 years. 872 rows of 2021 share a key with the input, of which 856 match it exactly and 16 carry the quotient of the rating ratio. The other 66 rows name a mode, as `CapitalCost` does. |
 | `InputActivityRatio` | 74,760 | 37,485 | 1,071 flows in all 35 years. 184 rows of 2021 name a flow that the input does not name under that key: the 26 charging technologies, 66 modes and the flow back of 92 lines. The flow back takes the first mode name that the held mode and the record do not claim, and the share of the capacity that its direction carries, so its mode name and its two ratios differ from the input. |
@@ -1008,32 +1009,26 @@ holds one entry for each cause.
 
 The other 44 parameters of the canonical schema hold no row on either side.
 
-### The written model counts the emission of a fuel two times
+### The emission of a fuel comes back at its producer
 
 A plant that burns a fuel pays no price for the fuel in the written model. Its `VariableCost` is
 the `own_marginal_cost` of its record, which is its own cost without the fuel, and the producer
 of the fuel states the price. For example `ATCOCHPH1` writes 2.97 USD/MWh and the coal producer
 `ATCO00I00` writes 39.04 USD/MWh.
 
-The emission rate does not follow the same rule. The forward leg added the rate of the producer
-of each fuel to the rate of the plant, and it writes the sum in `emission_rates_t_per_mwh` of the
-record. It sets `own_emission_rates_t_per_mwh`, which holds the rate of the plant alone, on 1 of
-the 557 records of a plant that draws a fuel from a bus. The reverse leg reads
-`own_emission_rates_t_per_mwh` first and `emission_rates_t_per_mwh` after it, so 411 plants of
-this model get the rate of their fuel. The producer of the fuel states the same rate against the
-fuel. So an `AnnualEmissionLimit` of the written model counts the CO2 of each MWh of coal, gas
-and oil two times: one time at the producer and one time at the plant.
+The emission rate follows the same rule. The forward leg writes the rate of the plant alone in
+`own_emission_rates_t_per_mwh` of the record, and that field is empty where the plant states no
+rate of its own, which is the case for 411 of the 557 records of a plant that draws a fuel from
+a bus. The reverse leg reads `own_emission_rates_t_per_mwh` first, so no plant of this model
+gets the rate of its fuel. The producer of the fuel states that rate against the fuel, so an
+`AnnualEmissionLimit` of the written model counts the CO2 of each MWh of coal, gas and oil one
+time.
 
-`ATCOCHPH1` is one of the 411. The written model gives it 0.828657 t/MWh of electricity, which is
-2.43322 MWh of coal for each MWh of electricity times the 0.34056 t/MWh of the coal producer. The
-written model also gives `ATCO00I00` its 0.34056 t/MWh.
-
-This is a defect and not a rule. #196 scopes new translation behaviour out, so this rung records
-it. The forward leg must set `own_emission_rates_t_per_mwh` on each record that states
-`fuel_buses`, which is about 10 lines in
-`interop/plugins/shared/osemosys_sienna_translations/_generators.py` and two scenarios. A solve
-of the written model is not in this case study, so the size of the double count in tonnes is not
-measured.
+`ATCOCHPH1` is one of the 411. The written model gives it no `EmissionActivityRatio` row, and
+gives `ATCO00I00` its 0.34056 t/MWh of coal, which is the 0.0946 Mt/PJ that AETOS states. A run
+before this rule gave the plant 0.828657 t/MWh of electricity as well, which is 2.43322 MWh of
+coal for each MWh of electricity times the rate of the coal producer, and the limit counted the
+coal two times.
 
 ### What the AETOS round trip does not exercise
 
