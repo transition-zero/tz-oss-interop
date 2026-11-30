@@ -672,6 +672,21 @@ def given_power_load_max_active_power_series(
 
 @given(
     parsers.parse(
+        'the PowerLoad "{name}" states a max_active_power series of {series} every {hours:d} hours'
+    )
+)
+def given_power_load_max_active_power_series_every_hours(
+    sienna_system_builder: SiennaSystemBuilder, name: str, hours: int, series: str
+) -> None:
+    """Replace the series of this load with one whose step is `hours` and not one hour."""
+    values = [float(v) for v in series.split()]
+    sienna_system_builder.set_time_series_resolution(
+        "PowerLoad", name, "max_active_power", values, hours
+    )
+
+
+@given(
+    parsers.parse(
         'the PowerLoad "{name}" states a max_active_power series from "{start}" of {series}'
     )
 )

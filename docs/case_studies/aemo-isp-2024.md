@@ -311,16 +311,21 @@ and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files,
 configuration and the mappings file. The CSV files are 136 MB. The sink writes a file only for
 a table that the stage holds, so a parameter with no row gets no file.
 
-The console shows six warnings:
+The console shows seven warnings:
 
 ```
-WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 8688 hour(s) of the series
+WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 8688 snapshot(s) of the series
+WARNING ... sienna-to-osemosys: the series covers 4344 hour(s) from 2025-01-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
 WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 547 technology(ies): AGLHAL01, AGLHAL02, AGLHAL03 and 544 more
 WARNING ... sienna-to-osemosys: 16 line(s) join two regions, so each is left out. Each one: CNSW-NNSW, CNSW-SNW, CQ-GG and 13 more
 WARNING ... sienna-to-osemosys: 163 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: Annual GPG Limit, Barron Gorge Constraint, Basslink Daily Energy Limit and 160 more
 WARNING ... 79 extension record(s) reach no mapping, so each is dropped: bus CNSW, bus CQ, bus CSA and 76 more
 WARNING ... 3263 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ADPPV1.retirement_year, generator ADPPV1.carrier, generator ADPPV1.p_nom_extendable and 3260 more
 ```
+
+The second warning says that the series covers 4,344 hours from 1 January 2025, because the
+step of the series is half an hour. Each invented timeslice takes an equal share of a whole
+year, so the written model states those 181 days as one year.
 
 The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
 `validation-report.md` holds "No validation issues found". Each of the twelve regions holds a
@@ -409,7 +414,7 @@ All twelve regions hold a demand. `CapacityFactor` holds 3,562,080 rows for 410 
 | Group | Events |
 | --- | --- |
 | Values derived | 10,993 |
-| Translator defaults applied | 566 |
+| Translator defaults applied | 567 |
 | Components skipped | 179 |
 | Fields not mapped | 4,157 |
 

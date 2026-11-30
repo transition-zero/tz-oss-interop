@@ -6,8 +6,9 @@ from the record, and the daily time bracket is the hour of the period. `DaysInDa
 back as the record states it.
 
 The sidecar is an optional input. With no representative period the leg invents one timeslice
-for each hour of the series, each standing for an equal share of the year, and records every
-value that it invents.
+for each snapshot of the series, each standing for an equal share of the year, and records
+every value that it invents. Such a calendar states the window of the series as a whole year,
+whatever that window covers, so the leg reports a window that is not one year.
 """
 
 from __future__ import annotations
@@ -46,12 +47,25 @@ _UNUSABLE_WARNING = (
 )
 _INVENTED_NOTE = (
     "the sidecar states no representative period, so the leg invented the calendar: one "
-    "timeslice for each of the {hours} hour(s) of the series, each of an equal share of the year"
+    "timeslice for each of the {snapshots} snapshot(s) of the series, each of an equal share "
+    "of the year"
 )
 _INVENTED_WARNING = (
     "%s: the sidecar states no representative period, so the leg invented the calendar: one "
-    "timeslice for each of the %d hour(s) of the series"
+    "timeslice for each of the %d snapshot(s) of the series"
 )
+_WINDOW_NOTE = (
+    "the series covers {covered} hour(s) from {first}, and not the {year} hours of a year, and "
+    "each invented timeslice takes an equal share of a whole year, so the written model states "
+    "that window as a whole year"
+)
+_WINDOW_WARNING = (
+    "%s: the series covers %s hour(s) from %s, and not the %d hours of a year, so the written "
+    "model states that window as a whole year"
+)
+# The covered hours of a series of whole hours land on a whole number, so a difference of one
+# hour or less is rounding and not a window that falls short of the year.
+_WINDOW_TOLERANCE_HOURS = 1.0
 _DISAGREEING_DAYS_NOTE = (
     "another representative period of the same season and day type states {kept} days in the "
     "day type, so the leg leaves this value out"
@@ -174,14 +188,36 @@ def _record_disagreeing_days(
 
 
 def _build_invented_calendar(window: SeriesWindow | None, recorder: ScopedRecorder) -> Calendar:
-    hours = 1 if window is None else window.hours
-    weight = HOURS_PER_YEAR / hours
-    timeslices = tuple(Timeslice(name=str(hour + 1), weight=weight) for hour in range(hours))
-    _report_invented_calendar(hours, recorder)
+    snapshots = 1 if window is None else window.snapshots
+    weight = HOURS_PER_YEAR / snapshots
+    timeslices = tuple(Timeslice(name=str(hour + 1), weight=weight) for hour in range(snapshots))
+    _report_invented_calendar(snapshots, recorder)
+    _report_part_year_window(window, recorder)
     return Calendar(timeslices, ())
 
 
-def _report_invented_calendar(hours: int, recorder: ScopedRecorder) -> None:
+def _report_invented_calendar(snapshots: int, recorder: ScopedRecorder) -> None:
     destination = build_osemosys_member(TIMESLICE, ALL_COMPONENTS)
-    recorder.append(build_defaulted([destination], _INVENTED_NOTE.format(hours=hours)))
-    log.warning(_INVENTED_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, hours)
+    recorder.append(build_defaulted([destination], _INVENTED_NOTE.format(snapshots=snapshots)))
+    log.warning(_INVENTED_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, snapshots)
+
+
+def _report_part_year_window(window: SeriesWindow | None, recorder: ScopedRecorder) -> None:
+    """Say so where the series covers a window that is not one year.
+
+    Each invented timeslice takes an equal share of a whole year, whatever the series covers,
+    so a window of one month becomes a whole year of the written model. The user reads the
+    window and decides whether the model answers their question.
+    """
+    if window is None or _is_one_year(window):
+        return
+    covered = f"{window.covered_hours:g}"
+    first = window.first_timestamp.isoformat()
+    destination = build_osemosys_member(TIMESLICE, ALL_COMPONENTS)
+    note = _WINDOW_NOTE.format(covered=covered, first=first, year=HOURS_PER_YEAR)
+    recorder.append(build_defaulted([destination], note))
+    log.warning(_WINDOW_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, covered, first, HOURS_PER_YEAR)
+
+
+def _is_one_year(window: SeriesWindow) -> bool:
+    return abs(window.covered_hours - HOURS_PER_YEAR) <= _WINDOW_TOLERANCE_HOURS

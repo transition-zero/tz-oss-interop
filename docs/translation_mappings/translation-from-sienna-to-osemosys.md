@@ -233,17 +233,21 @@ shares still sum to 1. Such a calendar states no season, no day type and no dail
 so `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` each get no
 row and the `SEASON`, `DAYTYPE` and `DAILYTIMEBRACKET` sets each get no member.
 `decisions.md` records the whole calendar as a translator default, and one warning names the
-steps.
+snapshots.
 
-**The invented calendar reads no step length and no window.** A system of 8,760 hourly steps
-gives a timeslice of one hour, which is exact. A system whose series covers part of the year,
-or whose step is not one hour, gives a timeslice whose weight does not match the clock. A month
-of 720 hourly steps gives 720 timeslices of 12.1667 hours each, so the written model states
-that month as the whole year.
-[The CAISO round trip](../case_studies/caiso-sa26.md#what-the-written-model-holds) measures that
-case, and
-[the CEN round trip](../case_studies/cen-po12meses-2026-09.md#what-the-written-model-holds)
-measures a two-hour step.
+**An invented calendar states the window of the series as a whole year.** A series of 8,760
+hourly snapshots covers the year, so each timeslice is one hour, which is exact. A series that
+covers more or less than the year gives a timeslice whose weight does not match the clock: a
+month of 720 hourly snapshots gives 720 timeslices of 12.1667 hours each, so the written model
+states that month as the whole year. The leg cannot hold a part of a year, because the shares
+of `YearSplit` must sum to 1, so it reports the window instead. It reads the first snapshot,
+the last snapshot and their count, and where the covered hours are not the 8760 hours of a
+year, within one hour, it records a translator default and writes one warning that states the
+covered hours and the first snapshot.
+[The CAISO round trip](../case_studies/caiso-sa26.md#write-the-model) reports a window of 720
+hours from 1 September 2026, and
+[the CEN round trip](../case_studies/cen-po12meses-2026-09.md#write-the-model) reports 9,408
+hours, because its step is two hours.
 
 A system that states no series at all gets one timeslice.
 

@@ -292,10 +292,12 @@ and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files,
 configuration and the mappings file. The CSV files are 283 MB. The sink writes a file only for
 a table that the stage holds, so a parameter with no row gets no file.
 
-The console shows seven warnings:
+The console shows ten warnings:
 
 ```
-WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 4704 hour(s) of the series
+WARNING ... sienna-to-osemosys: 28 fuel(s) have a demand and nothing that supplies them, so a written OSeMOSYS model does not solve. Fuels: AltoNorte110, Antofagasta110, Apoquindo110 and 25 more
+WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 4704 snapshot(s) of the series
+WARNING ... sienna-to-osemosys: the series covers 9408 hour(s) from 2026-09-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
 WARNING ... sienna-to-osemosys: 137 load(s) ask for no energy in any hour of the calendar, so each is left out. Each one: AJahuel110_LD, AJahuel110_R, AMelipilla220_L and 134 more
 WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 1993 technology(ies): AGUAS_BLANCAS, ANDES_U1-U2_DIE, ANDES_U3_DIE and 1990 more
 WARNING ... sienna-to-osemosys: 67 reservoir(s) state a level that is not energy, so each is left out. Each one: ABANICO, ANCOA, ANGOSTURA and 64 more
@@ -305,19 +307,18 @@ WARNING ... 1072 extension record(s) reach no mapping, so each is dropped: bus A
 WARNING ... 6936 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ABASTIBLE_CONCON_FV.carrier, generator ABASTIBLE_CONCON_FV.p_nom_extendable, generator ABASTIBLE_CONCON_FV.category and 6933 more
 ```
 
-The validator `sienna_fuel_supply` runs before the sink, and on this model it names 28 fuels:
-
-```
-WARNING ... sienna-to-osemosys: 28 fuel(s) have a demand and nothing that supplies them, so a written OSeMOSYS model does not solve. Fuels: AltoNorte110, Antofagasta110, Apoquindo110 and 25 more
-```
-
-`validation-report.md` holds one row for each of the 28. Each bus of this model states no fuel
-in its name, so each bus is one OSeMOSYS region, and every line of the model joins two regions.
-The leg writes no technology for such a line, so 28 of the 140 regions that hold a demand hold
-nothing that supplies electricity. An OSeMOSYS solve of the written model is infeasible, and the
-28 names say where to add a producer.
+The first warning comes from the validator `sienna_fuel_supply`, which runs before the sink.
+`validation-report.md` holds one row for each of the 28 fuels. Each bus of this model states no
+fuel in its name, so each bus is one OSeMOSYS region, and every line of the model joins two
+regions. The leg writes no technology for such a line, so 28 of the 140 regions that hold a
+demand hold nothing that supplies electricity. An OSeMOSYS solve of the written model is
+infeasible, and the 28 names say where to add a producer.
 [The validator of the Sienna pipeline](../translation_mappings/translation-from-sienna-to-osemosys.md#the-validator-of-the-sienna-pipeline)
 states the rule.
+
+The third warning says that the series covers 9,408 hours from 1 September 2026, which is 392
+days and not a year. Each invented timeslice takes an equal share of a whole year, so the
+written model states those 392 days as one year.
 
 ### Read the written model again
 
@@ -409,7 +410,7 @@ shows.
 | Group | Events |
 | --- | --- |
 | Values derived | 10,625 |
-| Translator defaults applied | 2,012 |
+| Translator defaults applied | 2,013 |
 | Components skipped | 918 |
 | Fields not mapped | 10,289 |
 

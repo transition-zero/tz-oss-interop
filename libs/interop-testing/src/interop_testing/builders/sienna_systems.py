@@ -814,6 +814,26 @@ class SiennaSystemBuilder:
         self._check_not_saved(f"time series {name!r} for {owner_name!r}")
         self._time_series.append(single_time_series(owner_type, owner_name, name, values, start))
 
+    def set_time_series_resolution(
+        self, owner_type: str, owner_name: str, name: str, values: list[float], hours: int
+    ) -> None:
+        """Replace the series of one owner with one whose step is ``hours``."""
+        self._check_not_saved(f"time series {name!r} for {owner_name!r}")
+        self._time_series = [
+            row
+            for row in self._time_series
+            if (row.get("owner_name"), row.get("name")) != (owner_name, name)
+        ]
+        self._time_series.append(
+            single_time_series(
+                owner_type,
+                owner_name,
+                name,
+                values,
+                resolution_seconds=hours * TIME_SERIES_RESOLUTION_SECONDS,
+            )
+        )
+
     def add_arc_time_series(self, line: str, name: str, values: list[float]) -> None:
         """Add a per-unit series that the Arc of a Line owns, which has no name."""
         self._check_not_saved(f"time series {name!r} for the Arc of {line!r}")

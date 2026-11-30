@@ -16,14 +16,30 @@ from interop.core.pipeline import State
 from interop.plugins.shared.constants import StagedTimeSeriesCol
 
 _FIRST_COL = "first"
-_HOURS_COL = "hours"
+_LAST_COL = "last"
+_COUNT_COL = "count"
+_SECONDS_PER_HOUR = 3600.0
+_ONE_SNAPSHOT_HOURS = 1.0
 
 
 class SeriesWindow(NamedTuple):
-    """The first snapshot of the series, and how many snapshots it holds."""
+    """The first and the last snapshot of the series, and how many snapshots it holds."""
 
     first_timestamp: datetime
-    hours: int
+    last_timestamp: datetime
+    snapshots: int
+
+    @property
+    def covered_hours(self) -> float:
+        """The hours that the snapshots cover, which is their span plus one step.
+
+        The step is the span divided by the steps between the first snapshot and the last, so
+        a series of one snapshot covers one hour.
+        """
+        if self.snapshots < 2:
+            return _ONE_SNAPSHOT_HOURS
+        span = (self.last_timestamp - self.first_timestamp).total_seconds() / _SECONDS_PER_HOUR
+        return span * self.snapshots / (self.snapshots - 1)
 
 
 def find_series_window(state: State) -> SeriesWindow | None:
@@ -33,17 +49,19 @@ def find_series_window(state: State) -> SeriesWindow | None:
         return None
     summary = staged.select(
         pl.col(StagedTimeSeriesCol.SNAPSHOT).min().alias(_FIRST_COL),
-        pl.col(StagedTimeSeriesCol.SNAPSHOT).n_unique().alias(_HOURS_COL),
+        pl.col(StagedTimeSeriesCol.SNAPSHOT).max().alias(_LAST_COL),
+        pl.col(StagedTimeSeriesCol.SNAPSHOT).n_unique().alias(_COUNT_COL),
     ).collect()
     return _find_window(summary)
 
 
 def _find_window(summary: pl.DataFrame) -> SeriesWindow | None:
     first = summary.item(0, _FIRST_COL)
-    hours = summary.item(0, _HOURS_COL)
-    if first is None or not hours:
+    last = summary.item(0, _LAST_COL)
+    snapshots = summary.item(0, _COUNT_COL)
+    if first is None or last is None or not snapshots:
         return None
-    return SeriesWindow(first, int(hours))
+    return SeriesWindow(first, last, int(snapshots))
 
 
 def list_series_snapshots(state: State) -> list[datetime]:

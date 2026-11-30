@@ -153,6 +153,24 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "the leg invented the calendar"
     And the log contains "invented the calendar"
 
+  Scenario: the leg reports a series that covers a window that is not one year
+    Each invented timeslice takes an equal share of a whole year, whatever the series covers,
+    so a window of four hours becomes a whole year of the written model. A reader of a model
+    of one month of hours must know that the model states that month as the whole year.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the series covers 4 hour(s) from 2020-01-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year"
+    And the file "decisions.md" contains "states that window as a whole year"
+
+  Scenario: a series whose snapshots cover a whole year gets no report of the window
+    The four snapshots sit 2190 hours apart, so the series covers the 8760 hours of the year,
+    and each invented timeslice takes the share of the year that it covers.
+    Given the PowerLoad "L1" states a max_active_power series of 10 20 30 40 every 2190 hours
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "one timeslice for each of the 4 snapshot(s) of the series"
+    And the log does not contain "as a whole year"
+
   Scenario: no set holds a member that no parameter table names
     An invented calendar states no season, no day type and no daily time bracket, so no
     parameter table names one and the written model declares none of the three sets.

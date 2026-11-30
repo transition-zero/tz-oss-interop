@@ -403,12 +403,13 @@ def single_time_series(
     name: str,
     values: list[float],
     initial_time: str = TIME_SERIES_INITIAL_TIME,
+    resolution_seconds: int = TIME_SERIES_RESOLUTION_SECONDS,
 ) -> dict[str, Any]:
     return {
         "owner_type": owner_type,
         "owner_name": owner_name,
         "name": name,
-        "resolution_seconds": TIME_SERIES_RESOLUTION_SECONDS,
+        "resolution_seconds": resolution_seconds,
         "initial_time": initial_time,
         "values": values,
     }
