@@ -57,6 +57,31 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | electricity |
       | gas/lng     |
 
+  Scenario: a bus of the topology that a record also holds takes the location of that record
+    A bus of the system can carry a `bus` record too, and the location of that record is the
+    region. The name alone would read the part after the last separator as the fuel, so a
+    fuel whose name holds a separator would reach the wrong region and the wrong fuel.
+    Given the system contains a bus "R1/gas/lng" in area "R1"
+    And the system has a bus extension record "R1/gas/lng" with "location" set to "R1"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+    And the otoole CSV file "outputs/model/csv/FUEL.csv" has the rows:
+      | VALUE       |
+      | electricity |
+      | gas/lng     |
+
+  Scenario: the YearSplit of a stated period names the record that states its weight
+    A timeslice of the written model is named after the record and its hour, and the record
+    is what states the weight, so the event names the record and not the timeslice.
+    Given the system has a representative period "day" from "2030-01-01T00:00:00" of 24 hours with weight 365
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "`sienna.representative_period.day.weight` = 365.0"
+    And the file "decisions.md" does not contain "`sienna.representative_period.day/1.weight`"
+
   Scenario: a representative period that states no usable span of hours is left out
     A model's data never stops a translation, so a record of no hours or of no weight is left
     out, the leg reports it and the records that do state a span still give the calendar.

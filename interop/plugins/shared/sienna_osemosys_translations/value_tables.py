@@ -38,6 +38,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    AbsentValue,
     WrittenValue,
     WrittenValues,
 )
@@ -49,6 +50,7 @@ _REPEATED_NOTE = (
     "another component of the group already states {kept:g} for this key of {parameter}, and "
     "an OSeMOSYS CSV file holds one row for each key, so the written model keeps that value"
 )
+_ABSENT_WARNING = "%s: %d value(s) reach no row of the written model: %s. Each one: %s"
 _REPEATED_WARNING = (
     "%s: %d value(s) name a key of a parameter that another value of the group already names, "
     "so the written model keeps the first of each: %s"
@@ -143,9 +145,29 @@ def _build_name(value: WrittenValue) -> str:
 
 
 def _report_absent(sources: WrittenValues, recorder: ScopedRecorder) -> None:
-    """One `NOT_MAPPED` event for each value of the group that no Sienna field states."""
+    """One `NOT_MAPPED` event for each value of the group that no Sienna field states.
+
+    The console reads one warning for each note, and not one for each value, because a real
+    model states one cause hundreds of times.
+    """
     for absent in sources.absent:
         recorder.append(build_not_mapped([absent.source], absent.note))
+    _warn_absent(sources.absent)
+
+
+def _warn_absent(absent: Sequence[AbsentValue]) -> None:
+    by_note: dict[str, list[str]] = {}
+    for value in absent:
+        by_note.setdefault(value.note, []).append(_build_absent_name(value))
+    for note, names in sorted(by_note.items()):
+        log.warning(
+            _ABSENT_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), note, name_a_few(names)
+        )
+
+
+def _build_absent_name(absent: AbsentValue) -> str:
+    """How a warning names one value, which is the component and the field behind it."""
+    return f"{absent.source.name}.{absent.source.attribute}"
 
 
 def _append_rows(state: State, parameter: str, rows: ParameterRows) -> None:

@@ -168,3 +168,16 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
       | REGION | TECHNOLOGY    | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GAS           | electricity | 1                 | 2020 | 1     |
       | R1     | PHS/discharge | electricity | 1                 | 2020 | 0.95  |
+
+  Scenario: neither technology of a storage builds above the power limits of the storage
+    The power limits of the Sienna storage bound the fleet of the charging technology and of
+    the discharging one, and the default of `TotalAnnualMaxCapacityInvestment` is no limit, so
+    a model could move more than those limits allow.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY     | YEAR | VALUE |
+      | R1     | PHS/charge     | 2020 | 0     |
+      | R1     | PHS/discharge  | 2020 | 0     |
+    And the file "decisions.md" contains "new capacity of the technology would move more than those limits allow"

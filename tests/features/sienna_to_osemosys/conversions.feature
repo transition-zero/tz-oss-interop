@@ -193,6 +193,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
     Then the pipeline exit code is 0
     And the file "outputs/model/csv/OutputActivityRatio.csv" does not exist
     And the file "decisions.md" contains "holds no output activity ratio for that bus"
+    And the file "decisions.md" contains "`sienna.conversion.GASIFIER.extensions.bus1` = R1/gas"
 
   Scenario: a further port whose bus balances in another region is reported and left out
     OSeMOSYS keys each activity ratio of a technology by the region of that technology, so a
@@ -206,3 +207,5 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
       | REGION | TECHNOLOGY | FUEL | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GASIFIER   | gas  | 1                 | 2020 | 0.8   |
     And the file "decisions.md" contains "the bus of this port balances in another region"
+    And the file "decisions.md" contains "`sienna.conversion.GASIFIER.extensions.bus2` = R2/heat"
+    And the log contains "value(s) reach no row of the written model"

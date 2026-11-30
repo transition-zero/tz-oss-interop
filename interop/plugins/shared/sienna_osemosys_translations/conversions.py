@@ -230,17 +230,24 @@ def build_conversion_sources(
     return WrittenValues(tuple(values), tuple(absent))
 
 
+def _build_bus_field(bus_field: str, bus: object) -> StatedField:
+    """The record field of one port, whose value is the bus that the field names."""
+    return StatedField(bus_field, str(bus), "")
+
+
 def _list_absent_ports(row: ConversionRow) -> Iterator[AbsentValue]:
     """Each port of the record that reaches no activity ratio of the written model."""
     if row.record.bus1 is not None and row.record.efficiency is None:
-        stated = StatedField("bus1", None, "")
-        yield AbsentValue(row.build_source(stated), _NO_EFFICIENCY_NOTE)
+        yield AbsentValue(
+            row.build_source(_build_bus_field("bus1", row.record.bus1)), _NO_EFFICIENCY_NOTE
+        )
     for bus_field, share_field in _FURTHER_PORTS:
         bus = getattr(row.record, bus_field)
         share = getattr(row.record, share_field)
         if bus is not None and share is not None and not row.is_own_region(str(bus)):
-            stated = StatedField(bus_field, share, UNIT_PER_UNIT)
-            yield AbsentValue(row.build_source(stated), _OTHER_REGION_NOTE)
+            yield AbsentValue(
+                row.build_source(_build_bus_field(bus_field, bus)), _OTHER_REGION_NOTE
+            )
 
 
 # --- the records that hold a technology -----------------------------------------

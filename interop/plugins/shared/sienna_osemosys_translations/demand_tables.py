@@ -11,6 +11,7 @@ model meet it in any timeslice.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -51,12 +52,16 @@ from interop.plugins.shared.sienna_osemosys_translations.destination import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_derived,
+    build_not_mapped,
     build_osemosys_parameter,
     build_sienna_source,
 )
 from interop.plugins.shared.sienna_osemosys_translations.hours import TIMESLICE_HOURS
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
+from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
+
+log = logging.getLogger(__name__)
 
 SPECIFIED_DEMAND_PROFILE = DemandParameter.SPECIFIED_DEMAND_PROFILE.value
 
@@ -78,6 +83,16 @@ _ANNUAL_DERIVATION = (
     "of the year that the timeslice covers"
 )
 _PROFILE_DERIVATION = "the energy of one timeslice / the energy of the whole year"
+# How many timeslices of the calendar the series of one load states an hour for.
+_COVERED_TIMESLICES = "covered_timeslices"
+_SHORT_SERIES_NOTE = (
+    "the series of this load states an hour for {covered} of the {whole} timeslices of the "
+    "calendar, so the annual demand of the load holds those hours alone"
+)
+_SHORT_SERIES_WARNING = (
+    "%s: %d load(s) state a series that covers fewer than the %d timeslices of the calendar, "
+    "so the annual demand of each holds the hours that its series states: %s"
+)
 _NO_ENERGY_NOTE = (
     "the load asks for no energy over the timeslices of the year, so it spreads over no "
     "demand profile and is left out"
@@ -98,6 +113,7 @@ def set_demand_tables(
     """Write the demand of each fuel, over the years of the model."""
     if sources.table.height == 0 or hours.height == 0:
         return
+    _report_hours_off_each_load(sources, hours, recorder)
     energy = _build_timeslice_energy(sources, hours)
     kept = _drop_quiet_loads(sources.table, energy, recorder)
     demands = _build_demands(energy, kept)
@@ -114,6 +130,43 @@ def _build_timeslice_energy(sources: DemandSources, hours: pl.DataFrame) -> pl.L
     """One row for each load and each timeslice, with the energy that the load asks for."""
     shaped = pl.concat([_build_shaped(sources, hours), _build_flat(sources, hours)])
     return shaped.with_columns((pl.col(_LOAD_MW) * pl.col(TIMESLICE_HOURS)).alias(_LOAD_ENERGY))
+
+
+def _report_hours_off_each_load(
+    sources: DemandSources, hours: pl.DataFrame, recorder: ScopedRecorder
+) -> None:
+    """Each shaped load whose own series states fewer hours than the calendar holds.
+
+    One series of a system states the window of the whole system, so the calendar reports an
+    hour that no series holds. A load of its own shorter series still loses the hours that it
+    does not hold, and those hours fall out of its annual demand.
+    """
+    covered = (
+        sources.series.join(hours.lazy(), on=StagedTimeSeriesCol.SNAPSHOT, how="inner")
+        .group_by(StagedTimeSeriesCol.COMPONENT)
+        .agg(pl.col(TIMESLICE).n_unique().alias(_COVERED_TIMESLICES))
+        .collect()
+    )
+    whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
+    short = covered.filter(pl.col(_COVERED_TIMESLICES) < whole)
+    for row in short.sort(StagedTimeSeriesCol.COMPONENT).iter_rows(named=True):
+        source = build_sienna_source(
+            Framework.SIENNA,
+            row[StagedTimeSeriesCol.COMPONENT],
+            StagedTimeSeriesCol.SNAPSHOT,
+            row[_COVERED_TIMESLICES],
+        )
+        note = _SHORT_SERIES_NOTE.format(covered=row[_COVERED_TIMESLICES], whole=whole)
+        recorder.append(build_not_mapped([source], note))
+    if short.height:
+        names = sorted(short[StagedTimeSeriesCol.COMPONENT].to_list())
+        log.warning(
+            _SHORT_SERIES_WARNING,
+            SIENNA_TO_OSEMOSYS_PIPELINE,
+            len(names),
+            whole,
+            name_a_few(names),
+        )
 
 
 def _build_shaped(sources: DemandSources, hours: pl.DataFrame) -> pl.LazyFrame:

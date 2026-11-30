@@ -323,13 +323,12 @@ def _build_activity_value(route: RouteRow) -> WrittenValue:
     This is the only writer of the parameter, so `_ROUTE_VALUES` holds no entry for the field;
     two entries would write two rows of one key.
     """
-    stated = StatedField(
-        "capacity_to_activity_unit", route.record.capacity_to_activity_unit, UNIT_MWH_PER_MW
-    )
+    number = route.record.capacity_to_activity_unit
+    stated = StatedField("capacity_to_activity_unit", number, UNIT_MWH_PER_MW)
     return WrittenValue(
         TradeParameter.CAPACITY_TO_ACTIVITY_UNIT,
         route.route_keys,
-        float(route.record.capacity_to_activity_unit or HOURS_PER_YEAR),
+        HOURS_PER_YEAR if number is None else float(number),
         UNIT_MWH_PER_MW,
         route.build_source(stated),
         _ACTIVITY_DERIVATION,

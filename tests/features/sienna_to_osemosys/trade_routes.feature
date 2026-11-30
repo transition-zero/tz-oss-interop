@@ -155,3 +155,13 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of two regio
       | REGION | _REGION | FUEL        | VALUE |
       | R1     | R2      | electricity | 4380  |
     And the log does not contain "name a key of a parameter that another value of the group already names"
+
+  Scenario: a route that states a capacity to activity unit of 0 keeps that 0
+    A record that states 0 states that one MW of the capacity of the route moves nothing, and
+    0 is a value of the model and not the absence of one.
+    Given the system has a conversion extension record "R1/R2/electricity" with "capacity_to_activity_unit" set to 0
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TradeCapacityToActivityUnit.csv" states the values:
+      | REGION | _REGION | FUEL        | VALUE |
+      | R1     | R2      | electricity | 0     |

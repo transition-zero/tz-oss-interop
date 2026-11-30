@@ -41,6 +41,11 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_not_mapped,
     build_sienna_source,
 )
+from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
+    build_charge_technology,
+    build_discharge_technology,
+    build_inflow_technology,
+)
 from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
@@ -123,16 +128,31 @@ def _report_shared_names(state: State, recorder: ScopedRecorder) -> None:
 
 
 def _build_types_by_name(state: State) -> dict[str, set[str]]:
-    """The Sienna types that hold each component name of the tables the leg reads."""
+    """The Sienna types that hold each technology name of the written model.
+
+    A storage and a reservoir each give a technology a name of their own, such as
+    `<storage>/charge`, so a component of that name collides with it in the one flat set.
+    """
     held: dict[str, set[str]] = {}
     for table_key in _NAMED_TABLES:
         for row in _list_rows(state, table_key, SIENNA_NAME_COLUMN):
             name = row.get(SIENNA_NAME_COLUMN)
             if name is None:
                 continue
-            found = row.get(SiennaGeneratorCol.SIENNA_TYPE) or table_key
-            held.setdefault(str(name), set()).add(str(found))
+            found = str(row.get(SiennaGeneratorCol.SIENNA_TYPE) or table_key)
+            held.setdefault(str(name), set()).add(found)
+            for derived in _list_derived_names(str(name), table_key):
+                held.setdefault(derived, set()).add(f"{found} ({table_key})")
     return held
+
+
+def _list_derived_names(name: str, table_key: str) -> list[str]:
+    """Each technology that the leg names after one component of the system."""
+    if table_key == SiennaTable.STORAGE:
+        return [build_charge_technology(name), build_discharge_technology(name)]
+    if table_key == SiennaTable.RESERVOIRS:
+        return [build_inflow_technology(name)]
+    return []
 
 
 def _report_transformers(state: State, recorder: ScopedRecorder) -> None:

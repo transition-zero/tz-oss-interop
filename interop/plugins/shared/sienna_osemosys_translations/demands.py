@@ -15,6 +15,7 @@ year, which is what the forward leg names it.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import polars as pl
@@ -52,6 +53,8 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
+
+log = logging.getLogger(__name__)
 
 # One row for each load, in OSeMOSYS words, before any canonical table exists.
 LOAD_NAME = "load_name"
@@ -248,7 +251,11 @@ def _list_component_series(state: State) -> list[pl.LazyFrame]:
 
 
 def _list_companion_series(state: State) -> list[pl.LazyFrame]:
-    """The megawatts of each hour that the companion parquet of a `load` record states."""
+    """The megawatts of each hour that the companion parquet of a `load` record states.
+
+    The companion of a `load` record holds one value column, `p_set`, so a companion that
+    reaches this reader states it.
+    """
     frame = state.source_extension_series.get(ExtensionKind.LOAD)
     if frame is None or LoadCompanionCol.P_SET not in frame.collect_schema().names():
         return []

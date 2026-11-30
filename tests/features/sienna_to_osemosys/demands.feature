@@ -185,3 +185,17 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
       | REGION | FUEL | YEAR | VALUE   |
       | R1     | gas  | 2020 | 2190000 |
     And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" sums the VALUE column to 1 for each "FUEL"
+
+  Scenario: a load whose series covers fewer hours than the calendar is reported
+    One series of a system states the window of the whole system, so a load of its own shorter
+    series loses the hours that it does not hold, and those hours fall out of its annual
+    demand.
+    Given the system contains a bus "R1/heat" in area "R1"
+    And the system contains a PowerLoad "electricity" on bus "R1/electricity" with max_active_power 100
+    And the PowerLoad "electricity" has a max_active_power series 10 20 30 40
+    And the system contains a PowerLoad "heat" on bus "R1/heat" with max_active_power 100
+    And the PowerLoad "heat" has a max_active_power series 10 20
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "load(s) state a series that covers fewer than the 4 timeslices of the calendar"
+    And the file "decisions.md" contains "states an hour for 2 of the 4 timeslices of the calendar"

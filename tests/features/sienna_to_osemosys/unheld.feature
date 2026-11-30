@@ -52,3 +52,13 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     Then the pipeline exit code is 0
     And the log contains "1 component name(s) are held by more than one Sienna type"
     And the file "decisions.md" contains "two Sienna components of two types hold this name"
+
+  Scenario: a name that the leg derives and a component of that name collide
+    The leg names the charging technology of a storage `<storage>/charge`, so a generator of
+    that name reaches the same member of the one flat set of technologies.
+    Given the system contains an EnergyReservoirStorage "B" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the system contains a ThermalStandard "B/charge" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "component name(s) are held by more than one Sienna type"
+    And the file "decisions.md" contains "two Sienna components of two types hold this name"

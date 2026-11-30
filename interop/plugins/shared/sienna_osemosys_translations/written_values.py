@@ -18,10 +18,14 @@ FIRST_MODE = "1"
 
 
 class StatedField(NamedTuple):
-    """The Sienna field behind one written value: its name, its value and its unit."""
+    """The Sienna field behind one written value: its name, its value and its unit.
+
+    A field states a number in nearly every case, and the name of a bus where the value that
+    the field holds is that name.
+    """
 
     attribute: str
-    value: float | None
+    value: float | str | None
     unit: str
 
 
