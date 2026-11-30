@@ -838,15 +838,17 @@ parameters:
 The sink writes one CSV file for each destination table: a set under its OSeMOSYS name, a
 parameter under its `osemosys_name`, and an extension table under its raw name. The
 configuration states the type, the indices, the `dtype` and the default of each file. `dtype` is
-`float` for a parameter and `str` for a set. The step `osemosys_canonical_resolve_defaults` turns
+`float` for a parameter and `str` for a set. The step `osemosys_canonical_build_destination_stage` turns
 each `default_from` of the schema into a number before the sink runs, because an otoole
 configuration states one number for each default.
 
 **`wants_every_parameter` is the parameter that asks for all 82.** GNU MathProg refuses a
 datafile that sets a parameter that its model file does not declare, and 25 of the 82 parameters
-come from tz-osemosys v0.4.1 and 3 from the OSeMOSYS MUIO model v5.7. So the default output runs
-on a stock OSeMOSYS v1.0.1 model file, and a user of tz-osemosys or of a MUIO model file asks for
-the rest. The sink leaves out each parameter whose origin the run did not ask for, and writes one
+come from tz-osemosys v0.4.1 and 3 from the OSeMOSYS MUIO model v5.7. So the default output
+states the core parameter set alone, which a stock OSeMOSYS v1.0.1 model file declares, and a
+user of tz-osemosys or of a MUIO model file asks for the rest. The filter reads the canonical
+parameters: the sink writes every extension table whatever the run asks for, so a model that
+holds one still needs a model file that declares it. The sink leaves out each parameter whose origin the run did not ask for, and writes one
 warning that names the parameter and its origin.
 
 The mappings file that the sink writes states the units of the `metadata/units` table of the

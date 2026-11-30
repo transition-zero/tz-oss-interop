@@ -247,7 +247,7 @@ def _report_service_members(state: State, recorder: ScopedRecorder) -> None:
             source = build_sienna_source(
                 str(row[SiennaStagedAssociationCol.COMPONENT_TYPE]),
                 str(row[SiennaStagedAssociationCol.COMPONENT_NAME]),
-                key,
+                SiennaStagedAssociationCol.SERVICE_NAME,
                 row[SiennaStagedAssociationCol.SERVICE_NAME],
             )
             recorder.append(build_not_mapped([source], _SERVICE_NOTE))

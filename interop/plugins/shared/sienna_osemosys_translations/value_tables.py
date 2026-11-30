@@ -8,8 +8,11 @@ A value that equals the default of its parameter needs no row, because OSeMOSYS 
 default where a model states nothing. So a storage that may empty writes no `MinStorageCharge`
 row.
 
-An OSeMOSYS CSV file holds one row for each key of its parameter, so the writer keeps the
-first value of each key and writes no second row for it. Two `constraint` records that name
+An OSeMOSYS CSV file holds one row for each key of its parameter, so the writer gives each key
+one row. An activity ratio states how much of one fuel one unit of the activity moves, and a
+component can move one fuel through two ports, so the values of one key sum. Every other
+parameter states one fact about one key, so the writer keeps the first value of each key and
+writes no second row for it. Two `constraint` records that name
 one member reach this, because OSeMOSYS keys the tag of a member by the member and not by the
 policy. Two values of one key that agree cost the written model nothing, so the writer reports
 only a later value that states a different number.
@@ -22,7 +25,7 @@ from collections.abc import Sequence
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.osemosys_canonical.constants import YEAR
+from interop.plugins.shared.osemosys_canonical.constants import YEAR, FlowParameter
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     NAME_SEPARATOR,
@@ -50,6 +53,11 @@ log = logging.getLogger(__name__)
 _REPEATED_NOTE = (
     "another component of the group states {kept:g} for this key of {parameter}, and an "
     "OSeMOSYS CSV file holds one row for each key, so the written model keeps that value"
+)
+# The parameters whose values of one key sum, because each states a part of one quantity: a
+# technology can take one fuel in through two ports, and OSeMOSYS holds one ratio for the fuel.
+_SUMMED_PARAMETERS: frozenset[str] = frozenset(
+    {FlowParameter.INPUT_ACTIVITY_RATIO, FlowParameter.OUTPUT_ACTIVITY_RATIO}
 )
 _ABSENT_WARNING = "%s: %d value(s) reach no row of the written model: %s. Each one: %s"
 _REPEATED_WARNING = (
@@ -86,8 +94,13 @@ def _list_single_values(
     kept: dict[tuple[str, tuple[tuple[str, str], ...], int | None], WrittenValue] = {}
     repeated = []
     for value in values:
-        held = kept.setdefault(_build_key(value), value)
-        if held is not value and held.value != value.value:
+        key = _build_key(value)
+        held = kept.get(key)
+        if held is None:
+            kept[key] = value
+        elif value.parameter in _SUMMED_PARAMETERS:
+            kept[key] = held._replace(value=held.value + value.value)
+        elif held.value != value.value:
             repeated.append((value, held))
     _report_repeated(repeated, recorder)
     return list(kept.values())

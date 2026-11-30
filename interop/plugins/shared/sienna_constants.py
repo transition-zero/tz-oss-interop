@@ -442,6 +442,7 @@ class SiennaStructField:
     FUNCTION_DATA = "function_data"
     PROPORTIONAL_TERM = "proportional_term"
     CONSTANT_TERM = "constant_term"
+    QUADRATIC_TERM = "quadratic_term"
     INPUT_AT_ZERO = "input_at_zero"
     POWER_UNITS = "power_units"
     VOM_COST = "vom_cost"

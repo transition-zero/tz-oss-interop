@@ -39,7 +39,10 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     TECHNOLOGY,
     FlowParameter,
 )
-from interop.plugins.shared.osemosys_sienna_constants import SupplyParameter
+from interop.plugins.shared.osemosys_sienna_constants import (
+    InvestmentParameter,
+    SupplyParameter,
+)
 from interop.plugins.shared.sienna_constants import (
     SiennaACBusCol,
     SiennaLineCol,
@@ -55,6 +58,7 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
@@ -156,6 +160,10 @@ _TWO_REGIONS_NOTE = (
 _NO_FLOW_NOTE = (
     "a technology of no capacity moves nothing, so the written model holds no technology for "
     "a line that carries no power either way"
+)
+_NO_INVESTMENT_DERIVATION = (
+    "0, because the rating of the line is what it can carry and the written model prices no "
+    "new capacity of a line, so a line that a model could build would carry more at no cost"
 )
 _NO_AVAILABILITY_NOTE = (
     "the capacity of the technology is the megawatts that the line carries / the share of the "
@@ -321,6 +329,7 @@ def _list_values(row: dict[str, Any]) -> Iterator[WrittenValue]:
     costs."""
     if not row[IS_STAND_IN]:
         yield _build_capacity_value(row)
+        yield _build_no_investment_value(row)
     if row[AVAILABILITY] is not None:
         yield _build_availability_value(row)
     for direction in _list_directions(row):
@@ -339,6 +348,24 @@ def _build_capacity_value(row: dict[str, Any]) -> WrittenValue:
         UNIT_MW,
         _build_source(row, stated),
         _CAPACITY_DERIVATION,
+    )
+
+
+def _build_no_investment_value(row: dict[str, Any]) -> WrittenValue:
+    """The line builds nothing, because the default of the parameter is no limit.
+
+    The rating of the line is what it can carry, and the written model prices no new capacity
+    of a line, so a line that a model could build would carry more power at no cost.
+    """
+    peak_mw = _choose_peak_mw(row)
+    stated = StatedField(_choose_peak_attribute(row), peak_mw, UNIT_MW)
+    return WrittenValue(
+        InvestmentParameter.MAX_CAPACITY_INVESTMENT,
+        {REGION: row[REGION], TECHNOLOGY: row[TECHNOLOGY]},
+        NO_INVESTMENT,
+        UNIT_MW,
+        _build_source(row, stated),
+        _NO_INVESTMENT_DERIVATION,
     )
 
 

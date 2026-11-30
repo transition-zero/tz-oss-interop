@@ -220,9 +220,20 @@ def _list_record_buses(state: State) -> set[str]:
     held: set[str] = set()
     for generator in _read_records(state, ExtensionKind.GENERATOR, GeneratorExtension):
         held |= _list_generator_outputs(generator)
+    locations = _build_record_locations(state)
     for conversion in _read_records(state, ExtensionKind.CONVERSION, ConversionExtension):
-        held |= _list_conversion_outputs(conversion)
+        if conversion.bus0 is not None:
+            held |= _list_conversion_outputs(conversion, locations)
     return held
+
+
+def _build_record_locations(state: State) -> dict[str, str]:
+    """The location that each `bus` record states, by the name of its bus."""
+    return {
+        record.name: record.location
+        for record in _read_records(state, ExtensionKind.BUS, BusExtension)
+        if record.location is not None
+    }
 
 
 def _list_generator_outputs(record: GeneratorExtension) -> set[str]:
@@ -232,20 +243,32 @@ def _list_generator_outputs(record: GeneratorExtension) -> set[str]:
     return {str(bus) for bus in outputs if bus is not None}
 
 
-def _list_conversion_outputs(record: ConversionExtension) -> set[str]:
-    """Each port of the record whose efficiency is above 0.
+def _list_conversion_outputs(record: ConversionExtension, locations: dict[str, str]) -> set[str]:
+    """Each port of the record that the leg writes an output activity ratio for.
 
-    The leg writes the output of `bus1` only where the record states an `efficiency`, so a
-    record that states none supplies nothing and this reader must agree with the leg.
+    The leg writes the output of a port only where the record states the share that reaches it
+    and the bus of the port balances in the region of the technology, so this reader agrees
+    with the leg or a fuel that nothing supplies passes the validator.
     """
+    held = _read_region(str(record.bus0), locations)
     ports = (
         (record.bus1, record.efficiency),
         (record.bus2, record.efficiency2),
         (record.bus3, record.efficiency3),
     )
     return {
-        str(bus) for bus, flow in ports if bus is not None and flow is not None and flow > _NO_FLOW
+        str(bus)
+        for bus, flow in ports
+        if bus is not None
+        and flow is not None
+        and flow > _NO_FLOW
+        and _read_region(str(bus), locations) == held
     }
+
+
+def _read_region(bus: str, locations: dict[str, str]) -> str:
+    """The region that one bus balances in, under the rule that the bus group states."""
+    return build_bus_members(bus, locations.get(bus)).region
 
 
 def _read_records(state: State, kind: ExtensionKind, model: type[_Record]) -> list[_Record]:

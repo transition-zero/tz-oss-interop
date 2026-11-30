@@ -23,6 +23,8 @@ _LAST_COL = "last"
 _COUNT_COL = "count"
 _SECONDS_PER_HOUR = 3600.0
 _ONE_SNAPSHOT_HOURS = 1.0
+# How many timeslices of the calendar the series of one component states an hour for.
+_COVERED = "covered_timeslices"
 
 
 class SeriesWindow(NamedTuple):
@@ -99,3 +101,23 @@ def list_series_snapshots(state: State) -> list[datetime]:
         .collect()
     )
     return snapshots[StagedTimeSeriesCol.SNAPSHOT].to_list()
+
+
+def list_short_series(
+    series: pl.LazyFrame, hours: pl.DataFrame, component: str, timeslice: str
+) -> dict[str, int]:
+    """Each component of `series` that states an hour for fewer timeslices than `hours` holds.
+
+    A component of a shorter series keeps the hours that it states, and the hours it does not
+    state take the default of the parameter: a capacity factor of 1 and no demand. So the
+    caller reports the component and writes nothing from its series.
+    """
+    whole = hours.select(pl.col(timeslice).n_unique()).item()
+    covered = (
+        series.join(hours.lazy(), on=StagedTimeSeriesCol.SNAPSHOT, how="inner")
+        .group_by(component)
+        .agg(pl.col(timeslice).n_unique().alias(_COVERED))
+        .collect()
+    )
+    short = covered.filter(pl.col(_COVERED) < whole)
+    return dict(zip(short[component].to_list(), short[_COVERED].to_list(), strict=True))

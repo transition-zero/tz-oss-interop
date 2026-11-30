@@ -405,6 +405,18 @@ class SiennaSystemBuilder:
             }
         )
 
+    def set_generator_quadratic_term(self, name: str, term: float) -> None:
+        """Bend the variable cost curve of one generator, which OSeMOSYS prices no activity by."""
+        self._check_not_saved(f"cost curve of generator {name!r}")
+        for row in self._generators:
+            if row["name"] != name:
+                continue
+            curve = row["operation_cost"]["variable_operation_cost"]["value_curve"]
+            curve["function_data"]["function_type"] = "QUADRATIC"
+            curve["function_data"]["quadratic_term"] = term
+            return
+        raise KeyError(f"the system holds no generator named {name!r}")
+
     def set_load_power_units(self, name: str, power_units: str) -> None:
         self._check_not_saved(f"power_units for PowerLoad {name!r}")
         self._load_by_name(name)["power_units"] = power_units

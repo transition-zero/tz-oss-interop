@@ -90,6 +90,14 @@ LIFETIME_FIELD = "lifetime_years"
 _HOURS_ATTRIBUTE = SiennaStorageCol.STORAGE_CAPACITY
 _LEVEL_ATTRIBUTE = SiennaStorageCol.INITIAL_STORAGE_CAPACITY_LEVEL
 _LOWEST_LEVEL_ATTRIBUTE = f"{SiennaStorageCol.STORAGE_LEVEL_LIMITS}.{SiennaStructField.MIN}"
+_HIGHEST_LEVEL_ATTRIBUTE = f"{SiennaStorageCol.STORAGE_LEVEL_LIMITS}.{SiennaStructField.MAX}"
+# The whole energy of the storage, which a highest level below states it holds less of.
+_WHOLE_LEVEL = 1.0
+_HIGHEST_LEVEL_NOTE = (
+    "OSeMOSYS states the energy of a storage as one number and holds no highest level of it, "
+    "so `ResidualStorageCapacity` is the whole energy of the storage and the written model "
+    "lets a run fill more of it than this share allows"
+)
 _EFFICIENCY_IN_ATTRIBUTE = f"{SiennaStorageCol.EFFICIENCY}.{SiennaStructField.IN}"
 _EFFICIENCY_OUT_ATTRIBUTE = f"{SiennaStorageCol.EFFICIENCY}.{SiennaStructField.OUT}"
 _INPUT_LIMIT_ATTRIBUTE = f"{SiennaStorageCol.INPUT_ACTIVE_POWER_LIMITS}.{SiennaStructField.MAX}"
@@ -157,6 +165,7 @@ class StorageRow(NamedTuple):
     hours: float
     initial_level: float
     lowest_level: float | None
+    highest_level: float | None
     efficiency_in: float
     efficiency_out: float
     input_limit: float
@@ -226,7 +235,8 @@ def _build_storage(row: dict[str, Any]) -> StorageRow:
         base_power_mw=float(row[SiennaStorageCol.BASE_POWER]),
         hours=float(row[SiennaStorageCol.STORAGE_CAPACITY]),
         initial_level=float(row[SiennaStorageCol.INITIAL_STORAGE_CAPACITY_LEVEL]),
-        lowest_level=_find_lowest_level(row),
+        lowest_level=_find_level(row, SiennaStructField.MIN),
+        highest_level=_find_level(row, SiennaStructField.MAX),
         efficiency_in=float(efficiency[SiennaStructField.IN]),
         efficiency_out=float(efficiency[SiennaStructField.OUT]),
         input_limit=_read_limit(row, SiennaStorageCol.INPUT_ACTIVE_POWER_LIMITS),
@@ -234,10 +244,10 @@ def _build_storage(row: dict[str, Any]) -> StorageRow:
     )
 
 
-def _find_lowest_level(row: dict[str, Any]) -> float | None:
-    """The lowest level of the storage; None where the component states no level limits."""
-    lowest = (row.get(SiennaStorageCol.STORAGE_LEVEL_LIMITS) or {}).get(SiennaStructField.MIN)
-    return None if lowest is None else float(lowest)
+def _find_level(row: dict[str, Any], bound: str) -> float | None:
+    """One level limit of the storage; None where the component states no level limits."""
+    stated = (row.get(SiennaStorageCol.STORAGE_LEVEL_LIMITS) or {}).get(bound)
+    return None if stated is None else float(stated)
 
 
 def _read_limit(row: dict[str, Any], column: str) -> float:
@@ -458,6 +468,15 @@ def _list_absent(
         if value is None:
             source = _build_record_source(storage.name, StatedField(field, None, ""))
             yield AbsentValue(source, _ABSENT_NOTE.format(field=field))
+    if storage.highest_level is not None and storage.highest_level < _WHOLE_LEVEL:
+        source = build_sienna_source(
+            storage.sienna_type,
+            storage.name,
+            _HIGHEST_LEVEL_ATTRIBUTE,
+            storage.highest_level,
+            UNIT_PER_UNIT,
+        )
+        yield AbsentValue(source, _HIGHEST_LEVEL_NOTE)
 
 
 def _build_record_source(name: str, stated: StatedField) -> SourceField:

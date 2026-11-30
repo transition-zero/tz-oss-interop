@@ -63,6 +63,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_flows import 
     build_generator_flows,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
+from interop.plugins.shared.sienna_osemosys_translations.series import list_short_series
 from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
@@ -87,6 +88,15 @@ _WHOLE_RATIO_NOTE = (
 _FLOW_DERIVATION = "the ratio of the record, which already divides by the electricity ratio"
 _SHARE_DERIVATION = (
     "the megawatts that the generator can put out in the hour of the timeslice / its base power"
+)
+_SHORT_SERIES_NOTE = (
+    "the series of this generator states an hour for {covered} of the {whole} timeslices of "
+    "the calendar, and the hours that it does not state would let the technology run at its "
+    "whole fleet, so the written model holds no capacity factor of this technology at all"
+)
+_SHORT_SERIES_WARNING = (
+    "%s: %d generator(s) state a series that covers fewer than the %d timeslices of the "
+    "calendar, so the written model holds no capacity factor of each: %s"
 )
 _UNRECOVERED_RATIO_NOTE = (
     "no Sienna field states the output_activity_ratio of the fuel that one unit of the "
@@ -201,9 +211,39 @@ def _set_capacity_factor(
 ) -> None:
     if hours.height == 0:
         return
+    sources = _drop_short_series(sources, hours, recorder)
     shares = _build_shares(sources, hours)
     append_parameter_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
     _record_shares(shares, sources.table, recorder)
+
+
+def _drop_short_series(
+    sources: GeneratorSources, hours: pl.DataFrame, recorder: ScopedRecorder
+) -> GeneratorSources:
+    """Leave out a series that states an hour for fewer timeslices than the calendar holds.
+
+    The hours that such a series does not state take the default `CapacityFactor` of 1, so the
+    written model would let the technology run at its whole fleet in them. The leg writes no
+    share from the series at all and says what that costs.
+    """
+    short = list_short_series(sources.series, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
+    if not short:
+        return sources
+    whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
+    behind = {row[TECHNOLOGY]: row for row in sources.table.iter_rows(named=True)}
+    for name, covered in sorted(short.items()):
+        row = behind.get(name)
+        if row is None:
+            continue
+        source = _build_source(row, row[CAPACITY_ATTRIBUTE], row[CAPACITY_MW], UNIT_MW)
+        note = _SHORT_SERIES_NOTE.format(covered=covered, whole=whole)
+        recorder.append(build_not_mapped([source], note))
+    names = sorted(short)
+    log.warning(
+        _SHORT_SERIES_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), whole, name_a_few(names)
+    )
+    kept = sources.series.filter(~pl.col(StagedTimeSeriesCol.COMPONENT).is_in(names))
+    return replace(sources, series=kept)
 
 
 def _build_shares(sources: GeneratorSources, hours: pl.DataFrame) -> pl.DataFrame:

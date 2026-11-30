@@ -43,8 +43,8 @@ log = logging.getLogger(__name__)
 _RECORD_KIND = "representative_period"
 _TIMESTAMP_FIELD = "first_timestamp"
 _OFF_THE_SERIES_NOTE = (
-    "no snapshot of the series states the hour that this timeslice covers, so the written "
-    "model holds no demand and no capacity factor of that hour"
+    "no snapshot of the series states the hour that the timeslice {timeslice} covers, so the "
+    "written model holds no demand and no capacity factor of that hour"
 )
 _OFF_THE_SERIES_WARNING = (
     "%s: the series states no snapshot at the hour of %d timeslice(s), so the written model "
@@ -83,14 +83,19 @@ def _report_hours_off_the_series(
         return
     for timeslice in missing:
         source = build_sienna_source(
-            _RECORD_KIND, timeslice.name, _TIMESTAMP_FIELD, _build_hour(timeslice)
+            _RECORD_KIND,
+            timeslice.record or timeslice.name,
+            _TIMESTAMP_FIELD,
+            _build_hour(timeslice),
         )
-        recorder.append(build_not_mapped([source], _OFF_THE_SERIES_NOTE))
+        note = _OFF_THE_SERIES_NOTE.format(timeslice=timeslice.name)
+        recorder.append(build_not_mapped([source], note))
     names = [timeslice.name for timeslice in missing]
     log.warning(_OFF_THE_SERIES_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _build_hour(timeslice: Timeslice) -> str | None:
+    """The hour that the timeslice covers, which the record states as its first hour plus one."""
     return None if timeslice.timestamp is None else timeslice.timestamp.isoformat()
 
 

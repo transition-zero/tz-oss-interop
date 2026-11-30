@@ -16,6 +16,7 @@ from a `generator` record of the sidecar and fills the same columns.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -43,6 +44,11 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
+)
+from interop.plugins.shared.sienna_osemosys_translations.events import (
+    build_component_skipped,
+    build_not_mapped,
+    build_sienna_source,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
     AVAILABILITY,
@@ -76,6 +82,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_records impor
     build_record_generators,
 )
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
+from interop.plugins.shared.warning_text import name_a_few
 
 _SERIES_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     StagedTimeSeriesCol.SNAPSHOT: pl.Datetime("us"),
@@ -106,8 +113,34 @@ def build_generator_sources(
     held = _build_component_generators(state, members, records, recorder)
     relayed = build_record_generators(records, _list_staged_names(state), members, recorder)
     table = pl.concat([held, relayed])
+    _report_bent_curves(state, table, recorder)
     placed = build_bus_members_by_name(members)
     return GeneratorSources(table, _build_series(state, table), records, placed)
+
+
+log = logging.getLogger(__name__)
+
+_QUADRATIC_ATTRIBUTE = (
+    f"{SiennaGeneratorCol.OPERATION_COST}.{SiennaStructField.VARIABLE_OPERATION_COST}"
+    f".{SiennaStructField.VALUE_CURVE}.{SiennaStructField.FUNCTION_DATA}"
+    f".{SiennaStructField.QUADRATIC_TERM}"
+)
+_NO_BUS_WARNING = (
+    "%s: %d generator(s) name no bus of the system, and OSeMOSYS keys a technology by the "
+    "region that its bus states, so each one is left out: %s"
+)
+_NO_BUS_NOTE = (
+    "OSeMOSYS keys a technology by its region, which the bus of the generator states, and the "
+    "system holds no bus of that id, so the generator reaches no technology"
+)
+_BENT_CURVE_NOTE = (
+    "OSeMOSYS prices one unit of the activity of a mode with one number, so a cost curve "
+    "that bends has no home and the written model holds its proportional term alone"
+)
+_BENT_CURVE_WARNING = (
+    "%s: the cost curve of %d generator(s) bends, and OSeMOSYS prices one unit of activity "
+    "with one number, so the written model holds the proportional term of each alone: %s"
+)
 
 
 # --- the generators that a Sienna component holds -------------------------------
@@ -125,10 +158,35 @@ def _build_component_generators(
         return pl.DataFrame(schema=GENERATORS_SCHEMA)
     rows = _drop_unusable(staged.collect(), recorder)
     keyed = rows.join(_build_bus_keys(state, members), on=SiennaGeneratorCol.BUS, how="inner")
+    _report_unplaced(rows, keyed, recorder)
     table = keyed.select(_list_values(keyed)).with_columns(
         _build_held_modes(keyed, records), _build_curve_costs(keyed)
     )
     return table.select(list(GENERATORS_SCHEMA))
+
+
+def _report_unplaced(rows: pl.DataFrame, keyed: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """Each generator that the join of the buses dropped, which places no technology.
+
+    The join keeps the generators whose bus id names a bus of the system. A generator of
+    another id reaches no technology, and nothing of a model goes out in silence.
+    """
+    held = set(keyed[SiennaGeneratorCol.NAME].to_list())
+    unplaced = [
+        (
+            str(row[SiennaGeneratorCol.NAME]),
+            str(row[SiennaGeneratorCol.SIENNA_TYPE]),
+            row[SiennaGeneratorCol.BUS],
+        )
+        for row in rows.iter_rows(named=True)
+        if str(row[SiennaGeneratorCol.NAME]) not in held
+    ]
+    for name, sienna_type, bus in sorted(unplaced):
+        source = build_sienna_source(sienna_type, name, SiennaGeneratorCol.BUS, bus)
+        recorder.append(build_component_skipped([source], _NO_BUS_NOTE))
+    if unplaced:
+        names = [name for name, _, _ in sorted(unplaced)]
+        log.warning(_NO_BUS_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _list_staged_names(state: State) -> list[str]:
@@ -227,12 +285,46 @@ def _build_curve_costs(table: pl.DataFrame) -> pl.Series:
 
 def _find_curve_cost(row: dict[str, Any]) -> float | None:
     """The proportional term of the cost curve, which a `RenewableNonDispatch` has none of."""
+    data = _read_curve_data(row)
+    term = data.get(SiennaStructField.PROPORTIONAL_TERM)
+    return None if term is None else float(term)
+
+
+def _read_curve_data(row: dict[str, Any]) -> dict[str, Any]:
+    """The function data of the variable cost curve of one generator, empty where it has none."""
     cost = row.get(SiennaGeneratorCol.OPERATION_COST) or {}
     variable = cost.get(SiennaStructField.VARIABLE_OPERATION_COST) or {}
     curve = variable.get(SiennaStructField.VALUE_CURVE) or {}
-    data = curve.get(SiennaStructField.FUNCTION_DATA) or {}
-    term = data.get(SiennaStructField.PROPORTIONAL_TERM)
-    return None if term is None else float(term)
+    return dict(curve.get(SiennaStructField.FUNCTION_DATA) or {})
+
+
+def _report_bent_curves(state: State, table: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """Each generator whose cost curve bends, because OSeMOSYS prices one unit of activity."""
+    staged = state.source_topology.get(SiennaTable.GENERATORS)
+    if staged is None or table.height == 0:
+        return
+    held = set(table[TECHNOLOGY].to_list())
+    bent = [
+        (str(row[SiennaGeneratorCol.NAME]), str(row[SiennaGeneratorCol.SIENNA_TYPE]), term)
+        for row in staged.collect().iter_rows(named=True)
+        if str(row[SiennaGeneratorCol.NAME]) in held and (term := _find_bent_term(row)) is not None
+    ]
+    for name, sienna_type, term in sorted(bent):
+        source = build_sienna_source(sienna_type, name, _QUADRATIC_ATTRIBUTE, term)
+        recorder.append(build_not_mapped([source], _BENT_CURVE_NOTE))
+    if bent:
+        names = [name for name, _, _ in sorted(bent)]
+        log.warning(_BENT_CURVE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+
+
+def _find_bent_term(row: dict[str, Any]) -> float | None:
+    """The quadratic term of the cost curve, which OSeMOSYS prices no activity by.
+
+    OSeMOSYS states `VariableCost` as one number for each unit of the activity of a mode, so a
+    curve that bends has no home and the leg writes its proportional term alone.
+    """
+    term = _read_curve_data(row).get(SiennaStructField.QUADRATIC_TERM)
+    return None if not term else float(term)
 
 
 # --- the share of each hour -----------------------------------------------------

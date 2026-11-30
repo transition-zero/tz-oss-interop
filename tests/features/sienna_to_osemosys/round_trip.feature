@@ -121,8 +121,9 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
     When I run the round trip "osemosys-round-trip" from "model" into "outputs/model"
     Then the pipeline exit code is 0
     And the log does not contain "come from outside the core OSeMOSYS parameter set"
-    And the otoole config "outputs/model/config.yaml" declares 16 parameters
+    And the otoole config "outputs/model/config.yaml" declares 17 parameters
     And the otoole config "outputs/model/config.yaml" declares the parameter "ResidualCapacity" indexed by "REGION TECHNOLOGY YEAR" with default 0
+    And the otoole config "outputs/model/config.yaml" declares the parameter "TotalAnnualMaxCapacityInvestment" indexed by "REGION TECHNOLOGY YEAR" with default -1
     And the otoole config "outputs/model/config.yaml" declares the parameter "CapacityToActivityUnit" indexed by "REGION TECHNOLOGY" with default 8760
 
   Scenario: the fleet and the flow of the line come back unchanged

@@ -236,3 +236,15 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
       | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | DC         | 1                 | 2020 | 4     |
+
+  Scenario: a line builds nothing above the rating that it states
+    The default of `TotalAnnualMaxCapacityInvestment` is no limit and the written model prices
+    no new capacity of a line, so a line that a model could build would carry more at no cost.
+    Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 100 efficiency 0.95
+    And the HVDC line "DC" carries 100 MW forward and 100 MW back
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | DC         | 2020 | 0     |
+    And the file "decisions.md" contains "the written model prices no new capacity of a line"

@@ -11,6 +11,7 @@ a timeslice gets no row for that timeslice.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 import polars as pl
@@ -31,13 +32,17 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     YEAR,
 )
 from interop.plugins.shared.osemosys_sienna_constants import SupplyParameter
-from interop.plugins.shared.sienna_osemosys_translations.constants import NAME_SEPARATOR
+from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NAME_SEPARATOR,
+    SIENNA_TO_OSEMOSYS_PIPELINE,
+)
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
     append_parameter_rows,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_derived,
+    build_not_mapped,
     build_osemosys_parameter,
     build_sienna_source,
 )
@@ -46,12 +51,26 @@ from interop.plugins.shared.sienna_osemosys_translations.line_columns import (
     SOURCE_COMPONENT,
 )
 from interop.plugins.shared.sienna_osemosys_translations.lines import LineSources
+from interop.plugins.shared.sienna_osemosys_translations.series import list_short_series
 from interop.plugins.shared.sienna_osemosys_translations.value_tables import set_value_tables
+from interop.plugins.shared.warning_text import name_a_few
 
 # The share of its capacity that one line may use in one timeslice.
 SHARE = "share"
 # The share that is the default of CapacityFactor, which needs no row of its own.
 WHOLE_SHARE = 1.0
+
+log = logging.getLogger(__name__)
+
+_SHORT_SERIES_NOTE = (
+    "the companion parquet states an hour of this line for {covered} of the {whole} "
+    "timeslices of the calendar, and the hours that it does not state would carry the "
+    "whole rating of the line, so the written model holds no capacity factor of it at all"
+)
+_SHORT_SERIES_WARNING = (
+    "%s: %d line(s) state a share for fewer than the %d timeslices of the calendar, so the "
+    "written model holds no capacity factor of each: %s"
+)
 
 _SHARES_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     REGION: pl.Utf8,
@@ -87,7 +106,8 @@ def _set_capacity_factor(
 ) -> None:
     if lines.height == 0 or hours.height == 0:
         return
-    shares = _build_shares(state, lines, hours)
+    stated = _drop_short_series(state, lines, hours, recorder)
+    shares = _build_shares(stated, lines, hours)
     rows = _list_share_rows(shares, years)
     if not rows:
         return
@@ -95,13 +115,49 @@ def _set_capacity_factor(
     _record_shares(shares, lines, recorder)
 
 
-def _build_shares(state: State, lines: pl.DataFrame, hours: pl.DataFrame) -> pl.DataFrame:
+def _drop_short_series(
+    state: State, lines: pl.DataFrame, hours: pl.DataFrame, recorder: ScopedRecorder
+) -> pl.LazyFrame | None:
+    """The companion series without a line whose hours fall short of the calendar.
+
+    The hours that such a series does not state take the default `CapacityFactor` of 1, so the
+    written model would carry the whole rating of the line in them. The leg writes no share of
+    that line at all and says what it costs.
+    """
+    stated = _find_companion_series(state)
+    if stated is None:
+        return None
+    short = list_short_series(stated, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
+    if not short:
+        return stated
+    whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
+    behind = {row[TECHNOLOGY]: row for row in lines.iter_rows(named=True)}
+    for name, covered in sorted(short.items()):
+        row = behind.get(name)
+        if row is None:
+            continue
+        source = build_sienna_source(row[SOURCE_COMPONENT], name, RECORD_SHARE_ATTRIBUTE)
+        note = _SHORT_SERIES_NOTE.format(covered=covered, whole=whole)
+        recorder.append(build_not_mapped([source], note))
+    names = sorted(short)
+    log.warning(
+        _SHORT_SERIES_WARNING,
+        SIENNA_TO_OSEMOSYS_PIPELINE,
+        len(names),
+        whole,
+        name_a_few(names),
+    )
+    return stated.filter(~pl.col(StagedTimeSeriesCol.COMPONENT).is_in(names))
+
+
+def _build_shares(
+    stated: pl.LazyFrame | None, lines: pl.DataFrame, hours: pl.DataFrame
+) -> pl.DataFrame:
     """One row for each line and each timeslice whose hour the companion parquet states.
 
     A share of the whole capacity is what the default of the parameter holds, so the frame
     drops it before it collects, and the series of every line never lands in memory at once.
     """
-    stated = _find_companion_series(state)
     if stated is None:
         return pl.DataFrame(schema=_SHARES_SCHEMA)
     keys = lines.lazy().select(TECHNOLOGY, REGION)

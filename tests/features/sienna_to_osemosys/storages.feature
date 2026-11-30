@@ -181,3 +181,16 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
       | R1     | PHS/charge     | 2020 | 0     |
       | R1     | PHS/discharge  | 2020 | 0     |
     And the file "decisions.md" contains "new capacity of the technology would move more than those limits allow"
+
+  Scenario: a storage that may fill only part of its energy is reported
+    OSeMOSYS states the energy of a storage as one number and holds no highest level of it, so
+    `ResidualStorageCapacity` is the whole energy and a run can fill more than the share that
+    the component allows.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the EnergyReservoirStorage "PHS" states "storage_level_limits" set to {"min": 0.1, "max": 0.8}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/ResidualStorageCapacity.csv" states the values:
+      | REGION | STORAGE | YEAR | VALUE |
+      | R1     | PHS     | 2020 | 400   |
+    And the file "decisions.md" contains "holds no highest level of it"

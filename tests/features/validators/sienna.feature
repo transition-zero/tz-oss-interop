@@ -111,3 +111,19 @@ Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supp
     And the system has a load extension record "heat" with "p_set" set to 10.0
     When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
     Then the file "validation-report.md" contains "No validation issues found."
+
+  Scenario: a conversion port of another region supplies nothing of the region of its technology
+    The leg writes a technology in the region of `bus0` and an output activity ratio only for
+    a port whose bus balances in that region, so a port of another region supplies nothing and
+    a demand on its bus is unmet.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a bus extension record "R2/heat" with "location" set to "R2"
+    And the system has a load extension record "heat" with "bus" set to "R2/heat"
+    And the system has a load extension record "heat" with "p_set" set to 10.0
+    And the system has a conversion extension record "R1/gasifier" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "R1/gasifier" with "bus1" set to "R1/gas"
+    And the system has a conversion extension record "R1/gasifier" with "efficiency" set to 0.8
+    And the system has a conversion extension record "R1/gasifier" with "bus2" set to "R2/heat"
+    And the system has a conversion extension record "R1/gasifier" with "efficiency2" set to 0.1
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R2/heat |  |  | has a demand and no component"

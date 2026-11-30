@@ -77,6 +77,8 @@ LOAD_MAPPED_FIELDS = ("bus", "p_set", "p_set_series")
 
 # One value of the companion parquet of a `load` record already states megawatts.
 _RELAYED_SCALE = 1.0
+# The megawatts below which a value of a companion parquet asks for no energy at all.
+_NO_DEMAND = 0.0
 _ACCUMULATED_ENDING = f"{LOAD_NAME_SEPARATOR}{ACCUMULATED_LOAD_SUFFIX}"
 _BUS_NAME = SiennaLoadCol.BUS_NAME
 
@@ -254,7 +256,8 @@ def _list_companion_series(state: State) -> list[pl.LazyFrame]:
     """The megawatts of each hour that the companion parquet of a `load` record states.
 
     The companion of a `load` record holds one value column, `p_set`, so a companion that
-    reaches this reader states it.
+    reaches this reader states it. A value below 0 asks for no energy, and `SpecifiedDemandProfile`
+    is a share of the energy of the year, so a negative value would write a negative share.
     """
     frame = state.source_extension_series.get(ExtensionKind.LOAD)
     if frame is None or LoadCompanionCol.P_SET not in frame.collect_schema().names():
@@ -264,7 +267,8 @@ def _list_companion_series(state: State) -> list[pl.LazyFrame]:
         pl.col(CompanionSeriesCol.NAME).alias(StagedTimeSeriesCol.COMPONENT),
         pl.col(LoadCompanionCol.P_SET).alias(StagedTimeSeriesCol.VALUE),
     )
-    return [named.filter(pl.col(StagedTimeSeriesCol.VALUE).is_not_null())]
+    stated = pl.col(StagedTimeSeriesCol.VALUE)
+    return [named.filter(stated.is_not_null() & (stated >= _NO_DEMAND))]
 
 
 def _build_empty_series() -> pl.LazyFrame:

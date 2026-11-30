@@ -68,22 +68,24 @@ def list_bus_members(
 ) -> list[BusMembers]:
     """One entry for each Sienna bus and for each bus that only a `bus` record holds."""
     buses = _list_bus_names(state)
-    named = [
-        *buses,
-        *(record.name for record in records.list_records() if record.name not in buses),
-    ]
-    members = [build_bus_members(name, _find_location(records, name)) for name in named]
+    held = set(buses)
+    stated = {record.name for record in records.list_records()}
+    named = [*buses, *(name for name in sorted(stated) if name not in held)]
+    members = [build_bus_members(name, _find_location(records, name, stated)) for name in named]
     _record_members(members, recorder)
     return members
 
 
-def _find_location(records: ExtensionLookup[BusExtension], name: str) -> str | None:
+def _find_location(
+    records: ExtensionLookup[BusExtension], name: str, stated: set[str]
+) -> str | None:
     """The region that the `bus` record of one bus states, or None where no record holds it.
 
     A bus of the topology can have a record too, and the location of that record is exact
-    where the name of a fuel holds the separator.
+    where the name of a fuel holds the separator. `stated` holds the name of every record, so
+    the reader builds that set once for the whole system and not once for each bus.
     """
-    if name not in {record.name for record in records.list_records()}:
+    if name not in stated:
         return None
     return records.get_fields(name, BUS_MAPPED_FIELDS).location
 

@@ -12,6 +12,7 @@ the default of the parameter, which every region and every technology takes.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import NamedTuple
 
 import polars as pl
@@ -120,18 +121,18 @@ def _build_undated_year(
 ) -> int:
     earliest = min((record.first_timestamp for record in records), default=None)
     if earliest is not None:
-        return _record_year(earliest.year, _FROM_RECORD, recorder)
+        return _record_year(earliest, _FROM_RECORD, recorder)
     if window is not None:
-        first = window.first_timestamp
-        return _record_year(first.year, _FROM_SERIES, recorder)
+        return _record_year(window.first_timestamp, _FROM_SERIES, recorder)
     return _record_undated_year(recorder)
 
 
-def _record_year(year: int, found: _YearSource, recorder: ScopedRecorder) -> int:
-    source = build_sienna_source(found.kind, ALL_COMPONENTS, found.field, year)
-    destination = build_osemosys_member(YEAR, str(year))
+def _record_year(first: datetime, found: _YearSource, recorder: ScopedRecorder) -> int:
+    """The year of one timestamp. The event names the timestamp that the system states."""
+    source = build_sienna_source(found.kind, ALL_COMPONENTS, found.field, first.isoformat())
+    destination = build_osemosys_member(YEAR, str(first.year))
     recorder.append(build_derived([source], [destination], found.derivation))
-    return year
+    return first.year
 
 
 def _record_undated_year(recorder: ScopedRecorder) -> int:

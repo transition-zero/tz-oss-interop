@@ -89,6 +89,10 @@ _WINDOW_WARNING = (
 # A window of whole hours sums its own step, so the check allows the rounding of that sum and
 # nothing more: a window of 8759 hours is one hour short of the year and not rounding.
 _WINDOW_TOLERANCE_HOURS = 1e-6
+_DISAGREEING_DAYS_WARNING = (
+    "%s: %d representative period record(s) state a day count that another record of their "
+    "season and day type already states, so the leg keeps the first of each: %s"
+)
 _DISAGREEING_DAYS_NOTE = (
     "another representative period of the same season and day type states {kept} days in the "
     "day type, so the leg leaves this value out"
@@ -239,6 +243,7 @@ def _list_day_type_days(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> tuple[DayTypeDays, ...]:
     kept: dict[tuple[str, str], DayTypeDays] = {}
+    disagreeing = []
     for record in records:
         found = _find_record_days(record)
         if found is None:
@@ -246,13 +251,29 @@ def _list_day_type_days(
         held = kept.setdefault((found.season, found.day_type), found)
         if held.days != found.days:
             _record_disagreeing_days(record, held.days, recorder)
+            disagreeing.append(record.name)
+    if disagreeing:
+        log.warning(
+            _DISAGREEING_DAYS_WARNING,
+            SIENNA_TO_OSEMOSYS_PIPELINE,
+            len(disagreeing),
+            name_a_few(sorted(disagreeing)),
+        )
     return tuple(kept.values())
 
 
 def _find_record_days(record: RepresentativePeriodExtension) -> DayTypeDays | None:
-    if record.season is None or record.day_type is None or record.days_in_day_type is None:
+    """The days of the day type that one record states, or None where it states none it can.
+
+    A count of days that is not a finite number above 0 is no count of days, so it reaches no
+    `DaysInDayType` row.
+    """
+    days = record.days_in_day_type
+    if record.season is None or record.day_type is None or days is None:
         return None
-    return DayTypeDays(record.season, record.day_type, record.days_in_day_type)
+    if not math.isfinite(days) or days <= 0:
+        return None
+    return DayTypeDays(record.season, record.day_type, days)
 
 
 def _record_disagreeing_days(

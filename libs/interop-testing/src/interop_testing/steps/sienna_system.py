@@ -795,6 +795,18 @@ def given_system_contains_power_load(
     sienna_system_builder.add_power_load(name, bus, max_active_power)
 
 
+@given(
+    parsers.parse(
+        'the {sienna_type} "{name}" prices its activity on a curve that bends by {term:g}'
+    )
+)
+def given_generator_curve_bends(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str, term: float
+) -> None:
+    """A quadratic term on the variable cost curve of a generator."""
+    sienna_system_builder.set_generator_quadratic_term(name, term)
+
+
 @given(parsers.parse('the {sienna_type} "{name}" has ext carrier "{carrier}"'))
 def given_component_has_ext_carrier(
     sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str, carrier: str
