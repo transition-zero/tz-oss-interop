@@ -265,7 +265,8 @@ def assert_otoole_csv_rows(path: str, datatable: list[list[str]]) -> None:
     expected_header, *expected_rows = datatable
     header, *rows = _read_csv_rows(Path(path))
     assert header == expected_header, f"expected the header {expected_header} in {path}"
-    actual = [[_format_csv_cell(cell) for cell in row] for row in rows]
+    value = header.index(VALUE_COLUMN) if VALUE_COLUMN in header else None
+    actual = [_format_csv_row(row, value) for row in rows]
     assert sorted(actual) == sorted(expected_rows), (
         f"expected rows {expected_rows} in {path}, got {actual}"
     )
@@ -276,7 +277,8 @@ def assert_otoole_csv_values(path: str, datatable: list[list[str]]) -> None:
     """Compare the rows in any order, and the VALUE column within a relative tolerance.
 
     A translated number is a float that several steps built, so its last digits carry their
-    rounding. The key columns still have to match exactly.
+    rounding. The key columns still have to match exactly, and a key that the file states
+    twice fails, because an OSeMOSYS CSV file holds one row for each key.
     """
     expected_header, *expected_rows = datatable
     header, *rows = _read_csv_rows(Path(path))
@@ -294,10 +296,13 @@ def assert_otoole_csv_values(path: str, datatable: list[list[str]]) -> None:
 
 
 def _build_values_by_key(rows: list[list[str]], index: int) -> dict[tuple[str, ...], float]:
-    return {
-        tuple(cell for position, cell in enumerate(row) if position != index): float(row[index])
-        for row in rows
-    }
+    """One value for each key. A repeated key raises, so a double write cannot hide here."""
+    values: dict[tuple[str, ...], float] = {}
+    for row in rows:
+        key = tuple(cell for position, cell in enumerate(row) if position != index)
+        assert key not in values, f"the key {key} states more than one row"
+        values[key] = float(row[index])
+    return values
 
 
 @then(parsers.parse('the otoole CSV file "{path}" has {count:d} rows'))
@@ -406,6 +411,16 @@ def _read_csv_rows(path: Path) -> list[list[str]]:
     assert path.is_file(), f"the CSV file {path} does not exist"
     with path.open(encoding="utf-8", newline="") as stream:
         return [row for row in csv.reader(stream) if row]
+
+
+def _format_csv_row(row: list[str], value: int | None) -> list[str]:
+    """The VALUE column of a row as a number; a member of a set stays as the file writes it.
+
+    A member such as `001` is a name and not a number, so only the value is read as one.
+    """
+    return [
+        _format_csv_cell(cell) if position == value else cell for position, cell in enumerate(row)
+    ]
 
 
 def _format_csv_cell(cell: str) -> str:

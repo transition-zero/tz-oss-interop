@@ -22,8 +22,16 @@ COMMENTS = "# Please enter the commit message for your changes.\n#\n# On branch 
 COMMENT_MARK = "#"
 
 # The git configuration of whoever runs this suite must not reach the repository under test: a
-# trailer setting of theirs would move the trailer that the hook adds.
-ISOLATED_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+# trailer setting of theirs would move the trailer that the hook adds, and an author of theirs
+# in the environment would beat the `user.email` of the repository.
+ISOLATED_GIT = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+    "GIT_AUTHOR_NAME": AUTHOR_NAME,
+    "GIT_AUTHOR_EMAIL": AUTHOR_EMAIL,
+    "GIT_COMMITTER_NAME": AUTHOR_NAME,
+    "GIT_COMMITTER_EMAIL": AUTHOR_EMAIL,
+}
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -73,6 +81,11 @@ def given_message_with_trailer(message_file: Path, subject: str, trailer: str) -
 @given(parsers.parse('a commit message of "{subject}" and the comments that git adds'))
 def given_message_with_comments(message_file: Path, subject: str) -> None:
     message_file.write_text(f"{subject}\n\n{COMMENTS}", encoding="utf-8")
+
+
+@given(parsers.parse('the contributor sets "{setting}" to "{value}"'))
+def given_git_setting(repository: Path, setting: str, value: str) -> None:
+    _git(repository, "config", setting, value)
 
 
 @given("git writes the message of a merge", target_fixture="commit_message_source")

@@ -11,7 +11,7 @@ component that the system holds, so neither gives a technology of its own.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import polars as pl
 
@@ -19,10 +19,10 @@ from interop.core.extensions import ExtensionKind, ExtensionLookup, GeneratorExt
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import UNIT_MW, Framework
 from interop.plugins.shared.osemosys_canonical.constants import FUEL, REGION, TECHNOLOGY
-from interop.plugins.shared.sienna_constants import SiennaACBusCol
 from interop.plugins.shared.sienna_osemosys_translations.buses import (
     BusMembers,
-    build_bus_members,
+    build_bus_members_by_name,
+    build_record_bus,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
@@ -63,9 +63,6 @@ RECORD_MAPPED_FIELDS = (
     *MODE_MAPPED_FIELDS,
 )
 
-# How the bus group read a bus that it placed, which the bus group has already recorded.
-_PLACED_DERIVATION = "the region and the fuel of the bus, as the bus group read them"
-
 
 def build_record_generators(
     records: ExtensionLookup[GeneratorExtension],
@@ -74,7 +71,7 @@ def build_record_generators(
     recorder: ScopedRecorder,
 ) -> pl.DataFrame:
     """Each technology that only a `generator` record holds, keyed by the fuel of its bus."""
-    placed = _build_members_by_bus(members)
+    placed = build_bus_members_by_name(members)
     staged = set(held)
     rows = [
         _build_row(records.get_fields(record.name, RECORD_MAPPED_FIELDS), placed)
@@ -85,18 +82,8 @@ def build_record_generators(
     return drop_skipped(table, [_build_capacity_rule()], recorder)
 
 
-def _build_members_by_bus(members: pl.DataFrame) -> dict[str, BusMembers]:
-    """The region and the fuel of each bus that the bus group placed."""
-    return {
-        row[SiennaACBusCol.NAME]: BusMembers(
-            row[SiennaACBusCol.NAME], row[REGION], row[FUEL], _PLACED_DERIVATION
-        )
-        for row in members.iter_rows(named=True)
-    }
-
-
-def _build_row(record: GeneratorExtension, placed: dict[str, BusMembers]) -> dict[str, object]:
-    bus = _build_bus_members(str(record.bus), placed)
+def _build_row(record: GeneratorExtension, placed: Mapping[str, BusMembers]) -> dict[str, object]:
+    bus = build_record_bus(str(record.bus), placed)
     is_built = bool(record.p_nom_extendable)
     base_power = _build_base_power(record, is_built=is_built)
     return {
@@ -121,11 +108,6 @@ def _build_base_power(record: GeneratorExtension, *, is_built: bool) -> float | 
     if is_built and record.p_nom is None:
         return NO_BUILT_CAPACITY
     return record.p_nom
-
-
-def _build_bus_members(bus: str, placed: dict[str, BusMembers]) -> BusMembers:
-    """The bus group's own reading of the bus, or the same rule over the name alone."""
-    return placed.get(bus) or build_bus_members(bus)
 
 
 def _build_capacity_rule() -> SkipRule:

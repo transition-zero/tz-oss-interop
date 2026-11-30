@@ -1,7 +1,7 @@
-"""One pipeline node that builds the frame, the buses and the calendar of the written model.
+"""One pipeline node that builds every canonical table of the written model.
 
 Each group runs under a recorder of its own, so its decisions keep the name of the group
-rather than the name of this node. The groups that later sub-issues add join the same node.
+rather than the name of this node.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     set_frame_parameters,
     set_units_table,
 )
+from interop.plugins.shared.sienna_osemosys_translations.unheld import report_unheld
 from interop.plugins.steps.sienna_to_osemosys.map_buses import map_buses
 from interop.plugins.steps.sienna_to_osemosys.map_calendar import map_calendar
 from interop.plugins.steps.sienna_to_osemosys.map_conversions import map_conversions
@@ -39,6 +40,7 @@ _MAP_TRADE = "sienna_to_osemosys_map_trade"
 _MAP_CONVERSIONS = "sienna_to_osemosys_map_conversions"
 _MAP_POLICIES = "sienna_to_osemosys_map_policies"
 _MAP_FRAME = "sienna_to_osemosys_map_frame"
+_REPORT_UNHELD = "sienna_to_osemosys_report_unheld"
 
 
 class SiennaToOsemosysMapComponents(TranslationStep):
@@ -53,7 +55,7 @@ class SiennaToOsemosysMapComponents(TranslationStep):
         self._map_frame(state)
         map_buses(state, self._scoped(_MAP_BUSES), reader)
         mapped = map_calendar(state, self._scoped(_MAP_CALENDAR), reader)
-        hours = build_calendar_hours(state, mapped.calendar)
+        hours = build_calendar_hours(state, mapped.calendar, self._scoped(_MAP_CALENDAR))
         map_demands(state, self._scoped(_MAP_DEMANDS), reader, hours, mapped.years)
         generators = map_generators(
             state, self._scoped(_MAP_GENERATORS), reader, hours, mapped.years
@@ -64,6 +66,7 @@ class SiennaToOsemosysMapComponents(TranslationStep):
         map_trade(state, self._scoped(_MAP_TRADE), reader, mapped.years)
         map_conversions(state, self._scoped(_MAP_CONVERSIONS), reader, mapped.years)
         map_policies(state, self._scoped(_MAP_POLICIES), reader, mapped.years)
+        report_unheld(state, self._scoped(_REPORT_UNHELD))
         return state
 
     def _map_frame(self, state: State) -> None:

@@ -47,7 +47,7 @@ from interop.plugins.shared.sienna_osemosys_translations.demands import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
-    set_parameter_table,
+    append_parameter_rows,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_derived,
@@ -227,7 +227,7 @@ def _set_annual_tables(
 ) -> None:
     for parameter in _ANNUAL_PARAMETERS:
         stated = annual.filter(pl.col(LOAD_PARAMETER) == parameter.value)
-        _set_table_with_rows(state, parameter.value, _list_annual_rows(stated, years))
+        _append_table_rows(state, parameter.value, _list_annual_rows(stated, years))
         _record_demands(stated, parameter.value, _ANNUAL_DERIVATION, recorder, behind)
 
 
@@ -250,7 +250,7 @@ def _set_profile_table(
     """The share of the annual demand that each timeslice of a specified demand holds."""
     specified = pl.col(LOAD_PARAMETER) == DemandParameter.SPECIFIED_ANNUAL_DEMAND.value
     shares = _build_shares(demands.filter(specified), annual.filter(specified))
-    _set_table_with_rows(state, SPECIFIED_DEMAND_PROFILE, _list_profile_rows(shares, years))
+    _append_table_rows(state, SPECIFIED_DEMAND_PROFILE, _list_profile_rows(shares, years))
     _record_demands(
         annual.filter(specified),
         SPECIFIED_DEMAND_PROFILE,
@@ -281,9 +281,10 @@ def _list_profile_rows(shares: pl.DataFrame, years: Sequence[int]) -> ParameterR
     ]
 
 
-def _set_table_with_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
     if rows:
-        set_parameter_table(state, parameter, rows)
+        append_parameter_rows(state, parameter, rows)
 
 
 def _record_demands(

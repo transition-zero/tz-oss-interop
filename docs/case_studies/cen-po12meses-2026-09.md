@@ -210,10 +210,10 @@ The run takes about 5 minutes. It writes `outputs/system.json`, the time series 
 | 161 `Storage` objects | 67 `HydroReservoir`. The other 94 are below. |
 | 206 `Waterway` objects | The routes between the reservoirs, as `upstream_reservoirs` |
 | 144 `Battery` objects | 144 `EnergyReservoirStorage` |
-| 13 `Reserve` objects | 3 `OnlineReserve`, with 1,192 service associations. All 13 reach `extensions.json`. |
+| 13 `Reserve` objects | 7 `OnlineReserve`, with 3,633 service associations. All 13 reach `extensions.json`. |
 | The data files | 1,840 time series |
 
-The numbers come from tz-oss-interop with pull request #184, and Polars 2.0.0.
+The numbers come from tz-oss-interop with pull request #184, and Polars 2.0.0. The `Reserve` row is the count of the system that the run of this branch wrote, which the section below reads too.
 
 ### The PLEXOS rules that the translation applies
 
@@ -270,7 +270,7 @@ writes the OSeMOSYS model from it:
 
 ```bash
 INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline plexos-to-sienna \
-  --override 'source.path=case_study_inputs/cen-po12meses-2026-09/DBSEN_202609_PO12meses.xml' \
+  --override 'source.path=<repository>/case_study_inputs/cen-po12meses-2026-09/DBSEN_202609_PO12meses.xml' \
   --override 'source.model=MT_base4s' \
   --override 'sink[0].output_system_json_file_path=outputs/system.json' \
   --user-mappings-path inputs/plexos_user_mappings.yaml
@@ -299,7 +299,7 @@ WARNING ... sienna-to-osemosys: 28 fuel(s) have a demand and nothing that suppli
 WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 4704 snapshot(s) of the series
 WARNING ... sienna-to-osemosys: the series covers 9408 hour(s) from 2026-09-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
 WARNING ... sienna-to-osemosys: 137 load(s) ask for no energy in any hour of the calendar, so each is left out. Each one: AJahuel110_LD, AJahuel110_R, AMelipilla220_L and 134 more
-WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 1993 technology(ies): AGUAS_BLANCAS, ANDES_U1-U2_DIE, ANDES_U3_DIE and 1990 more
+WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 1993 technology(ies): AGUAS_BLANCAS, ANDES_U1-U2_DIE, ANDES_U3_DIE and 1990 more
 WARNING ... sienna-to-osemosys: 67 reservoir(s) state a level that is not energy, so each is left out. Each one: ABANICO, ANCOA, ANGOSTURA and 64 more
 WARNING ... sienna-to-osemosys: 273 line(s) join two regions, so each is left out. Each one: AJahuel110_Sauzal110_BP1, AJahuel154_Paine154, AJahuel154_Tuniche154_II and 270 more
 WARNING ... sienna-to-osemosys: 441 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: ANDINA_Uptime, ANGOSTURAeco, ANGOSTURAmaxcpf and 438 more
@@ -357,7 +357,7 @@ These are the members of each set:
 | `REGION` | 241 | One region for each Sienna bus |
 | `FUEL` | 1 | `electricity` |
 | `YEAR` | 1 | 2026 |
-| `TIMESLICE` | 4,704 | One timeslice for each step of the series, which is two hours |
+| `TIMESLICE` | 4,704 | One timeslice for each snapshot of the series, which steps two hours |
 | `TECHNOLOGY` | 2,281 | The components below |
 | `STORAGE` | 144 | The 144 `EnergyReservoirStorage` components |
 | `MODE_OF_OPERATION` | 1 | The one mode that each technology runs |
@@ -392,11 +392,11 @@ technologies. `VariableCost` holds a cost for 620 technologies.
 | An extension record that reaches no mapping | 1,072 | 420 `load`, 273 `line`, 241 `bus`, 67 `transformer`, 58 `storage` and 13 `reserve` records. The seven `OnlineReserve` components reach no row for the same reason. |
 | A field of a `generator` record | 6,449 | No mapping maps it and none relays it |
 | A field of a `storage` record | 487 | The same cause |
-| The `base_power` of a generator | 1,993 | No Sienna field states the output ratio that the forward leg rated the technology on, so the leg writes that ratio as 1 |
+| The `base_power` of a generator | 1,993 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
 | The build cost of a storage | 144 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 144 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row |
-| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each hour. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
 
 **28 of the 140 regions that hold a demand hold no supply.** A region of this written model
 supplies electricity only where a generator or a storage sits on its bus. Every line is out,

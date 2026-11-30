@@ -35,7 +35,10 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import EXTENSIONS_PREFIX, Framework
 from interop.plugins.shared.osemosys_canonical.constants import REGION, TECHNOLOGY
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
-from interop.plugins.shared.sienna_osemosys_translations.buses import find_bus_members
+from interop.plugins.shared.sienna_osemosys_translations.buses import (
+    build_bus_members_by_name,
+    find_bus_members,
+)
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
@@ -51,9 +54,6 @@ from interop.plugins.shared.sienna_osemosys_translations.policy_specs import (
     PolicyPlaces,
     PolicyRow,
     PolicySpec,
-)
-from interop.plugins.shared.sienna_osemosys_translations.trade_routes import (
-    build_bus_members_by_name,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     AbsentValue,
@@ -156,15 +156,20 @@ def _build_places(state: State) -> PolicyPlaces:
     return PolicyPlaces(regions, _build_technology_regions(state), buses)
 
 
-def _build_technology_regions(state: State) -> dict[str, str]:
-    """The region of each technology that a parameter table of the written model names."""
-    regions: dict[str, str] = {}
+def _build_technology_regions(state: State) -> dict[str, frozenset[str]]:
+    """The regions of each technology name that a parameter table of the written model names.
+
+    Sienna names a component once for each concrete type, so two technologies of one name can
+    balance in two regions, and a name of two regions places no member.
+    """
+    regions: dict[str, set[str]] = {}
     for table in list_destination_parameter_tables(state).values():
         columns = table.collect_schema().names()
         if REGION in columns and TECHNOLOGY in columns:
             rows = table.select(REGION, TECHNOLOGY).unique().collect()
-            regions.update({row[TECHNOLOGY]: row[REGION] for row in rows.iter_rows(named=True)})
-    return regions
+            for row in rows.iter_rows(named=True):
+                regions.setdefault(row[TECHNOLOGY], set()).add(row[REGION])
+    return {name: frozenset(found) for name, found in regions.items()}
 
 
 # --- the records that hold a policy ---------------------------------------------
@@ -243,9 +248,10 @@ def _build_group_suffix(record: ConstraintExtension, spec: PolicySpec) -> str:
 def _find_limit_region(record: ConstraintExtension, places: PolicyPlaces) -> str | None:
     """The region of the technology members, else the name of the record, else the one region."""
     regions = {
-        places.technologies[member.name]
+        region
         for member in record.members
-        if member.member_class == TECHNOLOGY and member.name in places.technologies
+        if member.member_class == TECHNOLOGY
+        for region in places.technologies.get(member.name, frozenset())
     }
     if len(regions) == 1:
         return regions.pop()
@@ -325,9 +331,13 @@ def _build_span(limit: ConstraintLimit) -> str:
 
 
 def _find_limit_parameter(spec: PolicySpec, limit: ConstraintLimit) -> str | None:
-    """The parameter that holds a limit of this span, or None where OSeMOSYS holds none."""
+    """The parameter that holds a limit of this span, or None where OSeMOSYS holds none.
+
+    A limit of a year that names no year of its own holds in no one year, and a value of no
+    year of its own holds in every year of the model, so the leg reports it instead.
+    """
     if limit.period is ConstraintPeriod.YEAR:
-        return spec.yearly
+        return spec.yearly if limit.investment_period is not None else None
     return spec.horizon if limit.period is ConstraintPeriod.HORIZON else None
 
 

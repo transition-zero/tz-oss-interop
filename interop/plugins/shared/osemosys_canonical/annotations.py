@@ -240,11 +240,12 @@ def _is_reported(annotation: MemberAnnotation, pairs: set[MemberKey], members: s
     model of many regions states nothing at all about nearly every other pair, and a report of
     each one buries the rest. A member that no parameter names anywhere sits in no region in
     particular, so each of its pairs is reported. A pair that an `objects:` row annotates is
-    always reported, so the user reads what their own row did.
+    always reported, filled or not, so the user reads what their own row did and reads the
+    report of a location that the row could not fill.
     """
     if annotation.key in pairs or annotation.key.member not in members:
         return True
-    return bool(annotation.given)
+    return annotation.row is not None
 
 
 def _record_member_events(annotation: MemberAnnotation, recorder: EventRecorder) -> None:

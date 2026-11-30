@@ -58,6 +58,7 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
@@ -116,6 +117,10 @@ _CHARGE_CAPACITY_DERIVATION = (
 )
 _DISCHARGE_CAPACITY_DERIVATION = (
     "the share of its base power that the storage can send x that base power / efficiency.out"
+)
+_NO_INVESTMENT_DERIVATION = (
+    "0, because the power limits of the Sienna storage bound its fleet, and new capacity of "
+    "the technology would move more than those limits allow"
 )
 _RECORD_DERIVATION = "the value of the storage record"
 _ABSENT_NOTE = (
@@ -308,6 +313,7 @@ def _list_charge_values(storage: StorageRow) -> Iterator[WrittenValue]:
         _CHARGE_RATIO_DERIVATION,
     )
     yield _build_charge_capacity_value(storage, technology)
+    yield _build_no_investment_value(storage, technology, stated)
 
 
 def _build_charge_capacity_value(storage: StorageRow, technology: str) -> WrittenValue:
@@ -339,6 +345,7 @@ def _list_discharge_values(storage: StorageRow) -> Iterator[WrittenValue]:
         _DISCHARGE_RATIO_DERIVATION,
     )
     yield _build_discharge_capacity_value(storage, technology)
+    yield _build_no_investment_value(storage, technology, stated)
 
 
 def _build_discharge_capacity_value(storage: StorageRow, technology: str) -> WrittenValue:
@@ -354,6 +361,20 @@ def _build_discharge_capacity_value(storage: StorageRow, technology: str) -> Wri
 
 
 # --- what both technologies share -----------------------------------------------
+
+
+def _build_no_investment_value(
+    storage: StorageRow, technology: str, stated: StatedField
+) -> WrittenValue:
+    """Neither technology builds, because the default of the parameter is no limit."""
+    return WrittenValue(
+        InvestmentParameter.MAX_CAPACITY_INVESTMENT,
+        {REGION: storage.region, TECHNOLOGY: technology},
+        NO_INVESTMENT,
+        UNIT_MW,
+        storage.build_source(stated),
+        _NO_INVESTMENT_DERIVATION,
+    )
 
 
 def _build_link_value(

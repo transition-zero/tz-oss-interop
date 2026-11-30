@@ -87,7 +87,7 @@ def _set_capacity_factor(
 ) -> None:
     if lines.height == 0 or hours.height == 0:
         return
-    shares = _build_shares(state, lines, hours).filter(pl.col(SHARE) != WHOLE_SHARE)
+    shares = _build_shares(state, lines, hours)
     rows = _list_share_rows(shares, years)
     if not rows:
         return
@@ -96,7 +96,11 @@ def _set_capacity_factor(
 
 
 def _build_shares(state: State, lines: pl.DataFrame, hours: pl.DataFrame) -> pl.DataFrame:
-    """One row for each line and each timeslice whose hour the companion parquet states."""
+    """One row for each line and each timeslice whose hour the companion parquet states.
+
+    A share of the whole capacity is what the default of the parameter holds, so the frame
+    drops it before it collects, and the series of every line never lands in memory at once.
+    """
     stated = _find_companion_series(state)
     if stated is None:
         return pl.DataFrame(schema=_SHARES_SCHEMA)
@@ -104,12 +108,16 @@ def _build_shares(state: State, lines: pl.DataFrame, hours: pl.DataFrame) -> pl.
     joined = stated.join(hours.lazy(), on=StagedTimeSeriesCol.SNAPSHOT, how="inner").join(
         keys, left_on=StagedTimeSeriesCol.COMPONENT, right_on=TECHNOLOGY, how="inner"
     )
-    return joined.select(
-        pl.col(REGION),
-        pl.col(StagedTimeSeriesCol.COMPONENT).alias(TECHNOLOGY),
-        pl.col(TIMESLICE),
-        pl.col(StagedTimeSeriesCol.VALUE).alias(SHARE),
-    ).collect()
+    return (
+        joined.select(
+            pl.col(REGION),
+            pl.col(StagedTimeSeriesCol.COMPONENT).alias(TECHNOLOGY),
+            pl.col(TIMESLICE),
+            pl.col(StagedTimeSeriesCol.VALUE).alias(SHARE),
+        )
+        .filter(pl.col(SHARE) != WHOLE_SHARE)
+        .collect()
+    )
 
 
 def _find_companion_series(state: State) -> pl.LazyFrame | None:

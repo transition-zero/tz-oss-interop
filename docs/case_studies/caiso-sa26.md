@@ -528,7 +528,7 @@ The console shows seven warnings:
 ```
 WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 720 snapshot(s) of the series
 WARNING ... sienna-to-osemosys: the series covers 720 hour(s) from 2026-09-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
-WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 411 technology(ies): ADLIN_1_UNITS, AGRICO_6_PL3N5, AGRICO_7_UNIT and 408 more
+WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 411 technology(ies): ADLIN_1_UNITS, AGRICO_6_PL3N5, AGRICO_7_UNIT and 408 more
 WARNING ... sienna-to-osemosys: 9 line(s) join two regions, so each is left out. Each one: PG&E_BAY_to_PG&E_VLY, PG&E_VLY Purchase, PG&E_VLY_to_SCE and 6 more
 WARNING ... sienna-to-osemosys: 169 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: 0034_CONV, 0035_CONV, 50PCTLFDRisk and 166 more
 WARNING ... 18 extension record(s) reach no mapping, so each is dropped: bus CIPB, bus CIPV, bus CISC and 15 more
@@ -538,8 +538,8 @@ WARNING ... 3225 field(s) of extension records reach no mapping and no relay, so
 The second warning says that the series covers 720 hours from 1 September 2026, which is one
 month and not a year. Each invented timeslice takes an equal share of a whole year, so the
 written model states that month as the whole year: each of its 720 timeslices weighs 12.1667
-hours, and the annual demand is the demand of September. A reader of the written model must
-read it as one month that stands for the year.
+hours, so the annual demand is the energy of September times 12.1667. A reader of the written
+model must read it as one month that stands for the year.
 
 The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
 `validation-report.md` holds "No validation issues found". Each of the six regions holds a
@@ -616,11 +616,11 @@ for 232 technologies.
 | A field of a `generator` record | 2,231 | No mapping maps it and none relays it |
 | A field of a `storage` record | 976 | The same cause |
 | A field of a `controllable_line` record | 18 | The same cause |
-| The `base_power` of a generator | 411 | No Sienna field states the output ratio that the forward leg rated the technology on, so the leg writes that ratio as 1 |
+| The `base_power` of a generator | 411 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
 | The build cost of a storage | 245 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 245 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row |
-| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each hour. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
 
 `decisions.md` groups every event of the run:
 

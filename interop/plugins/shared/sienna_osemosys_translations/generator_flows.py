@@ -12,7 +12,7 @@ each keyed by the bus of its fuel. Each other mode states its own flows as an
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any, NamedTuple
 
 import polars as pl
@@ -27,7 +27,10 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     VALUE_COL,
     FlowParameter,
 )
-from interop.plugins.shared.sienna_osemosys_translations.buses import build_bus_members
+from interop.plugins.shared.sienna_osemosys_translations.buses import (
+    BusMembers,
+    build_record_bus,
+)
 from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
     HELD_MODE,
     SOURCE_COMPONENT,
@@ -79,7 +82,9 @@ def build_generator_flows(sources: GeneratorSources) -> pl.DataFrame:
         _build_row(row, flow)
         for row in sources.table.iter_rows(named=True)
         for flow in _list_flows(
-            row, sources.records.get_fields(row[TECHNOLOGY], FLOW_MAPPED_FIELDS)
+            row,
+            sources.records.get_fields(row[TECHNOLOGY], FLOW_MAPPED_FIELDS),
+            sources.buses,
         )
     ]
     return pl.DataFrame(rows, schema=FLOWS_SCHEMA)
@@ -98,28 +103,46 @@ def _build_row(generator: dict[str, Any], flow: _Flow) -> dict[str, Any]:
     }
 
 
-def _list_flows(row: dict[str, Any], record: GeneratorExtension) -> Iterator[_Flow]:
+def _list_flows(
+    row: dict[str, Any], record: GeneratorExtension, placed: Mapping[str, BusMembers]
+) -> Iterator[_Flow]:
     """The flows of the held mode, then the flows that each other mode states."""
     held = str(row[HELD_MODE])
     yield _Flow(str(row[FUEL]), held, FlowParameter.OUTPUT_ACTIVITY_RATIO, WHOLE_OUTPUT_RATIO, None)
     yield from _list_bus_flows(
-        record.fuel_buses, held, FlowParameter.INPUT_ACTIVITY_RATIO, _FUEL_BUSES_FIELD
+        _BusFlows(record.fuel_buses, held, FlowParameter.INPUT_ACTIVITY_RATIO, _FUEL_BUSES_FIELD),
+        placed,
     )
     yield from _list_bus_flows(
-        record.output_buses, held, FlowParameter.OUTPUT_ACTIVITY_RATIO, _OUTPUT_BUSES_FIELD
+        _BusFlows(
+            record.output_buses, held, FlowParameter.OUTPUT_ACTIVITY_RATIO, _OUTPUT_BUSES_FIELD
+        ),
+        placed,
     )
     for mode in list_mode_records(record):
         if mode.mode != held:
             yield from _list_mode_flows(mode)
 
 
-def _list_bus_flows(
-    buses: dict[str, float] | None, mode: str, parameter: str, field: str
-) -> Iterator[_Flow]:
-    """A record keys a flow of the held mode by the bus of its fuel, `<region>/<fuel>`."""
-    for bus, ratio in sorted((buses or {}).items()):
-        attribute = f"{EXTENSIONS_PREFIX}{field}.{bus}"
-        yield _Flow(build_bus_members(bus).fuel, mode, parameter, ratio, attribute)
+class _BusFlows(NamedTuple):
+    """The flows of one record field, each keyed by the bus of its fuel."""
+
+    buses: dict[str, float] | None
+    mode: str
+    parameter: str
+    field: str
+
+
+def _list_bus_flows(flows: _BusFlows, placed: Mapping[str, BusMembers]) -> Iterator[_Flow]:
+    """A record keys a flow of the held mode by the bus of its fuel, `<region>/<fuel>`.
+
+    The fuel comes from the bus group's own reading of the bus, because the name alone states
+    the wrong fuel for a bus whose record places it and whose fuel name holds the separator.
+    """
+    for bus, ratio in sorted((flows.buses or {}).items()):
+        attribute = f"{EXTENSIONS_PREFIX}{flows.field}.{bus}"
+        fuel = build_record_bus(bus, placed).fuel
+        yield _Flow(fuel, flows.mode, flows.parameter, ratio, attribute)
 
 
 def _list_mode_flows(mode: OperatingMode) -> Iterator[_Flow]:

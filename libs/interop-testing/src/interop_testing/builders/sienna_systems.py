@@ -48,6 +48,18 @@ class ReservoirLevels(NamedTuple):
     inflow: float
 
 
+def _build_series_key(row: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """What names one series of the document: its owner type, its owner and its own name."""
+    return row.get("owner_type"), row.get("owner_name"), row.get("name")
+
+
+def _choose_initial_time(held: list[dict[str, Any]]) -> str:
+    """The start of the series that a replacement replaces, or the start of a new series."""
+    if not held:
+        return TIME_SERIES_INITIAL_TIME
+    return str(held[0]["initial_time"])
+
+
 class SiennaSystemBuilder:
     """Incrementally builds a Sienna system and serialises it once.
 
@@ -817,19 +829,22 @@ class SiennaSystemBuilder:
     def set_time_series_resolution(
         self, owner_type: str, owner_name: str, name: str, values: list[float], hours: int
     ) -> None:
-        """Replace the series of one owner with one whose step is ``hours``."""
+        """Replace the series of one owner with one whose step is ``hours``.
+
+        The replacement keeps the start of the series that it replaces, so a fixture that
+        states its own start keeps that start and only its step changes.
+        """
         self._check_not_saved(f"time series {name!r} for {owner_name!r}")
-        self._time_series = [
-            row
-            for row in self._time_series
-            if (row.get("owner_name"), row.get("name")) != (owner_name, name)
-        ]
+        key = (owner_type, owner_name, name)
+        held = [row for row in self._time_series if _build_series_key(row) == key]
+        self._time_series = [row for row in self._time_series if _build_series_key(row) != key]
         self._time_series.append(
             single_time_series(
                 owner_type,
                 owner_name,
                 name,
                 values,
+                initial_time=_choose_initial_time(held),
                 resolution_seconds=hours * TIME_SERIES_RESOLUTION_SECONDS,
             )
         )

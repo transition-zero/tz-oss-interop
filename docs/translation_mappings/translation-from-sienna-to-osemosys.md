@@ -734,7 +734,7 @@ input system. A `Line` states no loss curve, so each of its modes puts out what 
 | `InputActivityRatio` (`input_activity_ratio`) | The megawatts of one direction / the megawatts of the larger direction, for the fuel that the direction takes in, at its own mode | The table above |
 | `OutputActivityRatio` (`output_activity_ratio`) | That ratio x 1 less the loss of the line, for the fuel that the direction puts out, at its own mode | `loss.value_curve.function_data.proportional_term` |
 | `AvailabilityFactor` (`availability_factor`) | The share of its capacity that the line may use, in each year | `p_max_pu` of the record |
-| `VariableCost` (`variable_operation_cost`) | What one MWh that the line sends costs, in $/MWh, at the held mode, in each year | `marginal_cost` of the record |
+| `VariableCost` (`variable_operation_cost`) | What one MWh that the line sends costs x the `InputActivityRatio` of the held mode, in $/MWh, in each year | `marginal_cost` of the record |
 | `CapacityFactor` (`capacity_factor`) | The share of its capacity that the line may use in the hour of the timeslice | The `p_max_pu` column of the companion parquet that `p_max_pu_series` of the record names |
 
 **Sienna holds the capacity of the line and its availability in one number.** The forward leg
@@ -1043,7 +1043,7 @@ ones that a later component group reads.
 | The `active_power_limits.min` of a generator | OSeMOSYS states no minimum stable level, which is why the forward leg writes that limit as 0. |
 | The `status`, the `time_at_status`, the `ramp_limits` and the `time_limits` of a generator | OSeMOSYS states no unit commitment data. |
 | The `available` of a generator | OSeMOSYS states no availability of a technology, so the leg writes the technology of every generator. |
-| The `committable`, the `efficiency` and the `p_nom_extendable` of a `generator` record | Each one is a PyPSA field of the round trip. OSeMOSYS states the efficiency of a technology as its activity ratios, and this leg writes a dispatch model with no build. |
+| The `committable` and the `efficiency` of a `generator` record | Each one is a PyPSA field of the round trip, and OSeMOSYS states the efficiency of a technology as its activity ratios. The leg reads `p_nom_extendable` of a record that holds a producer of a fuel that is not electricity, which states that a model may build that producer; it reads no `portfolio.json`, so the bounds and the prices of new capacity below are what the written model has no home for. |
 | The `fixed`, the `start_up`, the `shut_down` and the `vom_cost` of a generator's `operation_cost` | OSeMOSYS charges a fixed cost on capacity and not on a plant, which `FixedCost` holds, and it states no unit commitment cost. |
 | The `unit_size_mw`, the `p_nom_min`, the `p_nom_max`, the `discount_rate`, the `technical_life_years`, the `build_year`, the `retirement_year`, the `max_growth`, the `min_growth`, the `max_growth_rate`, the `min_growth_rate`, the `max_growth_floor`, the `capacity_factor_min`, the `production_share_min` and the `production_share_max` of a `generator` record | Each one bounds or prices new capacity, and this epic writes a dispatch model over the years that the sidecar names. OSeMOSYS holds each of them, so a later epic that writes a capacity expansion model can add them: about 100 lines in this leg. |
 | The `marginal_cost_series` of a `generator` record | OSeMOSYS prices a technology by the year and not by the hour. |

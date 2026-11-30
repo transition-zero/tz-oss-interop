@@ -7,17 +7,26 @@ the model where the parameter takes a year.
 A value that equals the default of its parameter needs no row, because OSeMOSYS reads the
 default where a model states nothing. So a storage that may empty writes no `MinStorageCharge`
 row.
+
+An OSeMOSYS CSV file holds one row for each key of its parameter, so the writer keeps the
+first value of each key and reports a later value of the same key. Two `constraint` records
+that name one member reach this, because OSeMOSYS keys the tag of a member by the member and
+not by the policy.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.osemosys_canonical.constants import YEAR
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
-from interop.plugins.shared.sienna_osemosys_translations.constants import NAME_SEPARATOR
+from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NAME_SEPARATOR,
+    SIENNA_TO_OSEMOSYS_PIPELINE,
+)
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
     append_parameter_rows,
@@ -32,22 +41,65 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     WrittenValue,
     WrittenValues,
 )
+from interop.plugins.shared.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
+
+_REPEATED_NOTE = (
+    "another component of the group already states {kept:g} for this key of {parameter}, and "
+    "an OSeMOSYS CSV file holds one row for each key, so the written model keeps that value"
+)
+_REPEATED_WARNING = (
+    "%s: %d value(s) name a key of a parameter that another value of the group already names, "
+    "so the written model keeps the first of each: %s"
+)
 
 
 def set_value_tables(
     state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
-    for parameter in _list_parameters(sources):
-        stated = [value for value in sources.values if _is_stated(value, parameter)]
+    single = _list_single_values(sources.values, recorder)
+    for parameter in _list_parameters(single):
+        stated = [value for value in single if _is_stated(value, parameter)]
         _append_rows(state, parameter, _list_rows(stated, years))
         _record_values(stated, recorder)
     _report_absent(sources, recorder)
 
 
-def _list_parameters(sources: WrittenValues) -> list[str]:
+def _list_parameters(values: Sequence[WrittenValue]) -> list[str]:
     """Each parameter that a value of the group fills, in the order that the values state it."""
-    return list(dict.fromkeys(value.parameter for value in sources.values))
+    return list(dict.fromkeys(value.parameter for value in values))
+
+
+def _list_single_values(
+    values: Sequence[WrittenValue], recorder: ScopedRecorder
+) -> list[WrittenValue]:
+    """The first value of each key of each parameter, and a report of every later one."""
+    kept: dict[tuple[str, tuple[tuple[str, str], ...], int | None], WrittenValue] = {}
+    repeated = []
+    for value in values:
+        held = kept.setdefault(_build_key(value), value)
+        if held is not value:
+            repeated.append((value, held))
+    _report_repeated(repeated, recorder)
+    return list(kept.values())
+
+
+def _build_key(value: WrittenValue) -> tuple[str, tuple[tuple[str, str], ...], int | None]:
+    """What one row of the written model is keyed by: its parameter, its keys and its year."""
+    return value.parameter, tuple(sorted(value.keys.items())), value.year
+
+
+def _report_repeated(
+    repeated: Sequence[tuple[WrittenValue, WrittenValue]], recorder: ScopedRecorder
+) -> None:
+    for value, held in repeated:
+        note = _REPEATED_NOTE.format(kept=held.value, parameter=value.parameter)
+        recorder.append(build_not_mapped([value.source], note))
+    if repeated:
+        names = [f"{value.parameter} {_build_name(value)}" for value, _ in repeated]
+        log.warning(_REPEATED_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _is_stated(value: WrittenValue, parameter: str) -> bool:

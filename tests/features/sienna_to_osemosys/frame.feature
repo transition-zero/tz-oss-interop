@@ -68,6 +68,38 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "so the leg leaves it out"
     And the log contains "no usable span of hours"
 
+  Scenario: a representative period that states a time zone is left out
+    The snapshots of the series state no time zone, so a timestamp that states one cannot be
+    compared with them. A model's data never stops a translation, so the record goes out with
+    a report and the leg invents the calendar from the series instead.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00Z" of 24 hours with weight 365
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "states the time zone of"
+    And the log contains "no usable span of hours"
+
+  Scenario: representative periods that cover part of a year are reported
+    OSeMOSYS reads `YearSplit` as the share of the year that a timeslice covers, so the
+    shares of one year must sum to 1. A record of 24 hours and a weight of 1 covers 24 hours
+    of the year, so the leg writes the weight that the record states and says what it costs.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight 1
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
+    And the log contains "cover 24 hour(s), and not the 8760 hours of a year"
+    And the file "decisions.md" contains "does not sum to 1"
+
+  Scenario: a timeslice whose hour the series does not state is reported
+    The demand and the capacity factor of a timeslice read the series at the hour that the
+    timeslice covers. A record that names an hour outside the series reads nothing there, so
+    the leg reports that timeslice rather than writing a demand of no hours.
+    Given the system has a representative period "S1/D1" from "2031-06-01T00:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the series states no snapshot at the hour of 2 timeslice(s)"
+    And the file "decisions.md" contains "no snapshot of the series states the hour"
+
   Scenario: two records of one season and one day type that disagree keep the first value
     `DaysInDayType` is keyed by the season, the day type and the year, so two records of one
     season and one day type state one value between them.

@@ -316,7 +316,7 @@ The console shows seven warnings:
 ```
 WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 8688 snapshot(s) of the series
 WARNING ... sienna-to-osemosys: the series covers 4344 hour(s) from 2025-01-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
-WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 547 technology(ies): AGLHAL01, AGLHAL02, AGLHAL03 and 544 more
+WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 547 technology(ies): AGLHAL01, AGLHAL02, AGLHAL03 and 544 more
 WARNING ... sienna-to-osemosys: 16 line(s) join two regions, so each is left out. Each one: CNSW-NNSW, CNSW-SNW, CQ-GG and 13 more
 WARNING ... sienna-to-osemosys: 163 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: Annual GPG Limit, Barron Gorge Constraint, Basslink Daily Energy Limit and 160 more
 WARNING ... 79 extension record(s) reach no mapping, so each is dropped: bus CNSW, bus CQ, bus CSA and 76 more
@@ -403,7 +403,7 @@ All twelve regions hold a demand. `CapacityFactor` holds 3,562,080 rows for 410 
 | A field of a `storage` record | 402 | The same cause |
 | A field of a `constraint` record | 150 | The same cause |
 | A field of a `controllable_line` record | 32 | The same cause |
-| The `base_power` of a generator | 547 | No Sienna field states the output ratio that the forward leg rated the technology on, so the leg writes that ratio as 1 |
+| The `base_power` of a generator | 547 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
 | The build cost of a storage | 134 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 134 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row. The emissions budget constraints of the plan reach no limit for the same reason. |

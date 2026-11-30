@@ -210,3 +210,29 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     Then the pipeline exit code is 0
     And the file "decisions.md" contains "constant_term"
     And the log contains "lose a fixed number of megawatts"
+
+  Scenario: a line that is available none of the time is left out
+    The capacity of the technology is the megawatts that the line carries over the share of
+    the time that it is available, so a share of 0 states no capacity at all. A model's data
+    never stops a translation, so the line goes out with a report of its own.
+    Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 100 efficiency 0.95
+    And the HVDC line "DC" carries 100 MW forward and 0 MW back
+    And the HVDC line "DC" has ext p_max_pu 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "outputs/model/csv/ResidualCapacity.csv" does not exist
+    And the log contains "are available none of the time"
+    And the file "decisions.md" contains "which a share of 0 states no capacity for"
+
+  Scenario: the cost of the forward mode takes the share of the capacity that it carries
+    OSeMOSYS charges `VariableCost` against one unit of the activity of a mode, and one unit
+    of the forward mode sends its own input ratio of a MWh. So a line that carries 50 MW
+    forward and 100 MW back charges half of what one MWh costs.
+    Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 100 efficiency 1
+    And the HVDC line "DC" carries 50 MW forward and 100 MW back
+    And the TwoTerminalGenericHVDCLine "DC" has ext "marginal_cost" set to 8
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
+      | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | DC         | 1                 | 2020 | 4     |

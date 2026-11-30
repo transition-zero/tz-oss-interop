@@ -19,6 +19,7 @@ author="$(git var GIT_AUTHOR_IDENT | sed -E 's/> .*/>/')"
 
 # `addIfDifferent` adds nothing when this exact trailer is already there, so
 # `git commit -s` does not get a second one, and still adds the author's own
-# when the message carries somebody else's.
-git interpret-trailers --in-place --if-exists addIfDifferent \
+# when the message carries somebody else's. `--if-missing add` overrides a
+# contributor's own `trailer.ifMissing`, which `doNothing` would leave unsigned.
+git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add \
   --trailer "Signed-off-by: ${author}" "$message_file"

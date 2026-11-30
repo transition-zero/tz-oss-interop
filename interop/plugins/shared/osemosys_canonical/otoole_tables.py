@@ -4,6 +4,13 @@ The canonical schema states the OSeMOSYS name and the column order of each param
 rename here is the rename of the reader, read the other way. An extension table keeps the raw
 name it came in under, and each of its columns takes the OSeMOSYS name of the set that the
 reader matched it to.
+
+A set whose every parameter the model leaves out is left out too. A run that asks for the core
+OSeMOSYS parameter set alone therefore writes no `REGIONGROUP` file, because every parameter
+that keys by a region group comes from outside that set and GNU MathProg refuses a datafile
+that names a symbol its model file does not declare. A set that no parameter of the stage keys
+by is written as it stands, because a core set of OSeMOSYS is declared whether or not this
+model fills it.
 """
 
 from __future__ import annotations
@@ -76,7 +83,7 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     defaults = _build_table_defaults(held)
     parameters = held[TableKind.PARAMETER]
     files = [
-        *_build_set_files(schema, held[TableKind.SET]),
+        *_build_set_files(schema, held[TableKind.SET], parameters, origins),
         *_build_parameter_files(schema, defaults, parameters, origins),
         *_build_extension_files(schema, defaults, held[TableKind.EXTENSION]),
     ]
@@ -117,8 +124,37 @@ def _build_units(held: HeldTables) -> Units:
     return Units.model_validate(dict(zip(quantities, rows[MetadataColumn.UNIT], strict=True)))
 
 
-def _build_set_files(schema: CanonicalSchema, sets: dict[str, pl.LazyFrame]) -> list[OtooleFile]:
-    return [_build_set_file(schema, name, table) for name, table in sets.items()]
+def _build_set_files(
+    schema: CanonicalSchema,
+    sets: dict[str, pl.LazyFrame],
+    parameters: dict[str, pl.LazyFrame],
+    origins: frozenset[str],
+) -> list[OtooleFile]:
+    held = _list_keyed_sets(schema, parameters)
+    written = _list_keyed_sets(
+        schema,
+        {
+            name: table
+            for name, table in parameters.items()
+            if _is_written_parameter(schema, name, origins)
+        },
+    )
+    return [
+        _build_set_file(schema, name, table)
+        for name, table in sets.items()
+        if name in written or name not in held
+    ]
+
+
+def _list_keyed_sets(
+    schema: CanonicalSchema, parameters: dict[str, pl.LazyFrame]
+) -> frozenset[str]:
+    """Each set that one of `parameters` keys by."""
+    return frozenset(
+        schema.parameters[name].get_column_set(column)
+        for name in parameters
+        for column in schema.parameters[name].column_names
+    )
 
 
 def _build_set_file(schema: CanonicalSchema, name: str, table: pl.LazyFrame) -> OtooleFile:

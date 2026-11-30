@@ -44,6 +44,14 @@ Feature: every commit carries a sign-off without a contributor remembering one
     Then the message ends with the comments that git adds
     And the message holds the sign-off of its author above those comments
 
+  Scenario: the sign-off reaches a message although the contributor turned the trailer off
+    `git interpret-trailers` reads `trailer.ifMissing` from the contributor's own git
+    configuration, and `doNothing` would leave every message unsigned.
+    Given a commit message of "a subject and nothing else" and no trailer
+    And the contributor sets "trailer.ifMissing" to "doNothing"
+    When the sign-off hook runs
+    Then the message ends with the sign-off of its author
+
   Scenario: a commit whose message the hook prepared passes the DCO check
     Given a commit message of "a subject and nothing else" and no trailer
     When the sign-off hook runs

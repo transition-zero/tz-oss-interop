@@ -843,7 +843,7 @@ configuration and the mappings file to `outputs/round_trip/`. The CSV files are 
 The console shows six warnings:
 
 ```
-WARNING ... sienna-to-osemosys: no Sienna field states the output ratio that the forward leg rated each technology on, so the leg writes it as 1 for 1305 technology(ies): AOBMCHPH1, AOHFGCPH1, AOLFRCPH1 and 1302 more
+WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 1305 technology(ies): AOBMCHPH1, AOHFGCPH1, AOLFRCPH1 and 1302 more
 WARNING ... sienna-to-osemosys: 156 line(s) state a rating that never binds. Each one: AOEL00D00, AOEL00T00, ATEL00D00 and 153 more
 WARNING ... sienna-to-osemosys: 113 line(s) state an operating mode of their own. Each one: ATELCHPH1, ATELCZPH1, ATELDEPH1 and 110 more
 WARNING ... sienna-to-osemosys: 604 constraint member(s) name a member that no tag of the policy holds. Each one: AOCO2, ATCO2, BECO2 and 75 more

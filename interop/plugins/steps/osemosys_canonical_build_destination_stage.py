@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+import polars as pl
 from pydantic import BaseModel
 
 from interop.core.pipeline import State, TranslationStep
@@ -35,9 +36,20 @@ class OsemosysCanonicalBuildDestinationStage(TranslationStep):
             set_destination_canonical_table(state, canonical)
         defaults = _find_destination_defaults(state)
         if defaults is not None:
-            resolved = build_resolved_defaults(defaults.table.collect(), self._recorder)
+            keyed = _list_keyed_parameters(state)
+            resolved = build_resolved_defaults(defaults.table.collect(), keyed, self._recorder)
             set_destination_canonical_table(state, defaults._replace(table=resolved.lazy()))
         return state
+
+
+def _list_keyed_parameters(state: State) -> frozenset[str]:
+    """Each parameter whose own table states a row, which its default does not hold."""
+    return frozenset(
+        canonical.name
+        for canonical in list_destination_canonical_tables(state)
+        if canonical.kind is TableKind.PARAMETER
+        and canonical.table.select(pl.len()).collect().item() > 0
+    )
 
 
 def _find_destination_defaults(state: State) -> CanonicalTable | None:

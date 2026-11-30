@@ -81,6 +81,22 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     Then the pipeline exit code is 0
     And the otoole config "outputs/model/config.yaml" declares the parameter "DiscountRateIdv" indexed by "REGION TECHNOLOGY" with default 0.07
     And the file "decisions.md" contains "takes this default from DiscountRate"
+    And the file "decisions.md" contains "`osemosys.parameter.DiscountRateIdv.default` = 0.07"
+
+  Scenario: a default that comes from a parameter which states a value of its own is reported
+    The canonical model reads the default of `DiscountRateIdv` at one key as the value of
+    `DiscountRate` at that key, and an otoole config states one number for a default. So a
+    `DiscountRate` table of its own rows states a default that one number cannot hold, and
+    the step says what the written model states instead.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole parameter "DiscountRate" keyed by "REGION" with default 0.05 has the rows:
+      | REGION | VALUE |
+      | R1     | 0.10  |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "states a value of its own for at least one key"
+    And the log contains "take their default from a parameter that states a value of its own"
 
   Scenario: a parameter that OSeMOSYS v1.0.1 does not declare is left out, and the log names it
     GNU MathProg refuses a datafile that sets a parameter that its model file does not declare,

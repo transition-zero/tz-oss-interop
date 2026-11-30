@@ -51,7 +51,8 @@ from interop.plugins.shared.osemosys_sienna_constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.buses import (
     BusMembers,
-    build_bus_members,
+    build_bus_members_by_name,
+    build_record_bus,
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
@@ -62,12 +63,9 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_modes import 
     build_held_mode,
     list_mode_records,
 )
-from interop.plugins.shared.sienna_osemosys_translations.trade_routes import (
-    build_bus_members_by_name,
-    is_trade_route,
-    read_record_bus,
-)
+from interop.plugins.shared.sienna_osemosys_translations.trade_routes import is_trade_route
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    AbsentValue,
     StatedField,
     WrittenValue,
     WrittenValues,
@@ -132,6 +130,16 @@ _INPUT_DERIVATION = (
 )
 _RECORD_DERIVATION = "the value of the conversion record"
 
+_NO_EFFICIENCY_NOTE = (
+    "OSeMOSYS states what a technology puts out as a share of what it takes in, and the "
+    "record states the bus of the fuel that it puts out and no efficiency, so the written "
+    "model holds no output activity ratio for that bus"
+)
+_OTHER_REGION_NOTE = (
+    "OSeMOSYS keys each activity ratio of a technology by the region of that technology, and "
+    "the bus of this port balances in another region, so the port reaches no activity ratio"
+)
+
 _NO_FIRST_BUS_NOTE = (
     "the record states no bus0, and a record states each of its values for one MWh of the fuel "
     "that it takes in at bus0, so there is no fuel to rate the technology on"
@@ -177,6 +185,15 @@ class ConversionRow(NamedTuple):
     rated_fuel: str
     mode: str
     record: ConversionExtension
+    buses: Mapping[str, BusMembers]
+
+    def build_port_bus(self, bus: str) -> BusMembers:
+        """One bus of the record, as the bus group itself read that bus."""
+        return build_record_bus(bus, self.buses)
+
+    def is_own_region(self, bus: str) -> bool:
+        """Whether the bus of one port balances in the region of this technology."""
+        return self.build_port_bus(bus).region == self.region
 
     @property
     def technology_keys(self) -> dict[str, str]:
@@ -209,7 +226,21 @@ def build_conversion_sources(
     """Each technology that a `conversion` record of one region states."""
     conversions = _list_conversions(state, records, recorder)
     values = [value for row in conversions for value in _list_values(row)]
-    return WrittenValues(tuple(values), ())
+    absent = [value for row in conversions for value in _list_absent_ports(row)]
+    return WrittenValues(tuple(values), tuple(absent))
+
+
+def _list_absent_ports(row: ConversionRow) -> Iterator[AbsentValue]:
+    """Each port of the record that reaches no activity ratio of the written model."""
+    if row.record.bus1 is not None and row.record.efficiency is None:
+        stated = StatedField("bus1", None, "")
+        yield AbsentValue(row.build_source(stated), _NO_EFFICIENCY_NOTE)
+    for bus_field, share_field in _FURTHER_PORTS:
+        bus = getattr(row.record, bus_field)
+        share = getattr(row.record, share_field)
+        if bus is not None and share is not None and not row.is_own_region(str(bus)):
+            stated = StatedField(bus_field, share, UNIT_PER_UNIT)
+            yield AbsentValue(row.build_source(stated), _OTHER_REGION_NOTE)
 
 
 # --- the records that hold a technology -----------------------------------------
@@ -246,13 +277,14 @@ def _build_row(record: ConversionExtension) -> dict[str, Any]:
 def _build_conversion(
     record: ConversionExtension, placed: Mapping[str, BusMembers]
 ) -> ConversionRow:
-    rated = read_record_bus(str(record.bus0), placed)
+    rated = build_record_bus(str(record.bus0), placed)
     return ConversionRow(
         name=record.name,
         region=rated.region,
         rated_fuel=rated.fuel,
         mode=build_held_mode(list_mode_records(record)),
         record=record,
+        buses=placed,
     )
 
 
@@ -306,13 +338,13 @@ def _list_flow_values(row: ConversionRow) -> Iterator[WrittenValue]:
     for bus_field, share_field in _FURTHER_PORTS:
         bus = getattr(row.record, bus_field)
         share = getattr(row.record, share_field)
-        if bus is not None and share is not None:
+        if bus is not None and share is not None and row.is_own_region(str(bus)):
             yield _build_port_value(row, bus_field, str(bus), float(share))
 
 
 def _build_port_value(row: ConversionRow, bus_field: str, bus: str, share: float) -> WrittenValue:
     """One further fuel of the record: a share above 0 goes out and a share below 0 goes in."""
-    fuel = build_bus_members(bus).fuel
+    fuel = row.build_port_bus(bus).fuel
     stated = StatedField(bus_field, share, UNIT_PER_UNIT)
     if share < 0:
         return _build_flow_value(

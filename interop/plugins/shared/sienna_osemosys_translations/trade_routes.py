@@ -37,14 +37,13 @@ from interop.plugins.shared.constants import (
 from interop.plugins.shared.osemosys_canonical.constants import (
     END_REGION,
     FUEL,
-    REGION,
     START_REGION,
 )
 from interop.plugins.shared.osemosys_sienna_constants import TradeParameter
-from interop.plugins.shared.sienna_constants import SiennaACBusCol
 from interop.plugins.shared.sienna_osemosys_translations.buses import (
     BusMembers,
-    build_bus_members,
+    build_bus_members_by_name,
+    build_record_bus,
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
@@ -108,17 +107,15 @@ _LOSS_DERIVATION = (
 )
 _RECORD_DERIVATION = "the value of the conversion record"
 _ACTIVITY_DERIVATION = (
-    "8760 MWh for each MW, because every value of a Sienna system is in MW and MWh, so one MW "
-    "of the capacity of the route moves the energy of a whole year"
+    "the capacity_to_activity_unit of the record, or 8760 MWh for each MW where it states "
+    "none, because every value of a Sienna system is in MW and MWh, so one MW of the capacity "
+    "of the route moves the energy of a whole year"
 )
 
 _TWO_FUELS_NOTE = (
     "OSeMOSYS keys a trade route by one fuel, so a record that takes one fuel out of a region "
     "and puts another fuel into the next has no fuel to key a route by"
 )
-
-# How the bus group read a bus that it placed, which the bus group has already recorded.
-_PLACED_DERIVATION = "the region and the fuel of the bus, as the bus group read them"
 
 
 class RouteValue(NamedTuple):
@@ -138,9 +135,6 @@ _ROUTE_VALUES: tuple[RouteValue, ...] = (
     RouteValue(TradeParameter.LIFETIME, "lifetime_years", UNIT_YEARS),
     RouteValue(TradeParameter.DISCOUNT_RATE, "discount_rate", UNIT_PER_UNIT),
     RouteValue(TradeParameter.MIN_CAPACITY_FACTOR, "capacity_factor_min", UNIT_PER_UNIT),
-    RouteValue(
-        TradeParameter.CAPACITY_TO_ACTIVITY_UNIT, "capacity_to_activity_unit", UNIT_MWH_PER_MW
-    ),
 )
 # Each trade parameter that a record keys by the year.
 _YEARLY_VALUES: tuple[RouteValue, ...] = (
@@ -213,35 +207,18 @@ def _list_routes(
     ]
 
 
-def build_bus_members_by_name(members: pl.DataFrame | None) -> dict[str, BusMembers]:
-    """The region and the fuel of each bus that the bus group placed."""
-    if members is None:
-        return {}
-    return {
-        row[SiennaACBusCol.NAME]: BusMembers(
-            row[SiennaACBusCol.NAME], row[REGION], row[FUEL], _PLACED_DERIVATION
-        )
-        for row in members.iter_rows(named=True)
-    }
-
-
 def is_trade_route(record: ConversionExtension, placed: Mapping[str, BusMembers]) -> bool:
     """Whether the two buses of the record balance in two regions, which a route joins."""
     if record.bus0 is None or record.bus1 is None:
         return False
     return (
-        read_record_bus(record.bus0, placed).region != read_record_bus(record.bus1, placed).region
+        build_record_bus(record.bus0, placed).region != build_record_bus(record.bus1, placed).region
     )
 
 
-def read_record_bus(bus: str, placed: Mapping[str, BusMembers]) -> BusMembers:
-    """The bus group's own reading of the bus, or the same rule over the name alone."""
-    return placed.get(bus) or build_bus_members(bus)
-
-
 def _build_row(record: ConversionExtension, placed: Mapping[str, BusMembers]) -> dict[str, Any]:
-    start = read_record_bus(str(record.bus0), placed)
-    end = read_record_bus(str(record.bus1), placed)
+    start = build_record_bus(str(record.bus0), placed)
+    end = build_record_bus(str(record.bus1), placed)
     return {
         ROUTE_NAME: record.name,
         START_REGION: start.region,
@@ -341,8 +318,14 @@ def _build_value(
 
 
 def _build_activity_value(route: RouteRow) -> WrittenValue:
-    """The energy that one MW of the capacity of the route moves in a whole year."""
-    stated = StatedField("capacity_to_activity_unit", None, UNIT_MWH_PER_MW)
+    """The energy that one MW of the capacity of the route moves in a whole year.
+
+    This is the only writer of the parameter, so `_ROUTE_VALUES` holds no entry for the field;
+    two entries would write two rows of one key.
+    """
+    stated = StatedField(
+        "capacity_to_activity_unit", route.record.capacity_to_activity_unit, UNIT_MWH_PER_MW
+    )
     return WrittenValue(
         TradeParameter.CAPACITY_TO_ACTIVITY_UNIT,
         route.route_keys,

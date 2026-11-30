@@ -33,8 +33,8 @@ from interop.plugins.shared.osemosys_sienna_constants import (
 from interop.plugins.shared.sienna_osemosys_translations.constants import NAME_SEPARATOR
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
+    append_parameter_rows,
     build_rows_over_years,
-    set_parameter_table,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_derived,
@@ -86,7 +86,7 @@ def set_generator_value_tables(
     values = build_generator_values(sources)
     for parameter in GENERATOR_VALUE_PARAMETERS:
         stated = _list_stated(values, parameter)
-        _set_table_with_rows(state, parameter, _list_rows(stated, parameter, years))
+        _append_table_rows(state, parameter, _list_rows(stated, parameter, years))
         _record_values(stated, parameter, recorder)
 
 
@@ -149,6 +149,7 @@ def _build_name(row: dict[str, Any], parameter: str) -> str:
     return NAME_SEPARATOR.join(parts)
 
 
-def _set_table_with_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
     if rows:
-        set_parameter_table(state, parameter, rows)
+        append_parameter_rows(state, parameter, rows)

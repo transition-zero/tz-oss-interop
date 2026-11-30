@@ -17,6 +17,7 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     build_calendar,
     build_model_years,
     find_series_window,
+    list_usable_records,
     set_calendar_tables,
 )
 
@@ -32,7 +33,9 @@ def map_calendar(
     state: State, recorder: ScopedRecorder, extensions: ExtensionReader
 ) -> MappedCalendar:
     """Write the calendar tables, and give back the calendar and the years of the model."""
-    records = extensions.read(RepresentativePeriodExtension).read_all()
+    records = list_usable_records(
+        extensions.read(RepresentativePeriodExtension).read_all(), recorder
+    )
     window = find_series_window(state)
     years = build_model_years(extensions, records, window, recorder)
     calendar = build_calendar(records, window, recorder)

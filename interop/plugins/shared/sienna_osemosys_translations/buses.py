@@ -8,6 +8,7 @@ which is exact where a fuel name holds the separator too.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import polars as pl
@@ -30,6 +31,8 @@ BUS_MEMBERS_TABLE = "bus_members"
 # fuel, so the fuel still comes from the name of the bus.
 BUS_MAPPED_FIELDS = ("location",)
 
+# How the bus group read a bus that it placed, which the bus group has already recorded.
+_PLACED_DERIVATION = "the region and the fuel of the bus, as the bus group read them"
 _NAMED_DERIVATION = "the part of the name of the bus before and after the last {separator}"
 _LOCATED_DERIVATION = "the location of the record, and the rest of the name of the bus"
 _WHOLE_DERIVATION = (
@@ -65,14 +68,24 @@ def list_bus_members(
 ) -> list[BusMembers]:
     """One entry for each Sienna bus and for each bus that only a `bus` record holds."""
     buses = _list_bus_names(state)
-    members = [build_bus_members(name, None) for name in buses]
-    members += [
-        build_bus_members(record.name, records.get_fields(record.name, BUS_MAPPED_FIELDS).location)
-        for record in records.list_records()
-        if record.name not in buses
+    named = [
+        *buses,
+        *(record.name for record in records.list_records() if record.name not in buses),
     ]
+    members = [build_bus_members(name, _find_location(records, name)) for name in named]
     _record_members(members, recorder)
     return members
+
+
+def _find_location(records: ExtensionLookup[BusExtension], name: str) -> str | None:
+    """The region that the `bus` record of one bus states, or None where no record holds it.
+
+    A bus of the topology can have a record too, and the location of that record is exact
+    where the name of a fuel holds the separator.
+    """
+    if name not in {record.name for record in records.list_records()}:
+        return None
+    return records.get_fields(name, BUS_MAPPED_FIELDS).location
 
 
 def set_bus_members_table(state: State, members: list[BusMembers]) -> None:
@@ -128,3 +141,24 @@ def build_bus_ids(state: State) -> pl.DataFrame:
         return pl.DataFrame(schema=BUS_IDS_SCHEMA)
     ids = table.select(SiennaACBusCol.ID, SiennaACBusCol.NAME).collect()
     return ids.rename({SiennaACBusCol.ID: BUS_ID}).cast(pl.Schema(BUS_IDS_SCHEMA))
+
+
+def build_bus_members_by_name(members: pl.DataFrame | None) -> dict[str, BusMembers]:
+    """The region and the fuel of each bus that the bus group placed."""
+    if members is None:
+        return {}
+    return {
+        row[SiennaACBusCol.NAME]: BusMembers(
+            row[SiennaACBusCol.NAME], row[REGION], row[FUEL], _PLACED_DERIVATION
+        )
+        for row in members.iter_rows(named=True)
+    }
+
+
+def build_record_bus(bus: str, placed: Mapping[str, BusMembers]) -> BusMembers:
+    """The bus group's own reading of the bus, or the same rule over the name alone.
+
+    The bus group reads the location of a `bus` record, which the name alone cannot, so every
+    writer of a fuel must come through here and not split the name itself.
+    """
+    return placed.get(bus) or build_bus_members(bus)

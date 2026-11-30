@@ -114,10 +114,13 @@ class SiennaFuelSupply(Validator):
 
 
 def _list_unsupplied_buses(state: State) -> list[str]:
-    """Each bus that a demand sits on and that nothing supplies, by name and in name order."""
+    """Each bus that a demand sits on and that nothing supplies, by name and in name order.
+
+    A system that states no bus of its own can still hold a demand, because a `load` record
+    names its bus by name, so the reader of the demands runs whether or not the topology holds
+    a bus table.
+    """
     buses = _read_bus_names(state)
-    if not buses:
-        return []
     return sorted(_list_demanded_buses(state, buses) - _list_supplied_buses(state, buses))
 
 
@@ -213,20 +216,36 @@ def _list_named_buses(state: State, held: _BusColumns, buses: dict[int, str]) ->
 
 
 def _list_record_buses(state: State) -> set[str]:
-    """The bus each `generator` record puts its fuel out at, and each output of a `conversion`."""
-    generators = _read_records(state, ExtensionKind.GENERATOR, GeneratorExtension)
-    held = {str(record.bus) for record in generators if record.bus is not None}
-    for record in _read_records(state, ExtensionKind.CONVERSION, ConversionExtension):
-        held |= _list_conversion_outputs(record)
+    """Each bus that a `generator` record puts a fuel out at, and each output of a `conversion`."""
+    held: set[str] = set()
+    for generator in _read_records(state, ExtensionKind.GENERATOR, GeneratorExtension):
+        held |= _list_generator_outputs(generator)
+    for conversion in _read_records(state, ExtensionKind.CONVERSION, ConversionExtension):
+        held |= _list_conversion_outputs(conversion)
     return held
 
 
-def _list_conversion_outputs(record: ConversionExtension) -> set[str]:
-    """`bus1`, and each further port whose efficiency is above 0."""
-    further = ((record.bus2, record.efficiency2), (record.bus3, record.efficiency3))
-    outputs = [record.bus1]
-    outputs += [bus for bus, flow in further if flow is not None and flow > _NO_FLOW]
+def _list_generator_outputs(record: GeneratorExtension) -> set[str]:
+    """The bus of the fuel that the record rates, and each `output_buses` bus above 0."""
+    outputs = [record.bus]
+    outputs += [bus for bus, flow in (record.output_buses or {}).items() if flow > _NO_FLOW]
     return {str(bus) for bus in outputs if bus is not None}
+
+
+def _list_conversion_outputs(record: ConversionExtension) -> set[str]:
+    """Each port of the record whose efficiency is above 0.
+
+    The leg writes the output of `bus1` only where the record states an `efficiency`, so a
+    record that states none supplies nothing and this reader must agree with the leg.
+    """
+    ports = (
+        (record.bus1, record.efficiency),
+        (record.bus2, record.efficiency2),
+        (record.bus3, record.efficiency3),
+    )
+    return {
+        str(bus) for bus, flow in ports if bus is not None and flow is not None and flow > _NO_FLOW
+    }
 
 
 def _read_records(state: State, kind: ExtensionKind, model: type[_Record]) -> list[_Record]:

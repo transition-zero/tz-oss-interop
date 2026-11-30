@@ -26,8 +26,14 @@ import polars as pl
 from interop.core.extensions import ConstraintMember, ExtensionKind
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import EXTENSIONS_PREFIX, UNIT_PER_UNIT, Framework
-from interop.plugins.shared.osemosys_canonical.constants import FUEL, REGION, REGION_GROUP
+from interop.plugins.shared.osemosys_canonical.constants import (
+    FUEL,
+    REGION,
+    REGION_GROUP,
+    TECHNOLOGY,
+)
 from interop.plugins.shared.osemosys_sienna_constants import PolicyParameter
+from interop.plugins.shared.sienna_osemosys_translations.buses import build_record_bus
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     MEMBERSHIP_FLAG,
     SIENNA_TO_OSEMOSYS_PIPELINE,
@@ -36,7 +42,6 @@ from interop.plugins.shared.sienna_osemosys_translations.policy_specs import (
     PolicyPlaces,
     PolicyRow,
 )
-from interop.plugins.shared.sienna_osemosys_translations.trade_routes import read_record_bus
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     StatedField,
     WrittenValue,
@@ -152,8 +157,18 @@ def _build_row(policy: PolicyRow, member: ConstraintMember, places: PolicyPlaces
     }
 
 
+# The classes of member that OSeMOSYS keys a tag of a policy by.
+_MEMBER_CLASSES: tuple[str, ...] = (REGION, FUEL, TECHNOLOGY)
+
+
 def _find_parameter(policy: PolicyRow, member: ConstraintMember) -> str | None:
-    """The parameter that holds this member, or None where OSeMOSYS holds none."""
+    """The parameter that holds this member, or None where OSeMOSYS holds none.
+
+    A class that is not one of `_MEMBER_CLASSES` keys no column of the written model, so the
+    member reaches no parameter and the leg reports it.
+    """
+    if member.member_class not in _MEMBER_CLASSES:
+        return None
     if member.member_class == REGION:
         return PolicyParameter.REGION_GROUP_TAG_REGION if policy.spec.is_grouped else None
     if member.member_class == FUEL:
@@ -168,15 +183,15 @@ def _find_region(policy: PolicyRow, member: ConstraintMember, places: PolicyPlac
     if not policy.spec.is_grouped:
         return policy.key
     if member.member_class == FUEL:
-        region = read_record_bus(member.name, places.buses).region
+        region = build_record_bus(member.name, places.buses).region
         return region if region in places.regions else None
-    return places.technologies.get(member.name)
+    return places.find_technology_region(member.name)
 
 
 def _build_key(member: ConstraintMember, places: PolicyPlaces) -> str:
     """The set member that the parameter keys by, which a fuel states as the name of its bus."""
     if member.member_class == FUEL:
-        return read_record_bus(member.name, places.buses).fuel
+        return build_record_bus(member.name, places.buses).fuel
     return member.name
 
 

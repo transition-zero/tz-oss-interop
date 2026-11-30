@@ -19,3 +19,8 @@ MEMBERSHIP_FLAG = 1.0
 
 # The one year of a model whose sidecar names no year and whose series states no timestamp.
 UNDATED_YEAR = 1
+
+# The megawatts of new capacity that a technology the leg invents may build. OSeMOSYS reads
+# the default of the parameter as no limit, so a technology that stands for a physical limit
+# of the source model must state this.
+NO_INVESTMENT = 0.0

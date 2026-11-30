@@ -94,3 +94,8 @@ def build_defaulted(destinations: list[DestinationField], note: str) -> Translat
 def build_not_mapped(sources: list[SourceField], note: str) -> TranslationEvent:
     """A Sienna value that the written model has no home for."""
     return TranslationEvent(kind=EventKind.NOT_MAPPED, sources=sources, note=note)
+
+
+def build_component_skipped(sources: list[SourceField], note: str) -> TranslationEvent:
+    """A whole Sienna component that the written model has no home for."""
+    return TranslationEvent(kind=EventKind.COMPONENT_SKIPPED, sources=sources, note=note)

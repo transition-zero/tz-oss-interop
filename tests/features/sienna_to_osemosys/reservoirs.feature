@@ -100,6 +100,9 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
       | R1     | DAM_G      | 2020 | 50    |
       | R1     | DAM/inflow | 2020 | 20    |
     And the file "decisions.md" contains "DAM/inflow"
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | DAM/inflow | 2020 | 0     |
 
   Scenario: a reservoir of no inflow gets no charging technology
     A reservoir that nothing refills holds the energy that it starts with, so the group writes
@@ -187,3 +190,17 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     Then the pipeline exit code is 0
     And the file "outputs/model/csv/STORAGE.csv" does not exist
     And the log contains "1 reservoir(s) feed turbines of more than one region"
+
+  Scenario: the inflow technology builds nothing above the inflow that the reservoir states
+    The default of `TotalAnnualMaxCapacityInvestment` is no limit, so a model could build more
+    natural inflow than the reservoir states. The inflow is what the water brings, so the leg
+    writes a limit of 0 and the technology never grows above its fleet.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 20
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | DAM/inflow | 2020 | 0     |
+    And the file "decisions.md" contains "not a capacity that a model can build"

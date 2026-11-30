@@ -82,6 +82,9 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
     And the otoole parameter "AnnualEmissionLimit" keyed by "REGION EMISSION YEAR" with default -1 has the rows:
       | REGION | EMISSION | YEAR | VALUE  |
       | R1     | CO2      | 2030 | 500000 |
+    And the otoole parameter "AnnualExogenousEmission" keyed by "REGION EMISSION YEAR" with default 0 has the rows:
+      | REGION | EMISSION | YEAR | VALUE |
+      | R1     | CO2      | 2030 | 1000  |
     And a file "user_mappings.yaml" containing the lines:
       | line                                                                                                                                                                                                 |
       | osemosys: {units: {capacity: MW, energy: MWh, currency: USD, emissions: t}, objects: {fuels: [{match: "^(?P<country>[A-Z]{2})ELEC$", carrier: electricity, location: "{country}"}], technologies: [{match: "^ATGASCC$", category: gas-combined-cycle}]}} |
@@ -104,6 +107,10 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
       | ATDELINE  |
       | ATGASCC   |
       | ATGASWELL |
+    And the canonical table "staged-out/parameters/input_activity_ratio.parquet" has the rows:
+      | region | technology | fuel   | operating_mode | year | value |
+      | R1     | ATDELINE   | ATELEC | 1              | 2030 | 1     |
+      | R1     | ATGASCC    | ATGAS  | 1              | 2030 | 2     |
 
   Scenario: the chain asks the sink for every parameter, and the model declares each one that the leg built
     The sink declares the core OSeMOSYS parameter set by default, and the other 28 parameters
@@ -154,14 +161,15 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
       | R1     | ATELEC | 2030 | 8759.12408759124  |
       | R1     | ATGAS  | 2030 | 4379.56204379562  |
 
-  Scenario: the emission limit comes back and the exogenous emission reaches no row
-    The forward leg wrote the limit less the exogenous emission as one number, so the written
-    limit holds both and AnnualExogenousEmission takes its default of 0.
+  Scenario: the emission limit comes back less the exogenous emission, which reaches no row
+    The source model states a limit of 500,000 t and an exogenous emission of 1,000 t, so
+    499,000 t are left for the technologies of the model. The forward leg wrote that one
+    number, the written limit holds both and `AnnualExogenousEmission` takes its default of 0.
     When I run the round trip "osemosys-round-trip" from "model" into "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/AnnualEmissionLimit.csv" states the values:
       | REGION | EMISSION | YEAR | VALUE  |
-      | R1     | CO2      | 2030 | 500000 |
+      | R1     | CO2      | 2030 | 499000 |
     And the file "outputs/model/csv/AnnualExogenousEmission.csv" does not exist
 
   Scenario: the validator of the unsupplied fuels reports nothing on a round trip

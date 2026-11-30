@@ -9,6 +9,11 @@ The sidecar is an optional input. With no representative period the leg invents 
 for each snapshot of the series, each standing for an equal share of the year, and records
 every value that it invents. Such a calendar states the window of the series as a whole year,
 whatever that window covers, so the leg reports a window that is not one year.
+
+`YearSplit` must sum to 1 over the timeslices of a year, because OSeMOSYS reads it as the
+share of the year that a timeslice covers. The records of a sidecar can state a set of
+periods that covers more or less than one year, so the leg reports a calendar whose shares do
+not sum to 1 rather than changing a weight that a model stated.
 """
 
 from __future__ import annotations
@@ -38,9 +43,23 @@ log = logging.getLogger(__name__)
 
 _RECORD_KIND = "representative_period"
 _HOURS_FIELD = "hours"
+_TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
 
 _UNUSABLE_REASON = "states {hours} hour(s) and a weight of {weight}, so the leg leaves it out"
+_ZONED_REASON = (
+    "states the time zone of {timestamp}, and the snapshots of the series state none, so the "
+    "leg leaves it out"
+)
+_PART_YEAR_NOTE = (
+    "the representative periods of the sidecar cover {covered} hour(s), and not the {year} "
+    "hours of a year, so the YearSplit of the written model does not sum to 1 and the "
+    "activity of a year covers that many hours"
+)
+_PART_YEAR_WARNING = (
+    "%s: the representative periods of the sidecar cover %s hour(s), and not the %d hours of a "
+    "year, so the YearSplit of the written model does not sum to 1"
+)
 _UNUSABLE_WARNING = (
     "%s: %d representative period record(s) state no usable span of hours, so the leg "
     "leaves each out: %s"
@@ -63,9 +82,9 @@ _WINDOW_WARNING = (
     "%s: the series covers %s hour(s) from %s, and not the %d hours of a year, so the written "
     "model states that window as a whole year"
 )
-# The covered hours of a series of whole hours land on a whole number, so a difference of one
-# hour or less is rounding and not a window that falls short of the year.
-_WINDOW_TOLERANCE_HOURS = 1.0
+# A window of whole hours sums its own step, so the check allows the rounding of that sum and
+# nothing more: a window of 8759 hours is one hour short of the year and not rounding.
+_WINDOW_TOLERANCE_HOURS = 1e-6
 _DISAGREEING_DAYS_NOTE = (
     "another representative period of the same season and day type states {kept} days in the "
     "day type, so the leg leaves this value out"
@@ -74,6 +93,9 @@ _DISAGREEING_DAYS_NOTE = (
 
 class Timeslice(NamedTuple):
     """One hour of the calendar. `weight` is how many times that hour occurs in the year.
+
+    `record` is the representative period that states the timeslice, and None for an invented
+    one, so a report names the record of the sidecar and not the timeslice of the model.
 
     `timestamp` is the hour of the series that the timeslice covers, which a representative
     period states and an invented timeslice does not.
@@ -85,6 +107,7 @@ class Timeslice(NamedTuple):
     day_type: str | None = None
     bracket: str | None = None
     timestamp: datetime | None = None
+    record: str | None = None
 
     @property
     def year_split(self) -> float:
@@ -107,42 +130,89 @@ class Calendar(NamedTuple):
 
 
 def build_calendar(
-    records: list[RepresentativePeriodExtension],
+    usable: list[RepresentativePeriodExtension],
     window: SeriesWindow | None,
     recorder: ScopedRecorder,
 ) -> Calendar:
-    """The calendar of the model, from the records where they give one and invented where not."""
-    usable = _list_usable_records(records, recorder)
+    """The calendar of the model, from the records where they give one and invented where not.
+
+    `list_usable_records` reports the records that this leg cannot read, so it runs first and
+    the years of the model read the same list.
+    """
     if not usable:
         return _build_invented_calendar(window, recorder)
     timeslices = tuple(
         timeslice for record in usable for timeslice in _list_period_timeslices(record)
     )
+    _report_part_year_calendar(timeslices, recorder)
     return Calendar(timeslices, _list_day_type_days(usable, recorder))
 
 
-def _list_usable_records(
+def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: ScopedRecorder) -> None:
+    """Say so where the timeslices of the records cover more or less than one year.
+
+    OSeMOSYS reads `YearSplit` as the share of the year that a timeslice covers, so the shares
+    of one year must sum to 1. The leg writes the weight that each record states, so a set of
+    records of 24 hours and a weight of 1 covers 24 hours of the year and the activity of the
+    written model covers 24 hours too. The user reads the hours and decides.
+    """
+    covered = sum(timeslice.weight for timeslice in timeslices)
+    if abs(covered - HOURS_PER_YEAR) <= _WINDOW_TOLERANCE_HOURS:
+        return
+    hours = f"{covered:g}"
+    destination = build_osemosys_member(TIMESLICE, ALL_COMPONENTS)
+    note = _PART_YEAR_NOTE.format(covered=hours, year=HOURS_PER_YEAR)
+    recorder.append(build_defaulted([destination], note))
+    log.warning(_PART_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, hours, HOURS_PER_YEAR)
+
+
+class _RecordFault(NamedTuple):
+    """Why one record states no span of hours that this leg can read."""
+
+    field: str
+    value: object
+    reason: str
+
+
+def list_usable_records(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> list[RepresentativePeriodExtension]:
-    usable = [record for record in records if _is_usable(record)]
-    _report_unusable_records([record for record in records if not _is_usable(record)], recorder)
+    """Each record that states a span of hours this leg can read, in time order.
+
+    Every kept record states a timestamp of no time zone, so the caller can compare the
+    timestamps of two records.
+    """
+    faults = [(record, _find_fault(record)) for record in records]
+    _report_unusable_records([(record, fault) for record, fault in faults if fault], recorder)
+    usable = [record for record, fault in faults if fault is None]
     return sorted(usable, key=lambda record: (record.first_timestamp, record.name))
 
 
-def _is_usable(record: RepresentativePeriodExtension) -> bool:
-    """A span of fewer than one hour, or of no weight, states no hour of the year."""
-    return record.hours >= 1 and record.weight > 0
+def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
+    """The first fault of the record, or None where the leg can read its span."""
+    if record.hours < 1 or record.weight <= 0:
+        return _RecordFault(
+            _HOURS_FIELD,
+            record.hours,
+            _UNUSABLE_REASON.format(hours=record.hours, weight=record.weight),
+        )
+    if record.first_timestamp.tzinfo is not None:
+        return _RecordFault(
+            _TIMESTAMP_FIELD,
+            record.first_timestamp.isoformat(),
+            _ZONED_REASON.format(timestamp=record.first_timestamp.isoformat()),
+        )
+    return None
 
 
 def _report_unusable_records(
-    unusable: list[RepresentativePeriodExtension], recorder: ScopedRecorder
+    unusable: list[tuple[RepresentativePeriodExtension, _RecordFault]], recorder: ScopedRecorder
 ) -> None:
-    for record in unusable:
-        source = build_sienna_source(_RECORD_KIND, record.name, _HOURS_FIELD, record.hours)
-        note = _UNUSABLE_REASON.format(hours=record.hours, weight=record.weight)
-        recorder.append(build_not_mapped([source], note))
+    for record, fault in unusable:
+        source = build_sienna_source(_RECORD_KIND, record.name, fault.field, fault.value)
+        recorder.append(build_not_mapped([source], fault.reason))
     if unusable:
-        names = [record.name for record in unusable]
+        names = [record.name for record, _ in unusable]
         log.warning(_UNUSABLE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
@@ -155,6 +225,7 @@ def _list_period_timeslices(record: RepresentativePeriodExtension) -> list[Times
             day_type=record.day_type,
             bracket=str(hour + 1),
             timestamp=record.first_timestamp + timedelta(hours=hour),
+            record=record.name,
         )
         for hour in range(record.hours)
     ]

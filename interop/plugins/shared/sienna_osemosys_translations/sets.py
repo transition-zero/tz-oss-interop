@@ -58,7 +58,8 @@ def _set_one_table(
         set_set_table(state, set_name, named)
         _record_set(set_name, len(named), _DERIVATION, recorder)
         return
-    added = [member for member in named if member not in set(written)]
+    held = set(written)
+    added = [member for member in named if member not in held]
     if not added:
         return
     set_set_table(state, set_name, [*written, *added])

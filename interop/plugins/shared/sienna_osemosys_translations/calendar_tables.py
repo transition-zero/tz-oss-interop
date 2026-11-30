@@ -27,7 +27,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
-    set_parameter_table,
+    append_parameter_rows,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_defaulted,
@@ -48,6 +48,10 @@ _RECORD_KIND = "representative_period"
 _WEIGHT_FIELD = "weight"
 _DAYS_FIELD = "days_in_day_type"
 _YEAR_SPLIT_DERIVATION = "the weight of the representative period / the 8760 hours of a year"
+_INVENTED_YEAR_SPLIT_NOTE = (
+    "the sidecar states no representative period, so the share of this timeslice is an equal "
+    "share of the year and no Sienna field states it"
+)
 _DAY_SPLIT_NOTE = (
     "one timeslice covers one hour, so every daily time bracket is one hour of the 8760 hours "
     "of a year and no Sienna field states its length"
@@ -68,9 +72,10 @@ def set_calendar_tables(
     _set_memberships(state, calendar, recorder)
 
 
-def _set_table_with_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
     if rows:
-        set_parameter_table(state, parameter, rows)
+        append_parameter_rows(state, parameter, rows)
 
 
 def _set_year_split(
@@ -81,14 +86,17 @@ def _set_year_split(
         for timeslice in calendar.timeslices
         for year in years
     ]
-    _set_table_with_rows(state, YEAR_SPLIT, rows)
+    _append_table_rows(state, YEAR_SPLIT, rows)
     for timeslice in calendar.timeslices:
         recorder.append(_build_year_split_event(timeslice))
 
 
 def _build_year_split_event(timeslice: Timeslice) -> TranslationEvent:
-    source = build_sienna_source(_RECORD_KIND, timeslice.name, _WEIGHT_FIELD, timeslice.weight)
+    """The event names the record that states the weight, and an invented share states none."""
     destination = build_osemosys_parameter(YEAR_SPLIT, timeslice.name, timeslice.year_split)
+    if timeslice.record is None:
+        return build_defaulted([destination], _INVENTED_YEAR_SPLIT_NOTE)
+    source = build_sienna_source(_RECORD_KIND, timeslice.record, _WEIGHT_FIELD, timeslice.weight)
     return build_derived([source], [destination], _YEAR_SPLIT_DERIVATION)
 
 
@@ -101,7 +109,7 @@ def _set_day_split(
         for bracket in brackets
         for year in years
     ]
-    _set_table_with_rows(state, DAY_SPLIT, rows)
+    _append_table_rows(state, DAY_SPLIT, rows)
     for bracket in brackets:
         destination = build_osemosys_parameter(DAY_SPLIT, bracket, _BRACKET_SHARE)
         recorder.append(build_defaulted([destination], _DAY_SPLIT_NOTE))
@@ -122,7 +130,7 @@ def _set_days_in_day_type(
         for days in calendar.day_type_days
         for year in years
     ]
-    _set_table_with_rows(state, DAYS_IN_DAY_TYPE, rows)
+    _append_table_rows(state, DAYS_IN_DAY_TYPE, rows)
     for days in calendar.day_type_days:
         name = f"{days.season}{NAME_SEPARATOR}{days.day_type}"
         source = build_sienna_source(_RECORD_KIND, name, _DAYS_FIELD, days.days)
@@ -134,7 +142,7 @@ def _set_memberships(state: State, calendar: Calendar, recorder: ScopedRecorder)
     """Each flag that puts one timeslice in a season, a day type or a daily time bracket."""
     for membership in _MEMBERSHIPS:
         rows = _list_membership_rows(calendar, membership)
-        _set_table_with_rows(state, membership.parameter, rows)
+        _append_table_rows(state, membership.parameter, rows)
         _record_membership(membership, _list_members(rows, membership.column), recorder)
 
 

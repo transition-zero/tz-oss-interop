@@ -31,9 +31,9 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the file "decisions.md" contains "ResidualCapacity"
 
   Scenario: the electricity output ratio is written as 1
-    The forward leg divided the base power, each activity ratio, each cost and each emission
-    rate of a technology by its electricity output ratio, and no Sienna field states that
-    ratio. So the leg writes the ratio as 1 and reports every value that the ratio scaled.
+    No Sienna field states the output_activity_ratio of the electricity that one unit of the
+    activity of a technology puts out. So the leg writes the ratio as 1 and reports every
+    value that a ratio of another number would scale.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
@@ -41,7 +41,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | REGION | TECHNOLOGY | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GAS        | electricity | 1                 | 2020 | 1     |
     And the file "decisions.md" contains "writes that ratio as 1"
-    And the log contains "no Sienna field states the output ratio"
+    And the log contains "no Sienna field states the output_activity_ratio"
 
   Scenario: a generator whose record states fuel buses takes in each of those fuels
     A plant that draws a fuel from a bus states the megawatt hours of that fuel that one
@@ -166,3 +166,16 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | GAS        | 2020 | 100   |
     And the file "decisions.md" contains "EMPTY"
     And the log contains "state no base power"
+
+  Scenario: a fuel bus that a record places keeps the whole fuel of its name
+    A `bus` record states the region of its bus as its `location`, so the rest of the name is
+    the fuel, separator and all. The flow of that bus must name the same fuel as the bus
+    group, or the plant takes in a fuel that nothing produces.
+    Given the system has a bus extension record "R1/gas/lng" with "location" set to "R1"
+    And the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "fuel_buses" set to {"R1/gas/lng": 2.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" states the values:
+      | REGION | TECHNOLOGY | FUEL    | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS        | gas/lng | 1                 | 2020 | 2     |

@@ -206,6 +206,23 @@ Feature: The objects part of a user mappings file and the inferences annotate ea
     And the file "decisions.md" contains "R1/WIND"
     And the file "decisions.md" does not contain "R2/WIND"
 
+  Scenario: A row that cannot fill its location is reported for each member it matches
+    A row whose location template names a group that its own match does not capture gives no
+    location. The pair reaches no parameter of the model, and the user wrote the row, so the
+    report names it anyway and the user reads what their own row did.
+    Given the otoole set "REGION" holds "R1 R2"
+    And the otoole set "FUEL" holds "E1"
+    And the otoole parameter "SpecifiedAnnualDemand" keyed by "REGION FUEL YEAR" with default 0 has the rows:
+      | REGION | FUEL | YEAR | VALUE |
+      | R1     | E1   | 2030 | 100   |
+    And a file "user_mappings.yaml" containing the lines:
+      | line                                                                                                 |
+      | osemosys: {objects: {fuels: [{match: "^(?P<country>[A-Z]{2})?E1$", location: "{country}"}]}} |
+    When I stage the otoole model into "canonical"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "captures no country for E1"
+    And the file "decisions.md" contains "R2/E1"
+
   Scenario: A technology that no kind fits keeps an empty kind
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "IDLE"

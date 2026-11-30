@@ -104,7 +104,11 @@ def build_model_years(
     window: SeriesWindow | None,
     recorder: ScopedRecorder,
 ) -> list[int]:
-    """The years of the model: the sidecar's own, or the one year that the timestamps give."""
+    """The years of the model: the sidecar's own, or the one year that the timestamps give.
+
+    `records` holds the records that this leg can read, so every timestamp states no time zone
+    and the earliest of them is the earliest of a set that compares.
+    """
     named = list_sidecar_years(reader)
     return named if named else [_build_undated_year(records, window, recorder)]
 

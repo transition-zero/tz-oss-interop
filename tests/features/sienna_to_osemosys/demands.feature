@@ -156,3 +156,32 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
       | R1     | electricity | 2035 | 21900000 |
     And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" has 8 rows
     And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" sums the VALUE column to 1 for each "YEAR"
+
+  Scenario: a load of one value keeps its demand where the system states no series at all
+    A system that states no series gets one invented timeslice of the whole year, and a load
+    that states no series asks for the same megawatts in every hour. So the written model
+    holds the energy of the year, and the one timeslice takes the whole share.
+    Given the system contains a PowerLoad "electricity" on bus "R1/electricity" with max_active_power 10
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SpecifiedAnnualDemand.csv" states the values:
+      | REGION | FUEL        | YEAR | VALUE |
+      | R1     | electricity | 1    | 87600 |
+    And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" states the values:
+      | REGION | FUEL        | TIMESLICE | YEAR | VALUE |
+      | R1     | electricity | 1         | 1    | 1     |
+
+  Scenario: a demand that only the companion parquet shapes keeps its hours
+    A system of no Sienna series can still hold the companion parquet of a `load` record, and
+    its snapshots are the hours of that system. So the calendar reads those snapshots, the
+    year comes from the first of them, and the demand spreads over the timeslices of its own
+    hours.
+    Given the system has a bus extension record "R1/gas" with "location" set to "R1"
+    And the system has a load record "R1/gas demand" on bus "R1/gas" with a p_set series 100 200 300 400
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the otoole CSV file "outputs/model/csv/SpecifiedAnnualDemand.csv" states the values:
+      | REGION | FUEL | YEAR | VALUE   |
+      | R1     | gas  | 2020 | 2190000 |
+    And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" sums the VALUE column to 1 for each "FUEL"

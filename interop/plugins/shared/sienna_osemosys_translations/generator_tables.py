@@ -41,7 +41,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
-    set_parameter_table,
+    append_parameter_rows,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_defaulted,
@@ -89,13 +89,13 @@ _SHARE_DERIVATION = (
     "the megawatts that the generator can put out in the hour of the timeslice / its base power"
 )
 _UNRECOVERED_RATIO_NOTE = (
-    "the forward leg rated this technology on the output_activity_ratio of the fuel that it "
-    "puts out, which no Sienna field states, so the leg writes that ratio as 1 and this value "
-    "as the forward leg left it"
+    "no Sienna field states the output_activity_ratio of the fuel that one unit of the "
+    "activity of this technology puts out, so the leg writes that ratio as 1 and this value "
+    "as the system states it"
 )
 _UNRECOVERED_RATIO_WARNING = (
-    "%s: no Sienna field states the output ratio that the forward leg rated each technology "
-    "on, so the leg writes it as 1 for %d technology(ies): %s"
+    "%s: no Sienna field states the output_activity_ratio that one unit of the activity of a "
+    "technology puts out, so the leg writes it as 1 for %d technology(ies): %s"
 )
 
 
@@ -122,7 +122,7 @@ def _set_residual_capacity(
     state: State, generators: pl.DataFrame, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     rows = _list_capacity_rows(generators, years)
-    _set_table_with_rows(state, SupplyParameter.RESIDUAL_CAPACITY, rows)
+    _append_table_rows(state, SupplyParameter.RESIDUAL_CAPACITY, rows)
     _record_capacities(generators, recorder)
 
 
@@ -157,7 +157,7 @@ def _set_activity_ratios(
     flows = build_generator_flows(sources)
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
-        _set_table_with_rows(state, parameter, _list_flow_rows(stated, years))
+        _append_table_rows(state, parameter, _list_flow_rows(stated, years))
         _record_flows(stated, parameter, recorder)
 
 
@@ -201,8 +201,8 @@ def _set_capacity_factor(
 ) -> None:
     if hours.height == 0:
         return
-    shares = _build_shares(sources, hours).filter(pl.col(SHARE) != WHOLE_SHARE)
-    _set_table_with_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
+    shares = _build_shares(sources, hours)
+    _append_table_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
     _record_shares(shares, sources.table, recorder)
 
 
@@ -211,10 +211,18 @@ def _build_shares(sources: GeneratorSources, hours: pl.DataFrame) -> pl.DataFram
 
     A share is megawatts over the fleet of the technology, so a technology that a model must
     build first has no share and `AvailabilityFactor` alone bounds what it can make.
+
+    A share of the whole fleet is what the default of the parameter holds, so the frame drops
+    it before it collects: a flat fleet of 10,000 technologies over 8,760 hours would
+    otherwise hold 87,600,000 rows that no row of the written model comes from.
     """
     fleets = _list_fleets(sources)
     shaped = pl.concat([_build_shaped(fleets, hours), _build_flat(fleets, hours)])
-    return shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE).collect()
+    return (
+        shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE)
+        .filter(pl.col(SHARE) != WHOLE_SHARE)
+        .collect()
+    )
 
 
 def _list_fleets(sources: GeneratorSources) -> GeneratorSources:
@@ -299,9 +307,10 @@ def _report_unrecovered_ratio(generators: pl.DataFrame, recorder: ScopedRecorder
 # --- the tables and the names they take -----------------------------------------
 
 
-def _set_table_with_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+def _append_table_rows(state: State, parameter: str, rows: ParameterRows) -> None:
+    """Add the rows of this group and keep the rows another group wrote, whichever ran first."""
     if rows:
-        set_parameter_table(state, parameter, rows)
+        append_parameter_rows(state, parameter, rows)
 
 
 def _build_source(row: dict[str, Any], attribute: str, value: Any, unit: str) -> Any:

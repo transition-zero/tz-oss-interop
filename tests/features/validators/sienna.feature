@@ -78,12 +78,36 @@ Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supp
 
   Scenario: a conversion record that puts a fuel out supplies the bus of that fuel
     A conversion takes one fuel in at bus0 and puts another out at bus1, so it supplies bus1
-    and not bus0.
+    and not bus0. The share of the fuel that reaches bus1 is the `efficiency` of the record.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the system has a bus extension record "R1/gas" with "location" set to "R1"
     And the system has a load extension record "gas" with "bus" set to "R1/gas"
     And the system has a load extension record "gas" with "p_set" set to 10.0
     And the system has a conversion extension record "R1/gasifier" with "bus0" set to "R1/coal"
     And the system has a conversion extension record "R1/gasifier" with "bus1" set to "R1/gas"
+    And the system has a conversion extension record "R1/gasifier" with "efficiency" set to 0.8
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "No validation issues found."
+
+  Scenario: a conversion record that states no efficiency supplies nothing
+    The leg writes the output of `bus1` only where the record states the share that reaches
+    it, so a record of no `efficiency` puts no fuel out and the demand of that bus is unmet.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a bus extension record "R1/gas" with "location" set to "R1"
+    And the system has a load extension record "gas" with "bus" set to "R1/gas"
+    And the system has a load extension record "gas" with "p_set" set to 10.0
+    And the system has a conversion extension record "R1/gasifier" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "R1/gasifier" with "bus1" set to "R1/gas"
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R1/gas |  |  | has a demand and no component"
+
+  Scenario: a generator record that puts a further fuel out supplies the bus of that fuel
+    A plant can put a fuel out at a bus that is not its own, which its `output_buses` states.
+    A share above 0 is a fuel that the plant supplies, so the demand of that bus is met.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a bus extension record "R1/heat" with "location" set to "R1"
+    And the ThermalStandard "GAS" has ext "output_buses" set to {"R1/heat": 0.4}
+    And the system has a load extension record "heat" with "bus" set to "R1/heat"
+    And the system has a load extension record "heat" with "p_set" set to 10.0
     When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
     Then the file "validation-report.md" contains "No validation issues found."

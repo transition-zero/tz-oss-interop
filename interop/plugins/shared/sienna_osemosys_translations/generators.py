@@ -16,6 +16,7 @@ from a `generator` record of the sidecar and fills the same columns.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,7 +36,9 @@ from interop.plugins.shared.sienna_constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.buses import (
     BUS_ID,
+    BusMembers,
     build_bus_ids,
+    build_bus_members_by_name,
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
@@ -88,6 +91,7 @@ class GeneratorSources:
     table: pl.DataFrame
     series: pl.LazyFrame
     records: ExtensionLookup[GeneratorExtension]
+    buses: Mapping[str, BusMembers]
 
 
 def build_generator_sources(
@@ -97,12 +101,13 @@ def build_generator_sources(
     members = find_bus_members(state)
     if members is None:
         return GeneratorSources(
-            pl.DataFrame(schema=GENERATORS_SCHEMA), _build_empty_series(), records
+            pl.DataFrame(schema=GENERATORS_SCHEMA), _build_empty_series(), records, {}
         )
     held = _build_component_generators(state, members, records, recorder)
     relayed = build_record_generators(records, _list_staged_names(state), members, recorder)
     table = pl.concat([held, relayed])
-    return GeneratorSources(table, _build_series(state, table), records)
+    placed = build_bus_members_by_name(members)
+    return GeneratorSources(table, _build_series(state, table), records, placed)
 
 
 # --- the generators that a Sienna component holds -------------------------------

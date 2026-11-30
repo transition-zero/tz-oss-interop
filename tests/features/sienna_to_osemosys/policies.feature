@@ -252,3 +252,64 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     Then the pipeline exit code is 0
     And the file "outputs/model/csv/RETagTechnology.csv" does not exist
     And the log contains "name no region of the written model"
+
+  Scenario: two policies of one region group write one membership row for each region
+    `RegionGroupTagRegion` is keyed by the group, the region and the year, and no column of it
+    names the policy. So two records of one group state one membership between them, and the
+    leg keeps the first and reports the second.
+    Given the system contains an area "R2"
+    And the system contains a bus "R2/electricity" in area "R2"
+    And the system has a constraint extension record "EU/CO2" with "type" set to "primary_energy"
+    And the system has a constraint extension record "EU/CO2" with "carrier_attribute" set to "CO2"
+    And the system has a constraint extension record "EU/CO2" with "members" set to [{"name": "R1", "member_class": "region"}, {"name": "R2", "member_class": "region"}]
+    And the system has a constraint extension record "EU/CO2" with "limits" set to [{"period": "year", "value": 2000, "unit": "t", "investment_period": 2020}]
+    And the system has a constraint extension record "EU/NOx" with "type" set to "primary_energy"
+    And the system has a constraint extension record "EU/NOx" with "carrier_attribute" set to "NOx"
+    And the system has a constraint extension record "EU/NOx" with "members" set to [{"name": "R1", "member_class": "region"}, {"name": "R2", "member_class": "region"}]
+    And the system has a constraint extension record "EU/NOx" with "limits" set to [{"period": "year", "value": 500, "unit": "t", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/RegionGroupTagRegion.csv" states the values:
+      | REGIONGROUP | REGION | YEAR | VALUE |
+      | EU          | R1     | 2020 | 1     |
+      | EU          | R2     | 2020 | 1     |
+    And the log contains "name a key of a parameter that another value of the group already names"
+
+  Scenario: a limit of a year that names no year of its own is reported
+    A value that states no year of its own holds in every year of the model, so a limit of one
+    year with no year would bind every year at once. The leg reports the limit instead.
+    Given the system has a constraint extension record "CO2" with "type" set to "primary_energy"
+    And the system has a constraint extension record "CO2" with "carrier_attribute" set to "CO2"
+    And the system has a constraint extension record "CO2" with "sense" set to "<="
+    And the system has a constraint extension record "CO2" with "limits" set to [{"period": "year", "value": 1000, "unit": "t"}]
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "outputs/model/csv/AnnualEmissionLimit.csv" does not exist
+    And the log contains "state a span that no OSeMOSYS parameter holds"
+
+  Scenario: the default run writes no REGIONGROUP file, because it declares no parameter of one
+    OSeMOSYS v1.0.1 declares no `REGIONGROUP` set, and every parameter that keys by a region
+    group comes from outside the core parameter set. A run that asks for the core set alone
+    therefore leaves the set out with its parameters, because GNU MathProg refuses a datafile
+    that names a symbol its model file does not declare.
+    Given the system contains an area "R2"
+    And the system contains a bus "R2/electricity" in area "R2"
+    And the system has a constraint extension record "EU/CO2" with "type" set to "primary_energy"
+    And the system has a constraint extension record "EU/CO2" with "carrier_attribute" set to "CO2"
+    And the system has a constraint extension record "EU/CO2" with "members" set to [{"name": "R1", "member_class": "region"}, {"name": "R2", "member_class": "region"}]
+    And the system has a constraint extension record "EU/CO2" with "limits" set to [{"period": "year", "value": 2000, "unit": "t", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "outputs/model/csv/REGIONGROUP.csv" does not exist
+    And the file "outputs/model/csv/AnnualEmissionLimitRegionGroup.csv" does not exist
+
+  Scenario: a member of a class that no key column holds is reported
+    OSeMOSYS keys a tag of a policy by a region, a fuel or a technology, so a member of
+    another class names no column of the written model.
+    Given the system has a constraint extension record "R1/renewable_share" with "type" set to "renewable_share"
+    And the system has a constraint extension record "R1/renewable_share" with "members" set to [{"name": "SOMETHING", "member_class": "generator", "coefficient": 1.0}]
+    And the system has a constraint extension record "R1/renewable_share" with "limits" set to [{"period": "year", "value": 0.4, "unit": "fraction", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "name a member that no tag of the policy holds"
+    And the file "decisions.md" contains "OSeMOSYS holds no tag of this policy for a member of this class"

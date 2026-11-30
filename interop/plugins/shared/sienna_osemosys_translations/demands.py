@@ -130,10 +130,28 @@ def _build_component_loads(
     staged = state.source_topology.get(SiennaTable.LOADS)
     if staged is None:
         return pl.DataFrame(schema=DEMAND_LOADS_SCHEMA)
-    rows = drop_skipped(staged.collect(), [_build_power_units_rule()], recorder)
+    rows = _drop_wrong_units(staged.collect(), recorder)
     keyed = rows.join(_build_bus_keys(state, members), on=SiennaLoadCol.BUS, how="left")
     placed = keyed.select(_list_component_values())
-    return _drop_unplaced(placed, SiennaComponent.POWER_LOAD, recorder)
+    return _drop_by_component(placed, recorder)
+
+
+def _drop_wrong_units(staged: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+    """One Sienna type at a time, so the report names the type of each load that it drops."""
+    kept = [
+        drop_skipped(part, [_build_power_units_rule(str(component))], recorder)
+        for (component,), part in staged.group_by(SiennaLoadCol.SIENNA_TYPE, maintain_order=True)
+    ]
+    return pl.concat(kept) if kept else staged
+
+
+def _drop_by_component(placed: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+    """One Sienna type at a time, so the report names the type of each load that it drops."""
+    kept = [
+        _drop_unplaced(part, str(component), recorder)
+        for (component,), part in placed.group_by(SOURCE_COMPONENT, maintain_order=True)
+    ]
+    return pl.concat(kept) if kept else placed
 
 
 def _list_staged_names(state: State) -> list[str]:
@@ -276,12 +294,12 @@ def _build_power_units_note(row: dict[str, object]) -> str:
     )
 
 
-def _build_power_units_rule() -> SkipRule:
+def _build_power_units_rule(component: str) -> SkipRule:
     """The megawatts of a load on another power basis are a share of a base power."""
     report = SkipReport(
         pipeline=SIENNA_TO_OSEMOSYS_PIPELINE,
         framework=Framework.SIENNA,
-        component=SiennaComponent.POWER_LOAD,
+        component=component,
         name_col=SiennaLoadCol.NAME,
         reason="state a power basis this reader does not read",
         counted_noun="load(s)",

@@ -113,7 +113,14 @@ class PolicyPlaces(NamedTuple):
     """What the written model already holds: its regions, its technologies and its buses."""
 
     regions: Sequence[str]
-    technologies: Mapping[str, str]  # the region of each technology, by technology
+    # The regions of each technology name; a name of two regions places no member.
+    technologies: Mapping[str, frozenset[str]]
+
+    def find_technology_region(self, name: str) -> str | None:
+        """The one region that a technology name balances in, or None where it has two."""
+        found = self.technologies.get(name, frozenset())
+        return next(iter(found)) if len(found) == 1 else None
+
     buses: Mapping[str, BusMembers]  # the region and the fuel of each bus, by bus
 
 

@@ -9,7 +9,11 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
     list_bus_members,
     set_bus_members_table,
 )
-from interop.plugins.shared.sienna_osemosys_translations.calendar import Calendar, build_calendar
+from interop.plugins.shared.sienna_osemosys_translations.calendar import (
+    Calendar,
+    build_calendar,
+    list_usable_records,
+)
 from interop.plugins.shared.sienna_osemosys_translations.calendar_tables import set_calendar_tables
 from interop.plugins.shared.sienna_osemosys_translations.conversions import (
     build_conversion_sources,
@@ -57,6 +61,7 @@ from interop.plugins.shared.sienna_osemosys_translations.storages import (
 from interop.plugins.shared.sienna_osemosys_translations.trade_routes import (
     build_trade_route_sources,
 )
+from interop.plugins.shared.sienna_osemosys_translations.unheld import report_unheld
 from interop.plugins.shared.sienna_osemosys_translations.value_tables import set_value_tables
 from interop.plugins.shared.sienna_osemosys_translations.written_values import WrittenValues
 
@@ -75,6 +80,8 @@ __all__ = [
     "build_generator_sources",
     "build_line_sources",
     "build_model_years",
+    "list_usable_records",
+    "report_unheld",
     "build_policy_sources",
     "build_reservoir_sources",
     "build_storage_sources",

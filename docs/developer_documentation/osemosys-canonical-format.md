@@ -849,9 +849,12 @@ on a stock OSeMOSYS v1.0.1 model file, and a user of tz-osemosys or of a MUIO mo
 the rest. The sink leaves out each parameter whose origin the run did not ask for, and writes one
 warning that names the parameter and its origin.
 
-The mappings file that the sink writes states MW, MWh, USD and tonnes, which are the units that
-the written values are in. It states nothing else, so a run that stages the written model into a
-Sienna system again needs the `objects:` and the `carriers:` parts added to it.
+The mappings file that the sink writes states the units of the `metadata/units` table of the
+stage, which are the units that the written values are in. A `sienna-to-osemosys-csv` run always
+states MW, MWh, USD and tonnes there, because every value of a Sienna system is in those units.
+A format conversion run keeps the units of its own input instead, so a model that states GW and
+PJ comes out in GW and PJ. The file states nothing else, so a run that stages the written model
+into a Sienna system again needs the `objects:` and the `carriers:` parts added to it.
 
 ### What the written model does not hold
 

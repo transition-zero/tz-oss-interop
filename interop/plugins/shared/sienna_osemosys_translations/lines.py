@@ -129,7 +129,11 @@ _OUTPUT_DERIVATION = (
     "the input ratio of this direction x 1 less the loss of the line, because the forward leg "
     "wrote the loss as 1 less the output ratio over the input ratio"
 )
-_COST_DERIVATION = "what one MWh that the line sends costs, which the line record states"
+_COST_DERIVATION = (
+    "the cost of one MWh that the line sends x the input activity ratio of the forward mode, "
+    "because OSeMOSYS charges the cost against one unit of the activity of that mode and one "
+    "unit sends that ratio of a MWh"
+)
 
 _STAND_IN_NOTE = (
     "the record states that the rating of the line never binds, so the written model states "
@@ -152,6 +156,10 @@ _TWO_REGIONS_NOTE = (
 _NO_FLOW_NOTE = (
     "a technology of no capacity moves nothing, so the written model holds no technology for "
     "a line that carries no power either way"
+)
+_NO_AVAILABILITY_NOTE = (
+    "the capacity of the technology is the megawatts that the line carries / the share of the "
+    "time that it is available, which a share of 0 states no capacity for"
 )
 _POWER_UNITS_NOTE = (
     "power_units is {units}; tz-oss-interop reads {wanted} for a {component}, whose rating is "
@@ -347,12 +355,18 @@ def _build_availability_value(row: dict[str, Any]) -> WrittenValue:
 
 
 def _build_cost_value(row: dict[str, Any]) -> WrittenValue:
+    """The cost of one unit of the activity of the forward mode, which sends its input ratio.
+
+    The two directions of a line share one capacity, so the direction that carries less than
+    the peak takes less than a whole MWh for each unit of its activity.
+    """
     stated = StatedField(RECORD_COST_ATTRIBUTE, row[MARGINAL_COST_MWH], UNIT_DOLLARS_PER_MWH)
     keys = {REGION: row[REGION], TECHNOLOGY: row[TECHNOLOGY], OPERATING_MODE: row[FORWARD_MODE]}
+    share = float(row[FORWARD_MW]) / _choose_peak_mw(row)
     return WrittenValue(
         SupplyParameter.VARIABLE_OPERATION_COST,
         keys,
-        float(row[MARGINAL_COST_MWH]),
+        float(row[MARGINAL_COST_MWH]) * share,
         UNIT_DOLLARS_PER_MWH,
         _build_source(row, stated),
         _COST_DERIVATION,
@@ -471,6 +485,7 @@ def _list_skip_rules(component: str) -> list[SkipRule]:
         _build_power_units_rule(component),
         _build_region_rule(component),
         _build_flow_rule(component),
+        _build_availability_rule(component),
     ]
 
 
@@ -512,6 +527,17 @@ def _build_flow_rule(component: str) -> SkipRule:
         SkippedAttribute(FORWARD_MW, RATING_ATTRIBUTE, UNIT_MW),
     )
     return SkipRule((pl.col(FORWARD_MW) > 0) | (pl.col(REVERSE_MW) > 0), report)
+
+
+def _build_availability_rule(component: str) -> SkipRule:
+    """A share of 0 divides the capacity of the technology by nothing, so the line goes out."""
+    report = _build_report(
+        component,
+        "are available none of the time",
+        _NO_AVAILABILITY_NOTE,
+        SkippedAttribute(AVAILABILITY, RECORD_AVAILABILITY_ATTRIBUTE, UNIT_PER_UNIT),
+    )
+    return SkipRule(pl.col(AVAILABILITY).is_null() | (pl.col(AVAILABILITY) > 0), report)
 
 
 # --- what the written model has no home for -------------------------------------

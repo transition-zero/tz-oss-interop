@@ -33,7 +33,11 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     TECHNOLOGY,
     FlowParameter,
 )
-from interop.plugins.shared.osemosys_sienna_constants import StorageParameter, SupplyParameter
+from interop.plugins.shared.osemosys_sienna_constants import (
+    InvestmentParameter,
+    StorageParameter,
+    SupplyParameter,
+)
 from interop.plugins.shared.sienna_constants import (
     SiennaComponent,
     SiennaGeneratorCol,
@@ -43,6 +47,7 @@ from interop.plugins.shared.sienna_constants import (
     SiennaTable,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
@@ -96,6 +101,10 @@ _INFLOW_LINK_DERIVATION = (
 )
 _INFLOW_CAPACITY_DERIVATION = (
     "the inflow of the reservoir, which its own charging technology holds as its fleet"
+)
+_NO_INFLOW_INVESTMENT_DERIVATION = (
+    "0, because the inflow of the reservoir is what the water brings and not a capacity that "
+    "a model can build, so the inflow technology never grows above its fleet"
 )
 
 _LEVEL_TYPE_NOTE = (
@@ -368,6 +377,7 @@ def _list_inflow_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     stated = StatedField(SiennaHydroReservoirCol.INFLOW, reservoir.inflow_mw, UNIT_MW)
     yield _build_inflow_link_value(reservoir, technology, stated)
     yield _build_inflow_capacity_value(reservoir, technology, stated)
+    yield _build_inflow_investment_value(reservoir, technology, stated)
 
 
 def _build_inflow_link_value(
@@ -399,6 +409,20 @@ def _build_inflow_capacity_value(
         UNIT_MW,
         reservoir.build_source(stated),
         _INFLOW_CAPACITY_DERIVATION,
+    )
+
+
+def _build_inflow_investment_value(
+    reservoir: ReservoirRow, technology: str, stated: StatedField
+) -> WrittenValue:
+    """The inflow technology builds nothing, because the default of the parameter is no limit."""
+    return WrittenValue(
+        InvestmentParameter.MAX_CAPACITY_INVESTMENT,
+        {REGION: reservoir.region, TECHNOLOGY: technology},
+        NO_INVESTMENT,
+        UNIT_MW,
+        reservoir.build_source(stated),
+        _NO_INFLOW_INVESTMENT_DERIVATION,
     )
 
 
