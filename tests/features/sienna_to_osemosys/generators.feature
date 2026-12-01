@@ -167,6 +167,20 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the file "decisions.md" contains "EMPTY"
     And the log contains "state no base power"
 
+  Scenario: two fuel buses that reach one fuel of one region sum into one row
+    An OSeMOSYS file holds one row for one key of its parameter, and a bus named `R1` reaches
+    the electricity of `R1`, as `R1/electricity` does. So two ports of one technology that
+    reach one fuel of one region sum, and each port keeps the event of its own value.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "fuel_buses" set to {"R1": 0.25, "R1/electricity": 0.5}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" has the rows:
+      | REGION | TECHNOLOGY | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS        | electricity | 1                 | 2020 | 0.75  |
+    And the file "decisions.md" contains "extensions.fuel_buses.R1`"
+    And the file "decisions.md" contains "extensions.fuel_buses.R1/electricity`"
+
   Scenario: a fuel bus of another region reaches no activity ratio and is reported
     OSeMOSYS keys each activity ratio of a technology by the region of that technology, so a
     port whose bus balances in another region would state that the plant takes its fuel in at

@@ -1115,8 +1115,8 @@ load.
 
 **The electricity output ratio of a technology.** The forward leg divided every value of a
 generator by that ratio, and no Sienna field states it, so the leg writes the ratio as 1 and
-every other value as the quotient. A second forward run over the written model therefore gives
-the same Sienna system, and the numbers of the written model are the publisher's own only where
+every other value as the quotient. A second forward run over the written model therefore reads
+the ratio as 1 again, and the numbers of the written model are the publisher's own only where
 the ratio was 1. A later rung could relay the ratio through a field of the `generator` record,
 which is about 20 lines in each leg and makes the whole technology exact.
 

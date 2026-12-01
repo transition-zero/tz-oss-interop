@@ -524,7 +524,8 @@ def _express_cost_per_mw(column: str, units: ModelUnits) -> pl.Expr:
     `_UNPRICED_BUILD` reports each such mode.
 
     A `capacity_to_activity_unit` of 0, or a rated ratio of 0, divides to a number that is not
-    finite, which is no price. Such a charge is null too, so the same report names it.
+    finite, which is no price. Such a charge is null too. `UNRATED_BUILD` names a unit of 0,
+    and `_UNPRICED_BUILD` names every other null charge.
     """
     if units.dollars_per_currency is None:
         return _NO_CHARGE

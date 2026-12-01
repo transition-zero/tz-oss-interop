@@ -21,5 +21,8 @@ author="$(git var GIT_AUTHOR_IDENT | sed -E 's/> .*/>/')"
 # `git commit -s` does not get a second one, and still adds the author's own
 # when the message carries somebody else's. `--if-missing add` overrides a
 # contributor's own `trailer.ifMissing`, which `doNothing` would leave unsigned.
-git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add \
+# `-c trailer.separators=:` overrides a contributor's own separator, which the
+# DCO checker does not read, so a setting of `=` would write `Signed-off-by=`.
+git -c trailer.separators=: interpret-trailers --in-place \
+  --if-exists addIfDifferent --if-missing add \
   --trailer "Signed-off-by: ${author}" "$message_file"

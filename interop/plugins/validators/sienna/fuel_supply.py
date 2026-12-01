@@ -41,6 +41,7 @@ from interop.core.extensions import (
 from interop.core.pipeline import State, Validator
 from interop.plugins.shared.osemosys_canonical.constants import FUEL
 from interop.plugins.shared.sienna_constants import (
+    SIENNA_NAME_COLUMN,
     SiennaACBusCol,
     SiennaGeneratorCol,
     SiennaLineCol,
@@ -78,6 +79,8 @@ _SUPPLIES: tuple[_BusColumns, ...] = (
 _BRANCHES: tuple[str, ...] = (SiennaTable.LINES, SiennaTable.TRANSFORMERS, SiennaTable.LINKS)
 _BRANCH_COLUMNS: tuple[str, ...] = (SiennaLineCol.BUS0, SiennaLineCol.BUS1)
 _DEMANDS = _BusColumns(SiennaTable.LOADS, (SiennaLoadCol.BUS,))
+# The columns that name each Sienna generator and the integer id of its bus.
+_GENERATOR_COLUMNS = (SIENNA_NAME_COLUMN, SiennaGeneratorCol.BUS)
 
 # The column that holds the bus ids of one table while they explode into one id per row.
 _BUS_IDS = "bus_ids"
@@ -126,7 +129,9 @@ def _list_unsupplied_buses(state: State) -> list[str]:
     """
     buses = _read_bus_names(state)
     locations = _build_record_locations(state)
-    supplied = {_build_balance(name, locations) for name in _list_supplied_buses(state, buses)}
+    supplied = {
+        _build_balance(name, locations) for name in _list_supplied_buses(state, buses, locations)
+    }
     demanded = _list_demanded_buses(state, buses)
     return sorted(name for name in demanded if _build_balance(name, locations) not in supplied)
 
@@ -165,17 +170,20 @@ def _list_demanded_buses(state: State, buses: dict[int, str]) -> set[str]:
     return _list_named_buses(state, _DEMANDS, buses) | named
 
 
-def _list_supplied_buses(state: State, buses: dict[int, str]) -> set[str]:
+def _list_supplied_buses(
+    state: State, buses: dict[int, str], locations: dict[str, str]
+) -> set[str]:
     """Each bus that a component or a sidecar record puts energy into."""
     held: set[str] = set()
     for supply in _SUPPLIES:
         held |= _list_named_buses(state, supply, buses)
-    return held | _list_branch_buses(state, buses) | _list_record_buses(state)
+    branches = _list_branch_buses(state, buses, locations)
+    return held | branches | _list_record_buses(state, buses, locations)
 
 
-def _list_branch_buses(state: State, buses: dict[int, str]) -> set[str]:
+def _list_branch_buses(state: State, buses: dict[int, str], locations: dict[str, str]) -> set[str]:
     """Both buses of each branch whose two ends balance in one OSeMOSYS region."""
-    regions = _build_bus_regions(state, buses)
+    regions = _build_bus_regions(buses, locations)
     held: set[str] = set()
     for table in _BRANCHES:
         held |= _list_balanced_ends(state, table, buses, regions)
@@ -213,9 +221,8 @@ def _is_one_region(pair: tuple[str | None, str | None], regions: dict[str, str])
     return regions[first] == regions[second]
 
 
-def _build_bus_regions(state: State, buses: dict[int, str]) -> dict[str, str]:
+def _build_bus_regions(buses: dict[int, str], locations: dict[str, str]) -> dict[str, str]:
     """The OSeMOSYS region of each bus, under the rule that the bus group applies."""
-    locations = _build_record_locations(state)
     return {name: _build_balance(name, locations).region for name in buses.values()}
 
 
@@ -232,16 +239,28 @@ def _list_named_buses(state: State, held: _BusColumns, buses: dict[int, str]) ->
     return {buses[key] for key in ids[_BUS_IDS].to_list() if key in buses}
 
 
-def _list_record_buses(state: State) -> set[str]:
+def _list_record_buses(state: State, buses: dict[int, str], locations: dict[str, str]) -> set[str]:
     """Each bus that a `generator` record puts a fuel out at, and each output of a `conversion`."""
     held: set[str] = set()
+    own_buses = _build_generator_buses(state, buses)
     for generator in _read_records(state, ExtensionKind.GENERATOR, GeneratorExtension):
-        held |= _list_generator_outputs(generator)
-    locations = _build_record_locations(state)
+        held |= _list_generator_outputs(generator, own_buses, locations)
     for conversion in _read_records(state, ExtensionKind.CONVERSION, ConversionExtension):
         if conversion.bus0 is not None:
             held |= _list_conversion_outputs(conversion, locations)
     return held
+
+
+def _build_generator_buses(state: State, buses: dict[int, str]) -> dict[str, str]:
+    """The name of the bus of each Sienna generator, by the name of the generator."""
+    staged = state.source_topology.get(SiennaTable.GENERATORS)
+    if staged is None:
+        return {}
+    rows = staged.collect()
+    if any(column not in rows.columns for column in _GENERATOR_COLUMNS):
+        return {}
+    named = rows.select(*_GENERATOR_COLUMNS).iter_rows()
+    return {str(name): buses[key] for name, key in named if key in buses}
 
 
 def _build_record_locations(state: State) -> dict[str, str]:
@@ -253,11 +272,25 @@ def _build_record_locations(state: State) -> dict[str, str]:
     }
 
 
-def _list_generator_outputs(record: GeneratorExtension) -> set[str]:
-    """The bus of the fuel that the record rates, and each `output_buses` bus above 0."""
-    outputs = [record.bus]
-    outputs += [bus for bus, flow in (record.output_buses or {}).items() if flow > _NO_FLOW]
-    return {str(bus) for bus in outputs if bus is not None}
+def _list_generator_outputs(
+    record: GeneratorExtension, own_buses: dict[str, str], locations: dict[str, str]
+) -> set[str]:
+    """Each bus that the record puts a fuel out at, in the region of its own technology.
+
+    The leg writes the output of an `output_buses` port only where the bus of that port
+    balances in the region of the technology, so this reader agrees with the leg or a fuel
+    that nothing supplies passes the validator. The bus of the technology is the one that the
+    record states, or the bus of the Sienna generator of that name where the record states
+    none.
+    """
+    own = record.bus or own_buses.get(record.name)
+    ports = [bus for bus, flow in (record.output_buses or {}).items() if flow > _NO_FLOW]
+    if own is None:
+        return {str(bus) for bus in ports}
+    home = _build_balance(str(own), locations).region
+    return {str(own)} | {
+        str(bus) for bus in ports if _build_balance(str(bus), locations).region == home
+    }
 
 
 def _list_conversion_outputs(record: ConversionExtension, locations: dict[str, str]) -> set[str]:
@@ -267,7 +300,7 @@ def _list_conversion_outputs(record: ConversionExtension, locations: dict[str, s
     and the bus of the port balances in the region of the technology, so this reader agrees
     with the leg or a fuel that nothing supplies passes the validator.
     """
-    held = _read_region(str(record.bus0), locations)
+    held = _build_balance(str(record.bus0), locations).region
     ports = (
         (record.bus1, record.efficiency),
         (record.bus2, record.efficiency2),
@@ -279,13 +312,8 @@ def _list_conversion_outputs(record: ConversionExtension, locations: dict[str, s
         if bus is not None
         and flow is not None
         and flow > _NO_FLOW
-        and _read_region(str(bus), locations) == held
+        and _build_balance(str(bus), locations).region == held
     }
-
-
-def _read_region(bus: str, locations: dict[str, str]) -> str:
-    """The region that one bus balances in, under the rule that the bus group states."""
-    return build_bus_members(bus, locations.get(bus)).region
 
 
 def _read_records(state: State, kind: ExtensionKind, model: type[_Record]) -> list[_Record]:

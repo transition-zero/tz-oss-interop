@@ -73,6 +73,8 @@ SHARE = "share"
 # The share that is the default of CapacityFactor, which needs no row of its own.
 WHOLE_SHARE = 1.0
 
+# What one row of an activity ratio is keyed by, so the ports of one key sum.
+_FLOW_KEYS = (REGION, TECHNOLOGY, FUEL, OPERATING_MODE)
 _FLOW_PARAMETERS = (
     FlowParameter.INPUT_ACTIVITY_RATIO,
     FlowParameter.OUTPUT_ACTIVITY_RATIO,
@@ -167,8 +169,21 @@ def _set_activity_ratios(
     flows = build_generator_flows(sources, recorder)
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
-        append_parameter_rows(state, parameter, _list_flow_rows(stated, years))
+        append_parameter_rows(state, parameter, _list_flow_rows(_build_keyed_flows(stated), years))
         _record_flows(stated, parameter, recorder)
+
+
+def _build_keyed_flows(stated: pl.DataFrame) -> pl.DataFrame:
+    """One row for each key of the parameter, whose value is the sum of the ports of that key.
+
+    An activity ratio states how much of one fuel one unit of the activity of a mode moves, and
+    two ports of one technology can name one fuel of one region: a port on `R1` and a port on
+    `R1/electricity` both reach the electricity of `R1`. An OSeMOSYS file holds one row for one
+    key, so the values of the two ports sum. Each port keeps the event of its own value.
+    """
+    if stated.height == 0:
+        return stated
+    return stated.group_by(_FLOW_KEYS, maintain_order=True).agg(pl.col(VALUE_COL).sum())
 
 
 def _list_flow_rows(stated: pl.DataFrame, years: Sequence[int]) -> ParameterRows:

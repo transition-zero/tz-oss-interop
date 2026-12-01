@@ -52,6 +52,15 @@ Feature: every commit carries a sign-off without a contributor remembering one
     When the sign-off hook runs
     Then the message ends with the sign-off of its author
 
+  Scenario: the sign-off reaches a message although the contributor set another separator
+    `git interpret-trailers` reads `trailer.separators` from the contributor's own git
+    configuration, and a separator of `=` would write `Signed-off-by=`, which
+    `scripts/check_dco.sh` does not read as a sign-off.
+    Given a commit message of "a subject and nothing else" and no trailer
+    And the contributor sets "trailer.separators" to "="
+    When the sign-off hook runs
+    Then the message ends with the sign-off of its author
+
   Scenario: a commit whose message the hook prepared passes the DCO check
     Given a commit message of "a subject and nothing else" and no trailer
     When the sign-off hook runs

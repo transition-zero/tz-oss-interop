@@ -100,6 +100,20 @@ Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supp
     When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
     Then the file "validation-report.md" contains "No validation issues found."
 
+  Scenario: an output bus of another region supplies nothing
+    OSeMOSYS keys each activity ratio of a technology by the region of that technology, so the
+    leg writes no output for a port of another region. The validator reads the ports the same
+    way, or a fuel that nothing supplies passes it.
+    Given the system contains an area "R2"
+    And the system contains a bus "R2/gas" in area "R2"
+    And the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "output_buses" set to {"R2/gas": 0.5}
+    And the system has a load extension record "gas" with "bus" set to "R2/gas"
+    And the system has a load extension record "gas" with "p_set" set to 10.0
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "R2/gas"
+    And the log contains "have a demand and nothing that supplies them"
+
   Scenario: a conversion record that states no efficiency supplies nothing
     The leg writes the output of `bus1` only where the record states the share that reaches
     it, so a record of no `efficiency` puts no fuel out and the demand of that bus is unmet.

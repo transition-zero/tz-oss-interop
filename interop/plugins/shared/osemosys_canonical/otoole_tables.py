@@ -67,6 +67,7 @@ class TableDefaults(NamedTuple):
 # What a report calls the canonical table that already writes a file of one name.
 _SET_HOLDER = "a set of the written model"
 _PARAMETER_HOLDER = "a parameter of the written model"
+_EXTENSION_HOLDER = "the extension table {name}"
 
 
 class OtooleModel(NamedTuple):
@@ -93,10 +94,9 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     defaults = _build_table_defaults(held)
     parameters = held[TableKind.PARAMETER]
     sets = held[TableKind.SET]
-    parameter_sets = _list_declared_sets(schema, origins)
-    taken = _build_taken_stems(schema, sets, parameters, parameter_sets, origins)
+    taken = _build_taken_stems(schema, sets, parameters, origins)
     own = _build_own_extensions(held[TableKind.EXTENSION], taken)
-    declared = parameter_sets | _list_extension_sets(schema, own.tables)
+    declared = _list_declared_sets(schema, origins) | _list_extension_sets(schema, own.tables)
     files = [
         *_build_set_files(schema, sets, declared),
         *_build_parameter_files(schema, defaults, parameters, origins),
@@ -127,17 +127,21 @@ def _build_own_extensions(
     canonical parameter from another raw table leaves a raw table of the canonical name behind.
     Writing both states one name twice, and the second write wins in the directory and in the
     configuration, so the model would hold the raw table under the name of the canonical one.
+
+    An extension that the model writes takes its own name too, so two extension tables whose
+    names differ in case alone do not write one file either.
     """
-    return _OwnExtensions(
-        tables={
-            name: table for name, table in extensions.items() if _build_clash_key(name) not in taken
-        },
-        clashed={
-            name: taken[_build_clash_key(name)]
-            for name in extensions
-            if _build_clash_key(name) in taken
-        },
-    )
+    kept: dict[str, pl.LazyFrame] = {}
+    clashed: dict[str, str] = {}
+    held = dict(taken)
+    for name, table in extensions.items():
+        key = _build_clash_key(name)
+        if key in held:
+            clashed[name] = held[key]
+            continue
+        kept[name] = table
+        held[key] = _EXTENSION_HOLDER.format(name=name)
+    return _OwnExtensions(tables=kept, clashed=clashed)
 
 
 def _build_clash_key(stem: str) -> str:
@@ -153,20 +157,16 @@ def _build_taken_stems(
     schema: CanonicalSchema,
     sets: dict[str, pl.LazyFrame],
     parameters: dict[str, pl.LazyFrame],
-    declared: frozenset[str],
     origins: frozenset[str],
 ) -> dict[str, str]:
-    """The name of each file that the canonical tables write, and what writes it.
+    """The name of each file that a canonical table can write, and what writes it.
 
-    `declared` holds the sets that the parameters of the run key by, and not the sets that an
-    extension table adds, because an extension that a canonical name takes writes no file and
-    its own columns declare no set of the written model.
+    Every canonical set of the stage takes its name, and not only the sets that a parameter of
+    the run keys by. A set that an extension table keys by is declared too, so a set that the
+    parameters leave out can still write a file, and the extensions that decide it are the ones
+    that this reader has not chosen yet.
     """
-    set_stems = {
-        _build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER
-        for name in sets
-        if name in declared
-    }
+    set_stems = {_build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER for name in sets}
     parameter_stems = {
         _build_clash_key(schema.parameters[name].osemosys_name): _PARAMETER_HOLDER
         for name in parameters
