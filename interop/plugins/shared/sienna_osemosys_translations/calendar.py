@@ -73,8 +73,8 @@ _PART_YEAR_WARNING = (
     "year, so the YearSplit of the written model does not sum to 1"
 )
 _UNUSABLE_WARNING = (
-    "%s: %d representative period record(s) state no usable span of hours, so the leg "
-    "leaves each out: %s"
+    "%s: %d representative period record(s) state no span of the year that the leg can read, "
+    "so it leaves each out: %s"
 )
 _INVENTED_NOTE = (
     "the sidecar states no representative period, so the leg invented the calendar: one "

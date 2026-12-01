@@ -167,6 +167,23 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the file "decisions.md" contains "EMPTY"
     And the log contains "state no base power"
 
+  Scenario: a fuel bus of another region reaches no activity ratio and is reported
+    OSeMOSYS keys each activity ratio of a technology by the region of that technology, so a
+    port whose bus balances in another region would state that the plant takes its fuel in at
+    home. The conversion group leaves such a port out, and the generator group agrees with it.
+    Given the system contains an area "R2"
+    And the system contains a bus "R2/gas" in area "R2"
+    And the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "fuel_buses" set to {"R1/coal": 0.5, "R2/gas": 2.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" states the values:
+      | REGION | TECHNOLOGY | FUEL | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS        | coal | 1                 | 2020 | 0.5   |
+    And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" has 1 rows
+    And the log contains "state a port whose bus balances in another region"
+    And the file "decisions.md" contains "the bus of this port balances in another region"
+
   Scenario: a fuel bus that a record places keeps the whole fuel of its name
     A `bus` record states the region of its bus as its `location`, so the rest of the name is
     the fuel, separator and all. The flow of that bus must name the same fuel as the bus

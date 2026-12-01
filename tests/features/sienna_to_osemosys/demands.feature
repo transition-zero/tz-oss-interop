@@ -217,4 +217,4 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
       | R1     | electricity | 3         | 2020 | 0.3   |
       | R1     | electricity | 4         | 2020 | 0.4   |
     And the log contains "names a load that Sienna itself holds"
-    And the file "decisions.md" contains "the leg reads the series of the load"
+    And the file "decisions.md" contains "the leg reads no value of this companion parquet"

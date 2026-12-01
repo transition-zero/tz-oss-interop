@@ -91,7 +91,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
     And the file "decisions.md" contains "so the leg leaves it out"
-    And the log contains "no usable span of hours"
+    And the log contains "no span of the year that the leg can read"
 
   Scenario: a representative period that states a time zone is left out
     The snapshots of the series state no time zone, so a timestamp that states one cannot be
@@ -102,7 +102,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
     And the file "decisions.md" contains "states the time zone of"
-    And the log contains "no usable span of hours"
+    And the log contains "no span of the year that the leg can read"
 
   Scenario: representative periods that cover part of a year are reported
     OSeMOSYS reads `YearSplit` as the share of the year that a timeslice covers, so the
@@ -132,8 +132,9 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "`sienna.representative_period.S1/D1.weight` = nan"
     And the file "decisions.md" contains "which is no share of a year above 0"
-    And the log contains "no usable span of hours"
+    And the log contains "no span of the year that the leg can read"
 
   Scenario: a representative period whose last hour no calendar can hold is left out
     A span of 2 hours from the last hour of the last year that a timestamp can state has no
@@ -144,7 +145,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
     And the file "decisions.md" contains "the last of them is no timestamp that a calendar can hold"
-    And the log contains "no usable span of hours"
+    And the log contains "no span of the year that the leg can read"
 
   Scenario: a day count that is not a finite number above 0 reaches no DaysInDayType row
     OSeMOSYS counts the days of a day type in one week of a season, so a count of 0 or below

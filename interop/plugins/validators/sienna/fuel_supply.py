@@ -119,9 +119,29 @@ def _list_unsupplied_buses(state: State) -> list[str]:
     A system that states no bus of its own can still hold a demand, because a `load` record
     names its bus by name, so the reader of the demands runs whether or not the topology holds
     a bus table.
+
+    The written model balances a fuel over a region, and two bus names can reach one balance:
+    a bus named `R1` reaches the electricity of `R1`, as `R1/electricity` does. So the reader
+    compares the balance of each bus and not its name, and names the bus in the warning.
     """
     buses = _read_bus_names(state)
-    return sorted(_list_demanded_buses(state, buses) - _list_supplied_buses(state, buses))
+    locations = _build_record_locations(state)
+    supplied = {_build_balance(name, locations) for name in _list_supplied_buses(state, buses)}
+    demanded = _list_demanded_buses(state, buses)
+    return sorted(name for name in demanded if _build_balance(name, locations) not in supplied)
+
+
+class _Balance(NamedTuple):
+    """The fuel of one region, which is what the written model balances."""
+
+    region: str
+    fuel: str
+
+
+def _build_balance(bus: str, locations: dict[str, str]) -> _Balance:
+    """The region and the fuel that one bus reaches, under the rule of the bus group."""
+    members = build_bus_members(bus, locations.get(bus))
+    return _Balance(members.region, members.fuel)
 
 
 def _warn_unsupplied(unsupplied: list[str]) -> None:
@@ -195,11 +215,8 @@ def _is_one_region(pair: tuple[str | None, str | None], regions: dict[str, str])
 
 def _build_bus_regions(state: State, buses: dict[int, str]) -> dict[str, str]:
     """The OSeMOSYS region of each bus, under the rule that the bus group applies."""
-    locations = {
-        record.name: record.location
-        for record in _read_records(state, ExtensionKind.BUS, BusExtension)
-    }
-    return {name: build_bus_members(name, locations.get(name)).region for name in buses.values()}
+    locations = _build_record_locations(state)
+    return {name: _build_balance(name, locations).region for name in buses.values()}
 
 
 def _list_named_buses(state: State, held: _BusColumns, buses: dict[int, str]) -> set[str]:

@@ -93,11 +93,10 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     defaults = _build_table_defaults(held)
     parameters = held[TableKind.PARAMETER]
     sets = held[TableKind.SET]
-    declared = _list_declared_sets(schema, origins) | _list_extension_sets(
-        schema, held[TableKind.EXTENSION]
-    )
-    taken = _build_taken_stems(schema, sets, parameters, declared, origins)
+    parameter_sets = _list_declared_sets(schema, origins)
+    taken = _build_taken_stems(schema, sets, parameters, parameter_sets, origins)
     own = _build_own_extensions(held[TableKind.EXTENSION], taken)
+    declared = parameter_sets | _list_extension_sets(schema, own.tables)
     files = [
         *_build_set_files(schema, sets, declared),
         *_build_parameter_files(schema, defaults, parameters, origins),
@@ -130,9 +129,24 @@ def _build_own_extensions(
     configuration, so the model would hold the raw table under the name of the canonical one.
     """
     return _OwnExtensions(
-        tables={name: table for name, table in extensions.items() if name not in taken},
-        clashed={name: taken[name] for name in extensions if name in taken},
+        tables={
+            name: table for name, table in extensions.items() if _build_clash_key(name) not in taken
+        },
+        clashed={
+            name: taken[_build_clash_key(name)]
+            for name in extensions
+            if _build_clash_key(name) in taken
+        },
     )
+
+
+def _build_clash_key(stem: str) -> str:
+    """The key that two file names clash under, which ignores the case of each letter.
+
+    A filesystem that holds `CapitalCost.csv` and `capitalcost.csv` as one file is common, so
+    two names that differ in case alone write one file there.
+    """
+    return stem.casefold()
 
 
 def _build_taken_stems(
@@ -142,12 +156,19 @@ def _build_taken_stems(
     declared: frozenset[str],
     origins: frozenset[str],
 ) -> dict[str, str]:
-    """The name of each file that the canonical tables write, and what writes it."""
+    """The name of each file that the canonical tables write, and what writes it.
+
+    `declared` holds the sets that the parameters of the run key by, and not the sets that an
+    extension table adds, because an extension that a canonical name takes writes no file and
+    its own columns declare no set of the written model.
+    """
     set_stems = {
-        schema.get_osemosys_set_name(name): _SET_HOLDER for name in sets if name in declared
+        _build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER
+        for name in sets
+        if name in declared
     }
     parameter_stems = {
-        schema.parameters[name].osemosys_name: _PARAMETER_HOLDER
+        _build_clash_key(schema.parameters[name].osemosys_name): _PARAMETER_HOLDER
         for name in parameters
         if _is_written_parameter(schema, name, origins)
     }

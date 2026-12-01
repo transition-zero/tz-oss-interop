@@ -164,7 +164,7 @@ def _record_capacities(generators: pl.DataFrame, recorder: ScopedRecorder) -> No
 def _set_activity_ratios(
     state: State, sources: GeneratorSources, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
-    flows = build_generator_flows(sources)
+    flows = build_generator_flows(sources, recorder)
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
         append_parameter_rows(state, parameter, _list_flow_rows(stated, years))

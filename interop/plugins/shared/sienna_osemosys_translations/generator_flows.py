@@ -12,12 +12,14 @@ each keyed by the bus of its fuel. Each other mode states its own flows as an
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator, Mapping
 from typing import Any, NamedTuple
 
 import polars as pl
 
 from interop.core.extensions import GeneratorExtension, OperatingMode
+from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import EXTENSIONS_PREFIX
 from interop.plugins.shared.osemosys_canonical.constants import (
     FUEL,
@@ -31,6 +33,13 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
     BusMembers,
     build_record_bus,
 )
+from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    SIENNA_TO_OSEMOSYS_PIPELINE,
+)
+from interop.plugins.shared.sienna_osemosys_translations.events import (
+    build_not_mapped,
+    build_sienna_source,
+)
 from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
     HELD_MODE,
     SOURCE_COMPONENT,
@@ -39,6 +48,9 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_modes import 
     list_mode_records,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
+from interop.plugins.shared.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
 
 # The canonical parameter that the row fills, and the record field that it comes from.
 PARAMETER = "parameter"
@@ -59,6 +71,15 @@ FLOWS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     SOURCE_ATTRIBUTE: pl.Utf8,
 }
 
+_OTHER_REGION_NOTE = (
+    "OSeMOSYS keys each activity ratio of a technology by the region of that technology, and "
+    "the bus of this port balances in another region, so the port reaches no activity ratio"
+)
+_OTHER_REGION_WARNING = (
+    "%s: %d technology(ies) state a port whose bus balances in another region, which reaches "
+    "no activity ratio of the written model, so each port is left out: %s"
+)
+
 _INPUT_RATIOS_FIELD = "input_ratios"
 _OUTPUT_RATIOS_FIELD = "output_ratios"
 _FUEL_BUSES_FIELD = "fuel_buses"
@@ -67,19 +88,25 @@ _MODES_FIELD = "operating_modes"
 
 
 class _Flow(NamedTuple):
-    """One activity ratio of one mode, before the table holds it."""
+    """One activity ratio of one mode, before the table holds it.
+
+    `region` is the region that the bus of the port balances in, and None where the flow names
+    its fuel and no bus. OSeMOSYS keys each ratio by the region of the technology, so a port
+    of another region reaches no ratio.
+    """
 
     fuel: str
     mode: str
     parameter: str
     value: float
     attribute: str | None
+    region: str | None = None
 
 
-def build_generator_flows(sources: GeneratorSources) -> pl.DataFrame:
+def build_generator_flows(sources: GeneratorSources, recorder: ScopedRecorder) -> pl.DataFrame:
     """One row for each fuel that each mode of each technology takes in or puts out."""
-    rows = [
-        _build_row(row, flow)
+    paired = [
+        (row, flow)
         for row in sources.table.iter_rows(named=True)
         for flow in _list_flows(
             row,
@@ -87,7 +114,46 @@ def build_generator_flows(sources: GeneratorSources) -> pl.DataFrame:
             sources.buses,
         )
     ]
-    return pl.DataFrame(rows, schema=FLOWS_SCHEMA)
+    own = _build_own_flows(paired)
+    _report_foreign_ports(own.foreign, recorder)
+    return pl.DataFrame([_build_row(row, flow) for row, flow in own.flows], schema=FLOWS_SCHEMA)
+
+
+class _OwnFlows(NamedTuple):
+    """The flows that the written model holds, and the ports of another region that it cannot."""
+
+    flows: list[tuple[dict[str, Any], _Flow]]
+    foreign: list[tuple[dict[str, Any], _Flow]]
+
+
+def _build_own_flows(paired: list[tuple[dict[str, Any], _Flow]]) -> _OwnFlows:
+    """The flows whose port balances in the region of its own technology.
+
+    OSeMOSYS keys every activity ratio of a technology by the region of that technology, so a
+    ratio of a port of another region would state that the technology takes its fuel in at
+    home. The conversion group leaves such a port out, and this group agrees with it.
+    """
+    is_own = [flow.region is None or flow.region == row[REGION] for row, flow in paired]
+    return _OwnFlows(
+        flows=[pair for pair, own in zip(paired, is_own, strict=True) if own],
+        foreign=[pair for pair, own in zip(paired, is_own, strict=True) if not own],
+    )
+
+
+def _report_foreign_ports(
+    foreign: list[tuple[dict[str, Any], _Flow]], recorder: ScopedRecorder
+) -> None:
+    """Each port of a record whose bus balances in a region that is not the technology's."""
+    for row, flow in foreign:
+        source = build_sienna_source(
+            str(row[SOURCE_COMPONENT]), str(row[TECHNOLOGY]), flow.attribute, flow.value
+        )
+        recorder.append(build_not_mapped([source], _OTHER_REGION_NOTE))
+    if foreign:
+        names = sorted({str(row[TECHNOLOGY]) for row, _ in foreign})
+        log.warning(
+            _OTHER_REGION_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
+        )
 
 
 def _build_row(generator: dict[str, Any], flow: _Flow) -> dict[str, Any]:
@@ -141,8 +207,8 @@ def _list_bus_flows(flows: _BusFlows, placed: Mapping[str, BusMembers]) -> Itera
     """
     for bus, ratio in sorted((flows.buses or {}).items()):
         attribute = f"{EXTENSIONS_PREFIX}{flows.field}.{bus}"
-        fuel = build_record_bus(bus, placed).fuel
-        yield _Flow(fuel, flows.mode, flows.parameter, ratio, attribute)
+        members = build_record_bus(bus, placed)
+        yield _Flow(members.fuel, flows.mode, flows.parameter, ratio, attribute, members.region)
 
 
 def _list_mode_flows(mode: OperatingMode) -> Iterator[_Flow]:

@@ -371,6 +371,13 @@ def assert_otoole_config_parameter_count(path: str, count: int) -> None:
     )
 
 
+@then(parsers.parse('the otoole config "{path}" declares nothing called "{name}"'))
+def assert_otoole_config_absent(path: str, name: str) -> None:
+    """A model that declares a symbol no table fills does not run, so a name can be absent."""
+    entries = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    assert name not in entries, f"expected no declaration of {name}"
+
+
 @then(parsers.parse('the otoole config "{path}" declares the set "{name}"'))
 def assert_otoole_config_set(path: str, name: str) -> None:
     entry = _read_config_entry(Path(path), name)

@@ -89,6 +89,17 @@ Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supp
     When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
     Then the file "validation-report.md" contains "No validation issues found."
 
+  Scenario: a demand on a bus that states no fuel reads the balance of the bus that states one
+    The written model balances a fuel over a region, and a bus named `R1` reaches the
+    electricity of `R1`, as `R1/electricity` does. So the generator on `R1/electricity`
+    supplies the demand of the record on `R1`, and the validator compares the balance of each
+    bus and not its name.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a load extension record "spare" with "bus" set to "R1"
+    And the system has a load extension record "spare" with "p_set" set to 10.0
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "No validation issues found."
+
   Scenario: a conversion record that states no efficiency supplies nothing
     The leg writes the output of `bus1` only where the record states the share that reaches
     it, so a record of no `efficiency` puts no fuel out and the demand of that bus is unmet.

@@ -26,6 +26,8 @@ fuel in is not a producer, so it is left out as before.
 
 from __future__ import annotations
 
+from typing import Any
+
 import polars as pl
 
 from interop.core.pipeline import State
@@ -214,6 +216,34 @@ CLOSED_SKIP = _build_skip(
     E_MAX_MWH,
 )
 
+# The capacity_to_activity_unit below which one unit of capacity runs no activity at all.
+_NO_ACTIVITY = 0.0
+_UNRATED_NOTE_TEMPLATE = (
+    "one unit of capacity of this technology runs {activity} of activity, so a cost for each "
+    "unit of capacity rates no activity and extensions.json holds no build price for the "
+    "technology"
+)
+
+
+def _build_unrated_note(row: dict[str, Any]) -> str:
+    """What `decisions.md` carries against a mode whose capacity runs no activity."""
+    return _UNRATED_NOTE_TEMPLATE.format(activity=row[CTAU])
+
+
+UNRATED_BUILD = osemosys_skip_report(
+    component=TECHNOLOGY,
+    name_col=MODE_REPORT_NAME,
+    reason=(
+        "state a capacity_to_activity_unit of 0, so a cost for each unit of their capacity "
+        "rates no activity and each builds at no stated price"
+    ),
+    counted_noun=_COUNTED_NOUN,
+    note=_build_unrated_note,
+    listed=_LISTED,
+    attribute_col=CTAU,
+    attribute_name=ActivityParameter.CAPACITY_TO_ACTIVITY_UNIT,
+)
+
 UNPRICED_BUILD = osemosys_skip_report(
     component=TECHNOLOGY,
     name_col=MODE_REPORT_NAME,
@@ -256,10 +286,18 @@ def build_fuel_modes_source(
 
 
 def _report_unpriced_builds(modes: pl.DataFrame, recorder: ScopedRecorder) -> None:
-    """Each mode whose build cost the units of the mappings file cannot convert."""
-    is_priced = pl.col(OVERNIGHT_COST_MW).is_not_null() & pl.col(FOM_CHARGE_MW_YEAR).is_not_null()
+    """Each mode that states a build cost which the leg writes no price from.
+
+    Two faults leave a mode with no price, and each one names its own cause. A mappings file
+    that states none of the units that the conversion needs is one. A
+    `capacity_to_activity_unit` of 0 is the other, which rates the cost of one unit of capacity
+    on no activity at all.
+    """
     has_no_cost = (pl.col(CAPITAL_COST) == NO_COST) & (pl.col(FIXED_COST) == NO_COST)
-    report_not_mapped(modes, is_priced | has_no_cost, UNPRICED_BUILD, recorder)
+    is_rated = pl.col(CTAU).is_null() | (pl.col(CTAU) != _NO_ACTIVITY)
+    report_not_mapped(modes, is_rated | has_no_cost, UNRATED_BUILD, recorder)
+    is_priced = pl.col(OVERNIGHT_COST_MW).is_not_null() & pl.col(FOM_CHARGE_MW_YEAR).is_not_null()
+    report_not_mapped(modes, is_priced | has_no_cost | ~is_rated, UNPRICED_BUILD, recorder)
 
 
 def express_port(ports: str, index: int, field: str) -> pl.Expr:

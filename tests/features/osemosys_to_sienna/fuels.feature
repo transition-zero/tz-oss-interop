@@ -519,7 +519,9 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       When I translate the otoole model to Sienna for the year "2030"
       Then the pipeline exit code is 0
       And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" without field "overnight_cost_per_mw"
-      And the log contains "that the units of the user mappings file cannot convert, so each builds at no stated price"
+      And the log contains "state a capacity_to_activity_unit of 0, so a cost for each unit of their capacity rates no activity"
+      And the log does not contain "that the units of the user mappings file cannot convert"
+      And the file "decisions.md" contains "one unit of capacity of this technology runs 0.0 of activity"
 
     Scenario: A fuel technology that may not run, and a link with no capacity, are left out and reported
       ATSHUT may not run in 2030. The refinery takes a fuel in and puts one out, so it is a

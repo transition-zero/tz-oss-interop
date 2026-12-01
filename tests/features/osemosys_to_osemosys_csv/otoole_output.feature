@@ -89,6 +89,29 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | R1     | GAS        | 2030 | 700   |
     And the log contains "extension table(s) take the name of a canonical table"
 
+  Scenario: an extension table that a canonical name takes declares no set of its own
+    An extension table that the model leaves out states no symbol of the datafile, so the sets
+    of its own columns reach no declaration. GNU MathProg refuses a datafile that names a
+    symbol the model does not declare, and it refuses a declared set that no table fills just
+    as surely.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole set "REGIONGROUP" holds "EU"
+    And the otoole parameter "InvestmentCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 700   |
+    And the otoole parameter "CapitalCost" keyed by "REGIONGROUP YEAR" with default 0 has the rows:
+      | REGIONGROUP | YEAR | VALUE |
+      | EU          | 2030 | 900   |
+    And a file "user_mappings.yaml" containing the lines:
+      | line                                                                        |
+      | osemosys: {parameters: [{source: InvestmentCost, canonical: capital_cost}]} |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole config "outputs/model/config.yaml" declares nothing called "REGIONGROUP"
+    And the log contains "extension table(s) take the name of a canonical table"
+
   Scenario: a parameter whose default comes from another parameter gets that number
     The canonical schema takes the default of `DiscountRateIdv` from `DiscountRate`. An otoole
     config states one number for each default, so the step writes the number that

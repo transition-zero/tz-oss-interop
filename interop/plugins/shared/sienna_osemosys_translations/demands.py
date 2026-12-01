@@ -85,9 +85,9 @@ _RELAYED_SCALE = 1.0
 # The megawatts below which a value of a companion parquet asks for no energy at all.
 _NO_DEMAND = 0.0
 _HELD_COMPANION_NOTE = (
-    "a Sienna load of this name states the shape of its own demand, and the load states its "
-    "megawatts as a share of its max_active_power, so the leg reads the series of the load "
-    "and leaves the values of the companion parquet out"
+    "a Sienna load of this name holds the demand, and that load states the megawatts of an "
+    "hour as a share of its max_active_power, so the leg reads no value of this companion "
+    "parquet"
 )
 _HELD_COMPANION_WARNING = (
     "%s: the companion parquet of %d `load` record(s) names a load that Sienna itself holds, "
