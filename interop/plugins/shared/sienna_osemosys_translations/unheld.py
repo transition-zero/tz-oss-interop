@@ -185,7 +185,8 @@ class _HeldMember(NamedTuple):
         """The types that reach the member, as one name for a report to read."""
         return ", ".join(sorted(set(self.types)))
 
-    def add(self, sienna_type: str) -> _HeldMember:
+    def build_with_type(self, sienna_type: str) -> _HeldMember:
+        """One more component of this member, of the Sienna type `sienna_type`."""
         return _HeldMember(self.components + 1, (*self.types, sienna_type))
 
 
@@ -203,7 +204,7 @@ def _build_components_by_name(state: State, named: _NamedSet) -> dict[str, _Held
                 continue
             found = str(row.get(SiennaGeneratorCol.SIENNA_TYPE) or table_key)
             for member in named.build_members(str(name), table_key):
-                held[member] = held.get(member, _HeldMember(0, ())).add(found)
+                held[member] = held.get(member, _HeldMember(0, ())).build_with_type(found)
     return held
 
 

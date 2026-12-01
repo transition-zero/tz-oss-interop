@@ -285,12 +285,12 @@ def _build_curve_costs(table: pl.DataFrame) -> pl.Series:
 
 def _find_curve_cost(row: dict[str, Any]) -> float | None:
     """The proportional term of the cost curve, which a `RenewableNonDispatch` has none of."""
-    data = _read_curve_data(row)
+    data = _build_curve_data(row)
     term = data.get(SiennaStructField.PROPORTIONAL_TERM)
     return None if term is None else float(term)
 
 
-def _read_curve_data(row: dict[str, Any]) -> dict[str, Any]:
+def _build_curve_data(row: dict[str, Any]) -> dict[str, Any]:
     """The function data of the variable cost curve of one generator, empty where it has none."""
     cost = row.get(SiennaGeneratorCol.OPERATION_COST) or {}
     variable = cost.get(SiennaStructField.VARIABLE_OPERATION_COST) or {}
@@ -323,7 +323,7 @@ def _find_bent_term(row: dict[str, Any]) -> float | None:
     OSeMOSYS states `VariableCost` as one number for each unit of the activity of a mode, so a
     curve that bends has no home and the leg writes its proportional term alone.
     """
-    term = _read_curve_data(row).get(SiennaStructField.QUADRATIC_TERM)
+    term = _build_curve_data(row).get(SiennaStructField.QUADRATIC_TERM)
     return None if not term else float(term)
 
 

@@ -39,6 +39,10 @@ _LEFT_OUT_WARNING = (
     "%d parameter(s) come from outside the core OSeMOSYS parameter set, so the written model "
     "declares none of them: %s"
 )
+_CLASHED_WARNING = (
+    "%d extension table(s) take the name of a canonical table that the written model already "
+    "writes a file of, so each one is left out: %s"
+)
 
 
 class EmitOsemosysCsvParams(BaseModel):
@@ -84,10 +88,20 @@ class EmitOsemosysCsv(Sink):
         self._fs.write_bytes(params.output_config_path, build_otoole_config(entries))
         self._fs.write_bytes(params.output_mappings_path, build_mappings_document(model.units))
         _warn_left_out_parameters(model.left_out)
+        _warn_clashed_extensions(model.clashed)
 
     def _write_csv_file(self, csv_dir: Path, written: OtooleFile) -> None:
         with self._fs.open_write(csv_dir / f"{written.stem}{CSV_SUFFIX}") as stream:
             written.table.sink_csv(stream)
+
+
+def _warn_clashed_extensions(clashed: dict[str, str]) -> None:
+    """One otoole model holds one file and one declaration of one name, so a clash leaves the
+    extension table out."""
+    if not clashed:
+        return
+    labels = [f"{name} ({holder})" for name, holder in sorted(clashed.items())]
+    log.warning(_CLASHED_WARNING, len(labels), name_a_few(labels))
 
 
 def _warn_left_out_parameters(left_out: dict[str, str]) -> None:

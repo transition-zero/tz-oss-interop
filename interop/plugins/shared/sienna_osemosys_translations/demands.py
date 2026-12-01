@@ -52,7 +52,12 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
+from interop.plugins.shared.sienna_osemosys_translations.events import (
+    build_not_mapped,
+    build_sienna_source,
+)
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
+from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +84,15 @@ LOAD_MAPPED_FIELDS = ("bus", "p_set", "p_set_series")
 _RELAYED_SCALE = 1.0
 # The megawatts below which a value of a companion parquet asks for no energy at all.
 _NO_DEMAND = 0.0
+_HELD_COMPANION_NOTE = (
+    "a Sienna load of this name states the shape of its own demand, and the load states its "
+    "megawatts as a share of its max_active_power, so the leg reads the series of the load "
+    "and leaves the values of the companion parquet out"
+)
+_HELD_COMPANION_WARNING = (
+    "%s: the companion parquet of %d `load` record(s) names a load that Sienna itself holds, "
+    "whose own series states the shape of its demand, so each value is left out: %s"
+)
 _ACCUMULATED_ENDING = f"{LOAD_NAME_SEPARATOR}{ACCUMULATED_LOAD_SUFFIX}"
 _BUS_NAME = SiennaLoadCol.BUS_NAME
 
@@ -119,10 +133,11 @@ def build_demand_sources(
     members = find_bus_members(state)
     if members is None:
         return DemandSources(pl.DataFrame(schema=DEMAND_LOADS_SCHEMA), _build_empty_series())
+    staged = _list_staged_names(state)
     held = _build_component_loads(state, members, recorder)
-    relayed = _build_record_loads(records, members, _list_staged_names(state), recorder)
+    relayed = _build_record_loads(records, members, staged, recorder)
     table = pl.concat([held, relayed])
-    return DemandSources(table, _build_series(state, table))
+    return DemandSources(table, _build_series(state, table, staged, recorder))
 
 
 # --- the loads that a Sienna component holds ------------------------------------
@@ -237,9 +252,11 @@ def _express_parameter(name: pl.Expr) -> pl.Expr:
 # --- the megawatts of each hour -------------------------------------------------
 
 
-def _build_series(state: State, loads: pl.DataFrame) -> pl.LazyFrame:
+def _build_series(
+    state: State, loads: pl.DataFrame, held: list[str], recorder: ScopedRecorder
+) -> pl.LazyFrame:
     """Every staged series and companion column that names a load of `loads`, in one frame."""
-    frames = [*_list_component_series(state), *_list_companion_series(state)]
+    frames = [*_list_component_series(state), *_list_companion_series(state, held, recorder)]
     if not frames:
         return _build_empty_series()
     named = pl.concat([frame.select(list(_LOAD_SERIES_SCHEMA)) for frame in frames])
@@ -252,12 +269,20 @@ def _list_component_series(state: State) -> list[pl.LazyFrame]:
     return [staged[key] for key in LOAD_SERIES_KEYS if key in staged]
 
 
-def _list_companion_series(state: State) -> list[pl.LazyFrame]:
+def _list_companion_series(
+    state: State, held: list[str], recorder: ScopedRecorder
+) -> list[pl.LazyFrame]:
     """The megawatts of each hour that the companion parquet of a `load` record states.
 
     The companion of a `load` record holds one value column, `p_set`, so a companion that
-    reaches this reader states it. A value below 0 asks for no energy, and `SpecifiedDemandProfile`
-    is a share of the energy of the year, so a negative value would write a negative share.
+    reaches this reader states it. A value below 0 asks for no energy, and
+    `SpecifiedDemandProfile` is a share of the energy of the year, so a negative value would
+    write a negative share.
+
+    A value of a companion parquet already states megawatts, and a value of the series of a
+    Sienna load states a share of the `max_active_power` of that load. One scale holds for each
+    load, so a companion that names a load the system holds reaches the scale of that load and
+    states megawatts of megawatts. The reader leaves such a companion out and reports it.
     """
     frame = state.source_extension_series.get(ExtensionKind.LOAD)
     if frame is None or LoadCompanionCol.P_SET not in frame.collect_schema().names():
@@ -267,8 +292,30 @@ def _list_companion_series(state: State) -> list[pl.LazyFrame]:
         pl.col(CompanionSeriesCol.NAME).alias(StagedTimeSeriesCol.COMPONENT),
         pl.col(LoadCompanionCol.P_SET).alias(StagedTimeSeriesCol.VALUE),
     )
+    _report_held_companions(named, held, recorder)
     stated = pl.col(StagedTimeSeriesCol.VALUE)
-    return [named.filter(stated.is_not_null() & (stated >= _NO_DEMAND))]
+    own = ~pl.col(StagedTimeSeriesCol.COMPONENT).is_in(held)
+    return [named.filter(own & stated.is_not_null() & (stated >= _NO_DEMAND))]
+
+
+def _report_held_companions(named: pl.LazyFrame, held: list[str], recorder: ScopedRecorder) -> None:
+    """Each load of the system whose `load` record states a companion parquet of its own."""
+    both = (
+        named.filter(pl.col(StagedTimeSeriesCol.COMPONENT).is_in(held))
+        .select(pl.col(StagedTimeSeriesCol.COMPONENT).unique())
+        .collect()
+    )
+    names = sorted(both[StagedTimeSeriesCol.COMPONENT].to_list())
+    for name in names:
+        source = build_sienna_source(ExtensionKind.LOAD.value, name, LoadCompanionCol.P_SET.value)
+        recorder.append(build_not_mapped([source], _HELD_COMPANION_NOTE))
+    if names:
+        log.warning(
+            _HELD_COMPANION_WARNING,
+            SIENNA_TO_OSEMOSYS_PIPELINE,
+            len(names),
+            name_a_few(names),
+        )
 
 
 def _build_empty_series() -> pl.LazyFrame:

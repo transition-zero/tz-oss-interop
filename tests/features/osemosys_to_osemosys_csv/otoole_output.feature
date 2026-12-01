@@ -65,6 +65,30 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | REGION | YEAR | VALUE |
       | R1     | 2030 | 10.19 |
 
+  Scenario: an extension table that takes the name of a canonical table is left out
+    One otoole model holds one file and one declaration of one name. A `parameters:` row that
+    reads the capital cost from another raw table leaves the raw `CapitalCost` table behind as
+    an extension of that name, so writing both would state the raw table under the name of the
+    canonical one. The canonical table keeps the name and the extension goes out with a report.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole parameter "InvestmentCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 700   |
+    And the otoole parameter "CapitalCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 900   |
+    And a file "user_mappings.yaml" containing the lines:
+      | line                                                                        |
+      | osemosys: {parameters: [{source: InvestmentCost, canonical: capital_cost}]} |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapitalCost.csv" has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 700   |
+    And the log contains "extension table(s) take the name of a canonical table"
+
   Scenario: a parameter whose default comes from another parameter gets that number
     The canonical schema takes the default of `DiscountRateIdv` from `DiscountRate`. An otoole
     config states one number for each default, so the step writes the number that

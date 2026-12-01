@@ -266,7 +266,7 @@ def assert_otoole_csv_rows(path: str, datatable: list[list[str]]) -> None:
     header, *rows = _read_csv_rows(Path(path))
     assert header == expected_header, f"expected the header {expected_header} in {path}"
     value = header.index(VALUE_COLUMN) if VALUE_COLUMN in header else None
-    actual = [_format_csv_row(row, value) for row in rows]
+    actual = [_parse_csv_row(row, value) for row in rows]
     assert sorted(actual) == sorted(expected_rows), (
         f"expected rows {expected_rows} in {path}, got {actual}"
     )
@@ -420,17 +420,17 @@ def _read_csv_rows(path: Path) -> list[list[str]]:
         return [row for row in csv.reader(stream) if row]
 
 
-def _format_csv_row(row: list[str], value: int | None) -> list[str]:
+def _parse_csv_row(row: list[str], value: int | None) -> list[str]:
     """The VALUE column of a row as a number; a member of a set stays as the file writes it.
 
     A member such as `001` is a name and not a number, so only the value is read as one.
     """
     return [
-        _format_csv_cell(cell) if position == value else cell for position, cell in enumerate(row)
+        _parse_csv_cell(cell) if position == value else cell for position, cell in enumerate(row)
     ]
 
 
-def _format_csv_cell(cell: str) -> str:
+def _parse_csv_cell(cell: str) -> str:
     """A number that otoole writes as `1.0` reads as the whole number `1`."""
     try:
         return _format_number(float(cell))

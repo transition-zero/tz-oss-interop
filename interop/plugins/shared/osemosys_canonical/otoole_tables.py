@@ -64,12 +64,22 @@ class TableDefaults(NamedTuple):
     extensions: dict[str, float | None]
 
 
+# What a report calls the canonical table that already writes a file of one name.
+_SET_HOLDER = "a set of the written model"
+_PARAMETER_HOLDER = "a parameter of the written model"
+
+
 class OtooleModel(NamedTuple):
-    """`left_out` names the parameter set that the model does not declare, by its origin."""
+    """`left_out` names the parameter set that the model does not declare, by its origin.
+
+    `clashed` names each extension table that the model leaves out, by the canonical table
+    whose file it would overwrite.
+    """
 
     files: list[OtooleFile]
     units: Units
     left_out: dict[str, str]
+    clashed: dict[str, str]
 
 
 def build_schema_origins() -> frozenset[str]:
@@ -82,12 +92,66 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     held = _build_tables_by_kind(tables)
     defaults = _build_table_defaults(held)
     parameters = held[TableKind.PARAMETER]
+    sets = held[TableKind.SET]
+    declared = _list_declared_sets(schema, origins) | _list_extension_sets(
+        schema, held[TableKind.EXTENSION]
+    )
+    taken = _build_taken_stems(schema, sets, parameters, declared, origins)
+    own = _build_own_extensions(held[TableKind.EXTENSION], taken)
     files = [
-        *_build_set_files(schema, held[TableKind.SET], origins, held[TableKind.EXTENSION]),
+        *_build_set_files(schema, sets, declared),
         *_build_parameter_files(schema, defaults, parameters, origins),
-        *_build_extension_files(schema, defaults, held[TableKind.EXTENSION]),
+        *_build_extension_files(schema, defaults, own.tables),
     ]
-    return OtooleModel(files, _build_units(held), _build_left_out(schema, parameters, origins))
+    units = _build_units(held)
+    return OtooleModel(files, units, _build_left_out(schema, parameters, origins), own.clashed)
+
+
+class _OwnExtensions(NamedTuple):
+    """The extension tables that the model writes, and the ones that a canonical name takes.
+
+    `clashed` names each table that the model leaves out, by the canonical table that already
+    writes a file of that name.
+    """
+
+    tables: dict[str, pl.LazyFrame]
+    clashed: dict[str, str]
+
+
+def _build_own_extensions(
+    extensions: dict[str, pl.LazyFrame], taken: dict[str, str]
+) -> _OwnExtensions:
+    """The extension tables whose name no canonical set and no written parameter already holds.
+
+    One otoole model holds one file and one declaration for one name. An extension keeps the
+    name of the raw table that no canonical name matched, so a mappings file that reads the
+    canonical parameter from another raw table leaves a raw table of the canonical name behind.
+    Writing both states one name twice, and the second write wins in the directory and in the
+    configuration, so the model would hold the raw table under the name of the canonical one.
+    """
+    return _OwnExtensions(
+        tables={name: table for name, table in extensions.items() if name not in taken},
+        clashed={name: taken[name] for name in extensions if name in taken},
+    )
+
+
+def _build_taken_stems(
+    schema: CanonicalSchema,
+    sets: dict[str, pl.LazyFrame],
+    parameters: dict[str, pl.LazyFrame],
+    declared: frozenset[str],
+    origins: frozenset[str],
+) -> dict[str, str]:
+    """The name of each file that the canonical tables write, and what writes it."""
+    set_stems = {
+        schema.get_osemosys_set_name(name): _SET_HOLDER for name in sets if name in declared
+    }
+    parameter_stems = {
+        schema.parameters[name].osemosys_name: _PARAMETER_HOLDER
+        for name in parameters
+        if _is_written_parameter(schema, name, origins)
+    }
+    return {**set_stems, **parameter_stems}
 
 
 def _build_tables_by_kind(tables: Sequence[CanonicalTable]) -> HeldTables:
@@ -125,12 +189,8 @@ def _build_units(held: HeldTables) -> Units:
 
 
 def _build_set_files(
-    schema: CanonicalSchema,
-    sets: dict[str, pl.LazyFrame],
-    origins: frozenset[str],
-    extensions: dict[str, pl.LazyFrame],
+    schema: CanonicalSchema, sets: dict[str, pl.LazyFrame], declared: frozenset[str]
 ) -> list[OtooleFile]:
-    declared = _list_declared_sets(schema, origins) | _list_extension_sets(schema, extensions)
     return [
         _build_set_file(schema, name, table) for name, table in sets.items() if name in declared
     ]

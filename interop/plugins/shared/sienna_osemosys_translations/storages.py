@@ -239,8 +239,8 @@ def _build_storage(row: dict[str, Any]) -> StorageRow:
         highest_level=_find_level(row, SiennaStructField.MAX),
         efficiency_in=float(efficiency[SiennaStructField.IN]),
         efficiency_out=float(efficiency[SiennaStructField.OUT]),
-        input_limit=_read_limit(row, SiennaStorageCol.INPUT_ACTIVE_POWER_LIMITS),
-        output_limit=_read_limit(row, SiennaStorageCol.OUTPUT_ACTIVE_POWER_LIMITS),
+        input_limit=_get_limit(row, SiennaStorageCol.INPUT_ACTIVE_POWER_LIMITS),
+        output_limit=_get_limit(row, SiennaStorageCol.OUTPUT_ACTIVE_POWER_LIMITS),
     )
 
 
@@ -250,7 +250,7 @@ def _find_level(row: dict[str, Any], bound: str) -> float | None:
     return None if stated is None else float(stated)
 
 
-def _read_limit(row: dict[str, Any], column: str) -> float:
+def _get_limit(row: dict[str, Any], column: str) -> float:
     return float((row[column] or {})[SiennaStructField.MAX])
 
 

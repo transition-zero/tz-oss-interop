@@ -484,6 +484,9 @@ def _express_cost_per_mw(column: str, units: ModelUnits) -> pl.Expr:
     `capacity_to_activity_unit` rates its capacity in the capacity unit instead. The result is
     null where the mappings file states no unit that the conversion needs, and
     `_UNPRICED_BUILD` reports each such mode.
+
+    A `capacity_to_activity_unit` of 0, or a rated ratio of 0, divides to a number that is not
+    finite, which is no price. Such a charge is null too, so the same report names it.
     """
     if units.dollars_per_currency is None:
         return _NO_CHARGE
@@ -495,7 +498,8 @@ def _express_cost_per_mw(column: str, units: ModelUnits) -> pl.Expr:
     )
     by_capacity = _NO_CHARGE if units.mw_per_capacity is None else dollars / units.mw_per_capacity
     stated = pl.col(CTAU).is_not_null()
-    return pl.when(stated).then(by_activity).otherwise(by_capacity) / pl.col(RATED_RATIO)
+    charge = pl.when(stated).then(by_activity).otherwise(by_capacity) / pl.col(RATED_RATIO)
+    return pl.when(charge.is_finite()).then(charge).otherwise(_NO_CHARGE)
 
 
 def _read_rates(state: State, operations: OperationsYear, modes: pl.DataFrame) -> pl.DataFrame:

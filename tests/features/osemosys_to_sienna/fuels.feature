@@ -509,6 +509,18 @@ Feature: osemosys-csv-to-sienna turns the fuels that are not electricity of one 
       And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASWELL" without field "lifetime_years"
       And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASLNG" having "overnight_cost_per_mw" close to 0.05
 
+    Scenario: A capacity to activity unit of 0 states no build price
+      One unit of capacity that runs no activity rates no activity, so the conversion of the
+      capital cost divides by 0 and states a number that is not finite, which is no price. The
+      record carries no build cost, and the report of an unpriced build names the mode.
+      Given the otoole parameter "CapacityToActivityUnit" keyed by "REGION TECHNOLOGY" with default 8760 has the rows:
+        | REGION | TECHNOLOGY | VALUE |
+        | R1     | ATCOSTLY   | 0     |
+      When I translate the otoole model to Sienna for the year "2030"
+      Then the pipeline exit code is 0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATCOSTLY" without field "overnight_cost_per_mw"
+      And the log contains "that the units of the user mappings file cannot convert, so each builds at no stated price"
+
     Scenario: A fuel technology that may not run, and a link with no capacity, are left out and reported
       ATSHUT may not run in 2030. The refinery takes a fuel in and puts one out, so it is a
       link and not a producer. It has no capacity in the year and a capital cost, so no

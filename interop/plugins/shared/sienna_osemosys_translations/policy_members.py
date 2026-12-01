@@ -203,7 +203,7 @@ def _build_value(policy: PolicyRow, row: dict[str, Any]) -> WrittenValue:
     return WrittenValue(
         row[MEMBER_PARAMETER],
         _build_keys(policy, row),
-        _read_share(row),
+        _build_share(row),
         UNIT_PER_UNIT,
         policy.build_source(stated),
         _choose_derivation(row),
@@ -217,7 +217,7 @@ def _build_keys(policy: PolicyRow, row: dict[str, Any]) -> dict[str, str]:
     return {REGION: row[MEMBER_REGION], row[MEMBER_CLASS]: row[MEMBER_KEY]}
 
 
-def _read_share(row: dict[str, Any]) -> float:
+def _build_share(row: dict[str, Any]) -> float:
     """The coefficient of the member, or the whole share where the record states none."""
     if row[MEMBER_CLASS] == REGION:
         return MEMBERSHIP_FLAG

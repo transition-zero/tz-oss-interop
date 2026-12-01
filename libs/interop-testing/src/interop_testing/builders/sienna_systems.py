@@ -342,7 +342,7 @@ class SiennaSystemBuilder:
             }
         )
 
-    def _storage_by_name(self, name: str) -> dict[str, Any]:
+    def _get_storage(self, name: str) -> dict[str, Any]:
         for storage in self._storage:
             if storage["name"] == name:
                 return storage
@@ -351,7 +351,7 @@ class SiennaSystemBuilder:
     def set_storage_field(self, name: str, field: str, value: Any) -> None:
         """Set one field of an EnergyReservoirStorage that the add call does not take."""
         self._check_not_saved(f"{field} for EnergyReservoirStorage {name!r}")
-        self._storage_by_name(name)[field] = value
+        self._get_storage(name)[field] = value
 
     def _generator_by_name(self, name: str) -> dict[str, Any]:
         for generator in self._generators:
@@ -745,7 +745,7 @@ class SiennaSystemBuilder:
             }
         )
 
-    def _reservoir_by_name(self, name: str) -> dict[str, Any]:
+    def _get_reservoir(self, name: str) -> dict[str, Any]:
         for reservoir in self._reservoirs:
             if reservoir["name"] == name:
                 return reservoir
@@ -754,12 +754,12 @@ class SiennaSystemBuilder:
     def set_reservoir_field(self, name: str, field: str, value: Any) -> None:
         """Set one field of a HydroReservoir that the add call does not take."""
         self._check_not_saved(f"{field} for HydroReservoir {name!r}")
-        self._reservoir_by_name(name)[field] = value
+        self._get_reservoir(name)[field] = value
 
     def add_reservoir_turbine(self, name: str, turbine: str) -> None:
         """Name one HydroTurbine among the downstream turbines of a HydroReservoir."""
         self._check_not_saved(f"downstream turbine {turbine!r} for HydroReservoir {name!r}")
-        reservoir = self._reservoir_by_name(name)
+        reservoir = self._get_reservoir(name)
         turbine_id = self._generator_by_name(turbine)["id"]
         downstream = reservoir.setdefault("downstream_turbines", [])
         if turbine_id in downstream:

@@ -199,3 +199,22 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
     Then the pipeline exit code is 0
     And the log contains "load(s) state a series that covers fewer than the 4 timeslices of the calendar"
     And the file "decisions.md" contains "`sienna.PowerLoad.heat.max_active_power` MW |  |  | the series of this load states an hour for 2 of the 4 timeslices"
+
+  Scenario: a companion parquet that names a Sienna load is left out and reported
+    A value of a companion parquet states megawatts, and a value of the series of a Sienna
+    load states a share of its max_active_power. One scale holds for each load, so a companion
+    of a name that the system holds would state megawatts of megawatts. The leg reads the
+    series of the load and reports the companion.
+    Given the system contains a PowerLoad "electricity" on bus "R1/electricity" with max_active_power 100
+    And the PowerLoad "electricity" has a max_active_power series 0.1 0.2 0.3 0.4
+    And the system has a load record "electricity" on bus "R1/electricity" with a p_set series 50 50 50 50
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" states the values:
+      | REGION | FUEL        | TIMESLICE | YEAR | VALUE |
+      | R1     | electricity | 1         | 2020 | 0.1   |
+      | R1     | electricity | 2         | 2020 | 0.2   |
+      | R1     | electricity | 3         | 2020 | 0.3   |
+      | R1     | electricity | 4         | 2020 | 0.4   |
+    And the log contains "names a load that Sienna itself holds"
+    And the file "decisions.md" contains "the leg reads the series of the load"

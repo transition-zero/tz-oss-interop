@@ -132,7 +132,18 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
-    And the file "decisions.md" contains "which is no span of a finite number of hours"
+    And the file "decisions.md" contains "which is no share of a year above 0"
+    And the log contains "no usable span of hours"
+
+  Scenario: a representative period whose last hour no calendar can hold is left out
+    A span of 2 hours from the last hour of the last year that a timestamp can state has no
+    second hour. A model's data never stops a translation, so the record goes out with a
+    report and the leg invents the calendar from the series instead.
+    Given the system has a representative period "S1/D1" from "9999-12-31T23:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "the last of them is no timestamp that a calendar can hold"
     And the log contains "no usable span of hours"
 
   Scenario: a day count that is not a finite number above 0 reaches no DaysInDayType row

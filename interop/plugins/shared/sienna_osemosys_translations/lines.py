@@ -233,7 +233,7 @@ def _list_lines(
         for table, wants_share in _STAGED_TABLES
         for row in _read_staged(state, table, wants_share=wants_share)
     ]
-    return _read_by_component(pl.DataFrame(rows, schema=LINES_SCHEMA), recorder)
+    return _drop_by_component(pl.DataFrame(rows, schema=LINES_SCHEMA), recorder)
 
 
 def _read_staged(state: State, table: str, *, wants_share: bool) -> list[dict[str, Any]]:
@@ -273,8 +273,8 @@ def _build_row(
         DESTINATION_FUEL: destination.fuel,
         FORWARD_MW: bounds.maximum,
         REVERSE_MW: -bounds.minimum,
-        EFFICIENCY: _WHOLE_SHARE - _read_loss_term(row, SiennaStructField.PROPORTIONAL_TERM),
-        CONSTANT_LOSS_MW: _read_loss_term(row, SiennaStructField.CONSTANT_TERM),
+        EFFICIENCY: _WHOLE_SHARE - _build_loss_term(row, SiennaStructField.PROPORTIONAL_TERM),
+        CONSTANT_LOSS_MW: _build_loss_term(row, SiennaStructField.CONSTANT_TERM),
         AVAILABILITY: record.p_max_pu,
         MARGINAL_COST_MWH: record.marginal_cost,
         IS_STAND_IN: bool(record.has_stand_in_limit),
@@ -295,7 +295,7 @@ def _build_flow_bounds(row: dict[str, Any]) -> HvdcFlowBounds:
     return build_hvdc_flow_bounds(row)
 
 
-def _read_loss_term(row: dict[str, Any], term: str) -> float:
+def _build_loss_term(row: dict[str, Any], term: str) -> float:
     """One term of the loss curve of the line, which a Sienna Line states none of."""
     curve = (row.get(SiennaLinkCol.LOSS) or {}).get(SiennaStructField.VALUE_CURVE) or {}
     data = curve.get(SiennaStructField.FUNCTION_DATA) or {}
@@ -303,16 +303,16 @@ def _read_loss_term(row: dict[str, Any], term: str) -> float:
     return _NO_LOSS if stated is None else float(stated)
 
 
-def _read_by_component(table: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+def _drop_by_component(table: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
     """One Sienna type at a time, so each report names the type of the line that it reads."""
     kept = [
-        _read_one_component(part, str(component), recorder)
+        _drop_one_component(part, str(component), recorder)
         for (component,), part in table.group_by(SOURCE_COMPONENT, maintain_order=True)
     ]
     return pl.concat(kept) if kept else table
 
 
-def _read_one_component(
+def _drop_one_component(
     part: pl.DataFrame, component: str, recorder: ScopedRecorder
 ) -> pl.DataFrame:
     kept = drop_skipped(part, _list_skip_rules(component), recorder)
@@ -344,7 +344,7 @@ def _build_capacity_value(row: dict[str, Any]) -> WrittenValue:
     return WrittenValue(
         SupplyParameter.RESIDUAL_CAPACITY,
         {REGION: row[REGION], TECHNOLOGY: row[TECHNOLOGY]},
-        peak_mw / _read_availability(row),
+        peak_mw / _build_availability(row),
         UNIT_MW,
         _build_source(row, stated),
         _CAPACITY_DERIVATION,
@@ -469,7 +469,7 @@ def _choose_peak_mw(row: dict[str, Any]) -> float:
     return max(float(row[FORWARD_MW]), float(row[REVERSE_MW]))
 
 
-def _read_availability(row: dict[str, Any]) -> float:
+def _build_availability(row: dict[str, Any]) -> float:
     return _WHOLE_SHARE if row[AVAILABILITY] is None else float(row[AVAILABILITY])
 
 

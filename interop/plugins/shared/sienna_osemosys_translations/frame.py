@@ -121,13 +121,13 @@ def _build_undated_year(
 ) -> int:
     earliest = min((record.first_timestamp for record in records), default=None)
     if earliest is not None:
-        return _record_year(earliest, _FROM_RECORD, recorder)
+        return _derive_year(earliest, _FROM_RECORD, recorder)
     if window is not None:
-        return _record_year(window.first_timestamp, _FROM_SERIES, recorder)
+        return _derive_year(window.first_timestamp, _FROM_SERIES, recorder)
     return _record_undated_year(recorder)
 
 
-def _record_year(first: datetime, found: _YearSource, recorder: ScopedRecorder) -> int:
+def _derive_year(first: datetime, found: _YearSource, recorder: ScopedRecorder) -> int:
     """The year of one timestamp. The event names the timestamp that the system states."""
     source = build_sienna_source(found.kind, ALL_COMPONENTS, found.field, first.isoformat())
     destination = build_osemosys_member(YEAR, str(first.year))

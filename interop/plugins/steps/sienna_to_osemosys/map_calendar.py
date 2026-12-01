@@ -1,8 +1,8 @@
 """The OSeMOSYS calendar and the years of the model, from the sidecar and the series.
 
 One timeslice covers one hour of one representative period. With no representative period the
-leg invents one timeslice for each hour of the series, which is what lets a system from PLEXOS
-or from PyPSA reach OSeMOSYS.
+leg invents one timeslice for each hour of the series, which is what gives a system from PLEXOS
+or from PyPSA a calendar.
 """
 
 from __future__ import annotations

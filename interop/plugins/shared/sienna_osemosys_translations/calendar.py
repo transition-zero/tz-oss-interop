@@ -44,12 +44,20 @@ log = logging.getLogger(__name__)
 
 _RECORD_KIND = "representative_period"
 _HOURS_FIELD = "hours"
+_WEIGHT_FIELD = "weight"
 _TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
 
 _UNUSABLE_REASON = (
-    "states {hours} hour(s) and a weight of {weight}, which is no span of a finite number of "
-    "hours, so the leg leaves it out"
+    "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
+    "leaves it out"
+)
+_UNUSABLE_WEIGHT_REASON = (
+    "states a weight of {weight}, which is no share of a year above 0, so the leg leaves it out"
+)
+_UNREACHABLE_REASON = (
+    "states the first hour of {hours} hour(s) at {timestamp}, and the last of them is no "
+    "timestamp that a calendar can hold, so the leg leaves the record out"
 )
 _ZONED_REASON = (
     "states the time zone of {timestamp}, and the snapshots of the series state none, so the "
@@ -198,11 +206,11 @@ def list_usable_records(
 
 def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
     """The first fault of the record, or None where the leg can read its span."""
-    if record.hours < 1 or not math.isfinite(record.weight) or record.weight <= 0:
+    if record.hours < 1:
+        return _RecordFault(_HOURS_FIELD, record.hours, _UNUSABLE_REASON.format(hours=record.hours))
+    if not math.isfinite(record.weight) or record.weight <= 0:
         return _RecordFault(
-            _HOURS_FIELD,
-            record.hours,
-            _UNUSABLE_REASON.format(hours=record.hours, weight=record.weight),
+            _WEIGHT_FIELD, record.weight, _UNUSABLE_WEIGHT_REASON.format(weight=record.weight)
         )
     if record.first_timestamp.tzinfo is not None:
         return _RecordFault(
@@ -210,7 +218,29 @@ def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
             record.first_timestamp.isoformat(),
             _ZONED_REASON.format(timestamp=record.first_timestamp.isoformat()),
         )
+    if not _is_span_reachable(record):
+        return _RecordFault(
+            _TIMESTAMP_FIELD,
+            record.first_timestamp.isoformat(),
+            _UNREACHABLE_REASON.format(
+                hours=record.hours, timestamp=record.first_timestamp.isoformat()
+            ),
+        )
     return None
+
+
+def _is_span_reachable(record: RepresentativePeriodExtension) -> bool:
+    """Whether the last hour of the span of the record is a timestamp that Python can hold.
+
+    `datetime` holds no year above 9999, so a record of the last hours of that year states a
+    span whose last hour raises. A model's data never stops a translation, so the caller
+    reports such a record and leaves it out.
+    """
+    try:
+        record.first_timestamp + timedelta(hours=record.hours - 1)
+    except OverflowError:
+        return False
+    return True
 
 
 def _report_unusable_records(
