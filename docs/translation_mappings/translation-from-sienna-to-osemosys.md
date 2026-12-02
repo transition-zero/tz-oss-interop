@@ -111,17 +111,122 @@ because a configuration states one number for a default.
 ### The parameter set
 
 The canonical schema holds 82 parameters, and each one states its origin. The written model
-declares the 54 whose origin is OSeMOSYS v1.0.1, so a stock OSeMOSYS v1.0.1 model file accepts
-it. GNU MathProg refuses a datafile that sets a parameter that its model file does not declare.
-Set the sink parameter `wants_every_parameter` to write the rest, which a tz-osemosys model file
-or an OSeMOSYS MUIO model file declares. The run warns and names each parameter that it leaves
-out, with its origin.
+holds the 54 whose origin is OSeMOSYS v1.0.1, and it writes a file for each one of those that
+holds a row. GNU MathProg refuses a datafile that sets a parameter that its model file does not
+declare, so a stock OSeMOSYS v1.0.1 model file accepts every parameter that the written model
+states. That model file still needs a value for each parameter that the written model leaves
+out, and
+[A configuration that names only the parameters that hold a row](#a-configuration-that-names-only-the-parameters-that-hold-a-row)
+states what happens then. Set the sink parameter `wants_every_parameter` to write the other 28
+parameters, which a tz-osemosys model file or an OSeMOSYS MUIO model file declares. The run
+warns and names each parameter that it leaves out, with its origin.
 
 ### The units
 
 The written model states the units of the `metadata/units` table of the canonical stage, and the
 mappings file beside the model states the same units. A format conversion run therefore writes
 the units of the model that it read.
+
+## Running the written model in OSeMOSYS
+
+The leg writes an otoole model. otoole converts an otoole model to a GNU MathProg data file, and
+`glpsol` reads that data file together with an OSeMOSYS model file.
+
+We did that test on 2026-12-02. We used otoole 1.1.5, the OSeMOSYS GNU MathProg implementation
+v1.0.1 and GLPK 5.0. We tested the written model of five case studies: SEM, CAISO, CEN, AEMO and
+the AETOS round trip.
+
+**No written model runs as the leg writes it today.** Five rules stop it. Each section below gives
+one rule, the evidence for it, and the size of the fix in the code of this leg.
+
+### A name that holds a slash
+
+The leg names the charging technology of a storage `<storage>/charge`, and its discharging
+technology `<storage>/discharge`. It names a mode that travels as a record of its own
+`<name>/mode<mode>`. It names an invented timeslice `<season>/<daytype>/<bracket>`.
+
+GNU MathProg ends a name at a `/`. It reads `AD3/charge` as the name `AD3`, and then it stops:
+
+```
+$ glpsol -m osemosys.txt -d sem.txt --check
+sem.txt:87781: 4 items missing in data group beginning with SEM
+Context: ...ricity ; param default 0.0 : InputActivityRatio := SEM AD3 /
+```
+
+Every model that we tested holds such a name. SEM holds 58 of its 144 technology names, CAISO 490
+of 901, CEN 288 of 2,281, AEMO 268 of 815, and the AETOS round trip 139 of 1,753 and all 96 of its
+timeslice names.
+
+A name of the written model is not a published name of tz-oss-interop, so another separator is
+free to choose. The fix is about 20 lines in this leg, and it changes the names that the case
+study pages give. The separator is a convention, so the owner chooses it.
+
+### A configuration that names only the parameters that hold a row
+
+The sink writes a file for each table that holds a row, and the configuration names those files
+and no others. OSeMOSYS v1.0.1 declares 55 parameters and gives a default to 2 of them. GNU
+MathProg needs a value for each of the other 53, so a parameter with no file and no default stops
+the run:
+
+```
+osemosys_fast.txt:170: no value for TotalAnnualMaxCapacityInvestment[REGION1,ALNGGRPI0,2021]
+```
+
+The SEM model names 14 parameters, so 39 parameters have no value. The AETOS round trip names 30,
+so 23 have no value.
+
+The fix is to name every parameter of the OSeMOSYS version in the configuration, with its default,
+and to write an empty file for each parameter that holds no row. otoole then writes that default
+into the data file. This is about 30 lines in the sink.
+
+### A parameter name longer than 31 characters
+
+otoole refuses a configuration that names a parameter in more than 31 characters and states no
+`short_name`:
+
+```
+OtooleConfigFileError:
+Value error, TotalTechnologyAnnualActivityLowerLimit -> Name is longer than 31 characters and no 'short_name' field provided
+```
+
+Two parameters of the canonical schema hold such a name, and the AETOS round trip writes both.
+otoole itself writes the first 31 characters as the `short_name` of each one. The fix is about 10
+lines in the sink.
+
+### A capacity factor that states fewer hours than the model names
+
+`CapacityFactor` of the AETOS round trip holds 74,138 rows, for 773 technologies over 96
+timeslices. That is 70 rows fewer than 773 x 96. The two solar technologies `EGSOU1PH1` and
+`TNSOU1PH1` state 66 hours and 56 hours. GNU MathProg then reads an incomplete data group and
+stops.
+
+The missing hours are the hours that the source series leaves empty. The fix is to write the
+default of the parameter for each such hour, or to leave the technology out of the table. This is
+about 15 lines, and the choice between the two is the owner's.
+
+### A reserve margin that no technology can meet
+
+`ReserveMarginTagFuel` states which fuel a reserve margin covers, and `ReserveMarginTagTechnology`
+states which technology holds that reserve. The leg writes the first table and not the second, so
+every technology keeps the OSeMOSYS default tag of 0. The constraint then asks for reserve
+capacity that no technology can give.
+
+We repaired the names, the configuration and the capacity factor of the AETOS round trip by hand,
+and we cut the model to its operations year, 2021. GLPK then built the model, which holds 268,570
+rows and 184,522 columns. HiGHS 1.14.0 reported it infeasible. The model becomes optimal when
+`ReserveMarginTagFuel` holds no row. It stays infeasible when only `AnnualEmissionLimit` holds no
+row, and when only `TotalTechnologyAnnualActivityUpperLimit` and
+`TotalTechnologyAnnualActivityLowerLimit` hold no row.
+
+The fix is to write `ReserveMarginTagTechnology` for each technology that can hold the reserve, or
+to write no reserve margin at all. This is about 25 lines in this leg. Which technology holds
+reserve is a convention, so the owner chooses it.
+
+### What this test does not cover
+
+The test proves that the OSeMOSYS toolchain reads the written model. It does not prove that a
+solve of the written model repeats a solve of the source model. No page of this repository
+compares the two solves today.
 
 ## From a Sienna system
 

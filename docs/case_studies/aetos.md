@@ -840,16 +840,8 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemo
 and not for the 54 of OSeMOSYS v1.0.1 alone. The run writes 41 CSV files, the otoole
 configuration and the mappings file to `outputs/round_trip/`. The CSV files are 118 MB.
 
-The console shows six warnings:
-
-```
-WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 1305 technology(ies): AOBMCHPH1, AOHFGCPH1, AOLFRCPH1 and 1302 more
-WARNING ... sienna-to-osemosys: 156 line(s) state a rating that never binds. Each one: AOEL00D00, AOEL00T00, ATEL00D00 and 153 more
-WARNING ... sienna-to-osemosys: 113 line(s) state an operating mode of their own. Each one: ATELCHPH1, ATELCZPH1, ATELDEPH1 and 110 more
-WARNING ... sienna-to-osemosys: 604 constraint member(s) name a member that no tag of the policy holds. Each one: AOCO2, ATCO2, BECO2 and 75 more
-WARNING ... 248 extension record(s) reach no mapping, so each is dropped: bus REGION1/ALE1, bus REGION1/AOE1, bus REGION1/AOE2 and 245 more
-WARNING ... 6400 field(s) of extension records reach no mapping and no relay, so each is dropped: bus REGION1/ALNG.carrier, bus REGION1/AOBM.carrier, bus REGION1/AOHF.carrier and 6397 more
-```
+The run writes six warnings to the console, and `decisions.md` holds one event for each record
+and each field that reaches no row.
 
 The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
 `validation-report.md` holds "No validation issues found". Each fuel of the system has a
@@ -858,8 +850,9 @@ producer, because the forward leg relays each producer of the source model throu
 
 ### Read the written model again
 
-The repository holds no otoole dependency and no OSeMOSYS solver, so the written model is proved
-by reading it again:
+tz-oss-interop reads the model that it writes. This run proves that, and
+[Solving the written model](#solving-the-written-model) states what the OSeMOSYS toolchain does
+with the same files:
 
 ```bash
 INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \
@@ -1029,6 +1022,53 @@ gives `ATCO00I00` its 0.34056 t/MWh of coal, which is the 0.0946 Mt/PJ that AETO
 before this rule gave the plant 0.828657 t/MWh of electricity as well, which is 2.43322 MWh of
 coal for each MWh of electricity times the rate of the coal producer, and the limit counted the
 coal two times.
+
+### Solving the written model
+
+The sections above compare the written model with the AETOS input, value by value. This section
+runs the written model in the OSeMOSYS toolchain. We used otoole 1.1.5, the OSeMOSYS GNU
+MathProg implementation v1.0.1 and GLPK 5.0, on 2026-12-02.
+
+**The written model does not run as the leg writes it.** Three rules stop it before the solver.
+The configuration states no `short_name` for the two parameter names that hold more than 31
+characters, so otoole refuses it. 139 technology names and all 96 timeslice names hold a `/`,
+which GNU MathProg reads as the end of a name. `CapacityFactor` holds 70 rows fewer than the
+773 technologies times the 96 timeslices, so one data group is short.
+[Running the written model in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+gives each rule and the size of each fix.
+
+We repaired all three by hand. We wrote the OSeMOSYS default of each of the 23 parameters that
+the configuration does not name, and we cut the model to its operations year, 2021. GLPK then
+built the model, which holds 268,570 rows and 184,522 columns. HiGHS 1.14.0 reported it
+infeasible.
+
+The reserve margin is the cause. The leg writes `ReserveMarginTagFuel`, which states that a
+reserve margin covers each electricity fuel. It writes no `ReserveMarginTagTechnology`, so every
+technology keeps the OSeMOSYS default tag of 0, and no technology can hold that reserve. The
+model becomes optimal when `ReserveMarginTagFuel` holds no row. It stays infeasible when only
+`AnnualEmissionLimit` holds no row, and when only the two annual activity limits hold no row.
+
+That solve is the first OSeMOSYS dispatch of a model that this leg wrote:
+
+| Item | Published | Sienna dispatch | PyPSA dispatch | The written model |
+| --- | --- | --- | --- | --- |
+| Production of the generators and the storages in 2021 | 4,102.8 TWh | 3,732.6 TWh | 4,140.2 TWh | 4,224.8 TWh |
+
+The first three columns come from
+[The dispatch of 2021](aetos-comparison.md#the-dispatch-of-2021). The written model makes 3.0%
+more than the published run, and 2.0% more than the PyPSA dispatch. Two facts limit that
+comparison:
+
+- **The solve builds.** It adds 200.6 GW of generator capacity in 2021. The AETOS input bounds
+  investment with 78,400 rows of `TotalAnnualMaxCapacityInvestment`, and the written model
+  states none, so nothing bounds the build. The published run also builds in 2021, because 2021
+  is the first year of its horizon.
+- **The run holds one year.** The written model states 35 years, and we cut it to 2021 so that
+  GLPK could build it in the memory of one machine.
+
+A run that forbids every build is infeasible, and so is a run that allows a build only where the
+model states no capacity. The fleet that the written model states therefore does not meet the
+demand that it states on its own.
 
 ### What the AETOS round trip does not exercise
 

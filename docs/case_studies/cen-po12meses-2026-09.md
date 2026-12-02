@@ -292,22 +292,12 @@ and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files,
 configuration and the mappings file. The CSV files are 283 MB. The sink writes a file only for
 a table that the stage holds, so a parameter with no row gets no file.
 
-The console shows ten warnings:
+The run writes the warnings of the console to `decisions.md` as well, with one event for each
+component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
+gives all of them.
 
-```
-WARNING ... sienna-to-osemosys: 28 fuel(s) have a demand and nothing that supplies them, so a written OSeMOSYS model does not solve. Fuels: AltoNorte110, Antofagasta110, Apoquindo110 and 25 more
-WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 4704 snapshot(s) of the series
-WARNING ... sienna-to-osemosys: the series covers 9408 hour(s) from 2026-09-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
-WARNING ... sienna-to-osemosys: 137 load(s) ask for no energy in any hour of the calendar, so each is left out. Each one: AJahuel110_LD, AJahuel110_R, AMelipilla220_L and 134 more
-WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 1993 technology(ies): AGUAS_BLANCAS, ANDES_U1-U2_DIE, ANDES_U3_DIE and 1990 more
-WARNING ... sienna-to-osemosys: 67 reservoir(s) state a level that is not energy, so each is left out. Each one: ABANICO, ANCOA, ANGOSTURA and 64 more
-WARNING ... sienna-to-osemosys: 273 line(s) join two regions, so each is left out. Each one: AJahuel110_Sauzal110_BP1, AJahuel154_Paine154, AJahuel154_Tuniche154_II and 270 more
-WARNING ... sienna-to-osemosys: 441 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: ANDINA_Uptime, ANGOSTURAeco, ANGOSTURAmaxcpf and 438 more
-WARNING ... 1072 extension record(s) reach no mapping, so each is dropped: bus AJahuel110, bus AJahuel154, bus AJahuel220 and 1069 more
-WARNING ... 6936 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ABASTIBLE_CONCON_FV.carrier, generator ABASTIBLE_CONCON_FV.p_nom_extendable, generator ABASTIBLE_CONCON_FV.category and 6933 more
-```
-
-The first warning comes from the validator `sienna_fuel_supply`, which runs before the sink.
+The validator `sienna_fuel_supply` runs before the sink and reports 28 fuels that nothing
+supplies.
 `validation-report.md` holds one row for each of the 28 fuels. Each bus of this model states no
 fuel in its name, so each bus is one OSeMOSYS region, and every line of the model joins two
 regions. The leg writes no technology for such a line, so 28 of the 140 regions that hold a
@@ -316,14 +306,76 @@ infeasible, and the 28 names say where to add a producer.
 [The validator of the Sienna pipeline](../translation_mappings/translation-from-sienna-to-osemosys.md#the-validator-of-the-sienna-pipeline)
 states the rule.
 
-The third warning says that the series covers 9,408 hours from 1 September 2026, which is 392
-days and not a year. Each invented timeslice takes an equal share of a whole year, so the
+The series covers 9,408 hours from 1 September 2026, which is 392 days and not a year. Each invented timeslice takes an equal share of a whole year, so the
 written model states those 392 days as one year.
+
+### How faithful the written model is
+
+Each row of the table is one measurement of the Sienna system, and the same measurement of the
+model that the leg wrote from it. The written model states capacity in MW, energy in MWh, cost in
+USD and emissions in t, so each pair of values compares directly.
+
+| What we measured | Sienna system | Written model | Difference |
+| --- | --- | --- | --- |
+| Generators | 1,993 | 1,993 | none |
+| Storages | 144 | 144 | none |
+| Nameplate capacity of the generators | 153,293.6 MW | 153,293.6 MW | none |
+| Energy of the storages | 1,446,772.9 MWh | 1,446,772.9 MWh | none |
+| Discharge rating of the storages | 24,766.2 MW | 24,842.7 MW | 0.31% more, by the rule below |
+| Demand of each of the 4,704 hours | the series | the demand profile | the largest difference of one hour is 0.000000 MW |
+| Demand of the highest hour | 11,349.1 MW | 11,349.1 MW | none |
+| Demand of every hour added up | 43,832.6 GWh | 43,832.6 GWh | none |
+| Rating of the lines | 273 lines, 153,675 MW in all | none | each line joins two regions |
+
+Three rules explain each difference:
+
+- **The capacity of a technology is the nameplate of the component, and `CapacityFactor` holds the
+  derating.** Every generator of this model states a rating equal to its nameplate.
+- **A storage technology states more or less than the rating of its storage.** OSeMOSYS measures
+  the activity of a discharging technology on the storage side, so its capacity must cover the
+  loss of the discharge, and the capacity of a charging technology is the rating times the charge
+  efficiency. The storage `BAT_ALFALFAL_VR1` has a rating of 10 MW and a discharge efficiency of
+  0.99295, so `BAT_ALFALFAL_VR1/discharge` states 10.071 MW and `BAT_ALFALFAL_VR1/charge` states
+  9.930 MW.
+- **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
+  that rule and the others.
+
+The demand of one hour of the written model is the demand of the year times the demand profile of
+its timeslice, divided by the hours of that timeslice. The leg invented one timeslice for each of
+the 4,704 steps of the series, and each timeslice weighs 1.8622 hours, so `SpecifiedAnnualDemand`
+states 81,627.1 GWh for the year, which is the demand of the window spread over a whole year.
+
+### What the OSeMOSYS toolchain does with the written model
+
+**The written model does not run.** otoole 1.1.5 converts it to a GNU MathProg data file, and then
+GLPK 5.0 stops at the first technology name that holds a `/`:
+
+```
+$ otoole convert csv datafile outputs/round_trip/model/csv cen.txt outputs/round_trip/model/config.yaml
+$ glpsol -m osemosys.txt -d cen.txt --check
+cen.txt:5664849: 4 items missing in data group beginning with AJahuel110
+Context: ...ault 0.0 : InputActivityRatio := AJahuel110 BAT_LOTA_II_FV /
+```
+
+288 of the 2,281 technology names of this model hold a `/`, because the leg names the two
+technologies of a storage `<storage>/charge` and `<storage>/discharge`. A second rule stops the
+run after that one: the configuration names the 14 parameters that hold a row, and OSeMOSYS needs
+a value for 39 more.
+
+A third rule stops this model after those two. 28 of the 140 regions that hold a demand hold
+nothing that supplies electricity, which the validator `sienna_fuel_supply` reports before the
+sink. An OSeMOSYS solve of such a model is infeasible.
+
+[Running the written model in
+OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+gives every rule that stops a written model, with the size of each fix. We did this test on
+2026-12-02.
 
 ### Read the written model again
 
-The repository holds no otoole dependency and no OSeMOSYS solver, so the written model is
-proved by reading it again with `stage_osemosys_csv`:
+tz-oss-interop reads the model that it writes. This run proves that, and
+[What the OSeMOSYS toolchain does with the written model](#what-the-osemosys-toolchain-does-with-the-written-model)
+states what OSeMOSYS does with the same files:
 
 ```bash
 INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \

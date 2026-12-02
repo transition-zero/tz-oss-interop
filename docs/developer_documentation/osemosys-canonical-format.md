@@ -849,7 +849,10 @@ states the core parameter set alone, which a stock OSeMOSYS v1.0.1 model file de
 user of tz-osemosys or of a MUIO model file asks for the rest. The filter reads the canonical
 parameters: the sink writes every extension table whatever the run asks for, so a model that
 holds one still needs a model file that declares it. The sink leaves out each parameter whose origin the run did not ask for, and writes one
-warning that names the parameter and its origin.
+warning that names the parameter and its origin. A model file that declares a parameter still
+needs a value for it, and
+[Running the written model in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+states what GNU MathProg does when the written model states none.
 
 The mappings file that the sink writes states the units of the `metadata/units` table of the
 stage, which are the units that the written values are in. A `sienna-to-osemosys-csv` run always

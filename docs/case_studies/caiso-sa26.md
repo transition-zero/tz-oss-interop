@@ -45,36 +45,9 @@ shasum -a 256 "case_study_inputs/caiso-sa26/CAISOSA26 20260429.xml"
 The file writes each date as month/day/year, for example `9/1/2026`. The translator cannot
 tell this layout from day/month/year, so it reads `9/1/2026` as 9 January. Thus 233 of the
 252 monthly prices go to an incorrect month. The translator cannot read the dates from
-`5/31/2044`, so it leaves out the last 19 rows. The console shows only errors, so you
-do not see this. Start interop with `INTEROP_LOG_LEVEL=WARNING uv run interop` to see the
-warning:
-
-```text
-plexos: CSVFiles\FuelIndex\NG Prices.csv holds 190 row(s) whose date cannot be read as a point in time, so each is left out
-```
-
-The count is 190 because each of the 19 rows has prices for 10 fuels.
-
-Do these commands to write each date as year-month-day. The command stops and does not
-change the file if a date is not month/day/year.
-
-```bash
-cd "case_study_inputs/caiso-sa26/CSVFiles/FuelIndex"
-cp "NG Prices.csv" "NG Prices.csv.orig"
-awk '
-BEGIN { FS = OFS = "," }
-NR == 1 { print; next }
-/^\r?$/ { print; next }
-{
-  n = split($1, d, "/")
-  if (n != 3 || length(d[3]) != 4 || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > 31) {
-    printf "line %d: \"%s\" is not month/day/year\n", NR, $1 > "/dev/stderr"
-    exit 1
-  }
-  $1 = sprintf("%04d-%02d-%02d", d[3], d[1], d[2])
-  print
-}' "NG Prices.csv" > "NG Prices.csv.tmp" && mv "NG Prices.csv.tmp" "NG Prices.csv"
-```
+`5/31/2044`, so it leaves out the last 19 rows. The run writes the warnings of the console to `decisions.md` as well, with one event for each
+component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
+gives all of them.
 
 To make sure that the dates are correct, do this command. It must show `2025-01-01` and
 then `2025-02-01`:
@@ -535,8 +508,7 @@ WARNING ... 18 extension record(s) reach no mapping, so each is dropped: bus CIP
 WARNING ... 3225 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ADLIN_1_UNITS.carrier, generator ADLIN_1_UNITS.p_nom_extendable, generator ADLIN_1_UNITS.category and 3222 more
 ```
 
-The second warning says that the series covers 720 hours from 1 September 2026, which is one
-month and not a year. Each invented timeslice takes an equal share of a whole year, so the
+The series covers 720 hours from 1 September 2026, which is one month and not a year. Each invented timeslice takes an equal share of a whole year, so the
 written model states that month as the whole year: each of its 720 timeslices weighs 12.1667
 hours, so the annual demand is the energy of September times 12.1667. A reader of the written
 model must read it as one month that stands for the year.
@@ -545,10 +517,68 @@ The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
 `validation-report.md` holds "No validation issues found". Each of the six regions holds a
 component that supplies electricity.
 
+### How faithful the written model is
+
+Each row of the table is one measurement of the Sienna system, and the same measurement of the
+model that the leg wrote from it. The written model states capacity in MW, energy in MWh, cost in
+USD and emissions in t, so each pair of values compares directly.
+
+| What we measured | Sienna system | Written model | Difference |
+| --- | --- | --- | --- |
+| Generators | 411 | 411 | none |
+| Storages | 245 | 245 | none |
+| Nameplate capacity of the generators | 107,071.6 MW | 107,071.6 MW | none |
+| Energy of the storages | 623,644.4 MWh | 623,644.4 MWh | none |
+| Discharge rating of the storages | 18,109.9 MW | 19,800.4 MW | 9.34% more, by the rule below |
+| Demand of each of the 720 hours | the series | the demand profile | the largest difference of one hour is 0.000000 MW |
+| Demand of the highest hour | 53,006.4 MW | 53,006.4 MW | none |
+| Demand of every hour added up | 24,346.0 GWh | 24,346.0 GWh | none |
+| Rating of the lines | 9 interconnectors, 71,628.0 MW of rating in all | none | each line joins two regions |
+
+Three rules explain each difference:
+
+- **The capacity of a technology is the nameplate of the component, and `CapacityFactor` holds the
+  derating.** Every generator of this model states a rating equal to its nameplate.
+- **A storage technology states more or less than the rating of its storage.** OSeMOSYS measures
+  the activity of a discharging technology on the storage side, so its capacity must cover the
+  loss of the discharge, and the capacity of a charging technology is the rating times the charge
+  efficiency. The storage `ALAMIT_2_AESBT2` has a rating of 82 MW and a discharge efficiency of
+  0.93986, so `ALAMIT_2_AESBT2/discharge` states 87.247 MW and `ALAMIT_2_AESBT2/charge` states
+  77.068 MW.
+- **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
+  that rule and the others.
+
+The demand of one hour of the written model is the demand of the year times the demand profile of
+its timeslice, divided by the hours of that timeslice. The leg invented one timeslice for each of
+the 720 hours of September 2026, and each timeslice weighs 12.1667 hours, so
+`SpecifiedAnnualDemand` states 296,209.6 GWh for the year, which is the demand of the window
+spread over a whole year.
+
+### What the OSeMOSYS toolchain does with the written model
+
+**The written model does not run.** otoole 1.1.5 converts it to a GNU MathProg data file, and then
+GLPK 5.0 stops at the first technology name that holds a `/`:
+
+```
+$ otoole convert csv datafile outputs/round_trip/model/csv caiso.txt outputs/round_trip/model/config.yaml
+$ glpsol -m osemosys.txt -d caiso.txt --check
+caiso.txt:157692: 4 items missing in data group beginning with CISC
+Context: ...m default 0.0 : InputActivityRatio := CISC ALAMIT_2_AESBT2 /
+```
+
+490 of the 901 technology names of this model hold a `/`, because the leg names the two
+technologies of a storage `<storage>/charge` and `<storage>/discharge`. A second rule stops the
+run after that one: the configuration names the 14 parameters that hold a row, and OSeMOSYS needs
+a value for 39 more. [Running the written model in
+OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+gives every rule that stops a written model, with the size of each fix. We did this test on
+2026-12-02.
+
 ### Read the written model again
 
-The repository holds no otoole dependency and no OSeMOSYS solver, so the written model is
-proved by reading it again with `stage_osemosys_csv`:
+tz-oss-interop reads the model that it writes. This run proves that, and
+[What the OSeMOSYS toolchain does with the written model](#what-the-osemosys-toolchain-does-with-the-written-model)
+states what OSeMOSYS does with the same files:
 
 ```bash
 INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \

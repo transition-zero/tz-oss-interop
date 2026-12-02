@@ -311,30 +311,80 @@ and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files,
 configuration and the mappings file. The CSV files are 136 MB. The sink writes a file only for
 a table that the stage holds, so a parameter with no row gets no file.
 
-The console shows seven warnings:
+The run writes the warnings of the console to `decisions.md` as well, with one event for each
+component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
+gives all of them.
 
-```
-WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 8688 snapshot(s) of the series
-WARNING ... sienna-to-osemosys: the series covers 4344 hour(s) from 2025-01-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
-WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 547 technology(ies): AGLHAL01, AGLHAL02, AGLHAL03 and 544 more
-WARNING ... sienna-to-osemosys: 16 line(s) join two regions, so each is left out. Each one: CNSW-NNSW, CNSW-SNW, CQ-GG and 13 more
-WARNING ... sienna-to-osemosys: 163 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: Annual GPG Limit, Barron Gorge Constraint, Basslink Daily Energy Limit and 160 more
-WARNING ... 79 extension record(s) reach no mapping, so each is dropped: bus CNSW, bus CQ, bus CSA and 76 more
-WARNING ... 3263 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ADPPV1.retirement_year, generator ADPPV1.carrier, generator ADPPV1.p_nom_extendable and 3260 more
-```
-
-The second warning says that the series covers 4,344 hours from 1 January 2025, because the
-step of the series is half an hour. Each invented timeslice takes an equal share of a whole
+The series covers 4,344 hours from 1 January 2025, because the step of the series is half an
+hour. Each invented timeslice takes an equal share of a whole
 year, so the written model states those 181 days as one year.
 
 The validator `sienna_fuel_supply` runs before the sink and reports nothing, so
 `validation-report.md` holds "No validation issues found". Each of the twelve regions holds a
 component that supplies electricity.
 
+### How faithful the written model is
+
+Each row of the table is one measurement of the Sienna system, and the same measurement of the
+model that the leg wrote from it. The written model states capacity in MW, energy in MWh, cost in
+USD and emissions in t, so each pair of values compares directly.
+
+| What we measured | Sienna system | Written model | Difference |
+| --- | --- | --- | --- |
+| Generators | 547 | 547 | none |
+| Storages | 134 | 134 | none |
+| Nameplate capacity of the generators | 76,428.9 MW | 76,428.9 MW | none |
+| Energy of the storages | 7,483.1 MWh | 7,483.1 MWh | none |
+| Discharge rating of the storages | 4,538.5 MW | 4,911.7 MW | 8.22% more, by the rule below |
+| Demand of each of the 8,688 hours | the series | the demand profile | the largest difference of one hour is 0.000000 MW |
+| Demand of the highest hour | 34,077.5 MW | 34,077.5 MW | none |
+| Demand of every hour added up | 176,658.7 GWh | 176,658.7 GWh | none |
+| Rating of the lines | 16 interconnectors, 20,659.0 MW of rating in all | none | each line joins two regions |
+
+Three rules explain each difference:
+
+- **The capacity of a technology is the nameplate of the component, and `CapacityFactor` holds the
+  derating.** 220 generators of this model state a rating below their nameplate. The generator
+  `AGLHAL01` states a nameplate of 18.9 MW and a rating of 16.5 MW. The written model states 18.9
+  MW of capacity and a capacity factor of 0.8730 in every hour, and 18.9 x 0.8730 is 16.5 MW.
+- **A storage technology states more or less than the rating of its storage.** OSeMOSYS measures
+  the activity of a discharging technology on the storage side, so its capacity must cover the
+  loss of the discharge, and the capacity of a charging technology is the rating times the charge
+  efficiency. The storage `ADPBA1G` has a rating of 6 MW and a discharge efficiency of 0.95735, so
+  `ADPBA1G/discharge` states 6.267 MW and `ADPBA1G/charge` states 5.744 MW.
+- **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
+  that rule and the others.
+
+The demand of one hour of the written model is the demand of the year times the demand profile of
+its timeslice, divided by the hours of that timeslice. The leg invented one timeslice for each of
+the 8,688 steps of the series, and each timeslice weighs 1.0083 hours, so `SpecifiedAnnualDemand`
+states 178,122.7 GWh for the year, which is the demand of the window spread over a whole year.
+
+### What the OSeMOSYS toolchain does with the written model
+
+**The written model does not run.** otoole 1.1.5 converts it to a GNU MathProg data file, and then
+GLPK 5.0 stops at the first technology name that holds a `/`:
+
+```
+$ otoole convert csv datafile outputs/round_trip/model/csv aemo.txt outputs/round_trip/model/config.yaml
+$ glpsol -m osemosys.txt -d aemo.txt --check
+aemo.txt:3562092: 4 items missing in data group beginning with CSA
+Context: ...ty ; param default 0.0 : InputActivityRatio := CSA ADPBA1G /
+```
+
+268 of the 815 technology names of this model hold a `/`, because the leg names the two
+technologies of a storage `<storage>/charge` and `<storage>/discharge`. A second rule stops the
+run after that one: the configuration names the 14 parameters that hold a row, and OSeMOSYS needs
+a value for 39 more. [Running the written model in
+OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+gives every rule that stops a written model, with the size of each fix. We did this test on
+2026-12-02.
+
 ### Read the written model again
 
-The repository holds no otoole dependency and no OSeMOSYS solver, so the written model is
-proved by reading it again with `stage_osemosys_csv`:
+tz-oss-interop reads the model that it writes. This run proves that, and
+[What the OSeMOSYS toolchain does with the written model](#what-the-osemosys-toolchain-does-with-the-written-model)
+states what OSeMOSYS does with the same files:
 
 ```bash
 INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \
