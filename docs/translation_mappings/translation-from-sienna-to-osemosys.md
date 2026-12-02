@@ -205,12 +205,20 @@ The missing hours are the hours that the source series leaves empty. The fix is 
 default of the parameter for each such hour, or to leave the technology out of the table. This is
 about 15 lines, and the choice between the two is the owner's.
 
-### A reserve margin that no technology can meet
+### A round trip that loses a parameter table the canonical schema does not name
 
 `ReserveMarginTagFuel` states which fuel a reserve margin covers, and `ReserveMarginTagTechnology`
-states which technology holds that reserve. The leg writes the first table and not the second, so
-every technology keeps the OSeMOSYS default tag of 0. The constraint then asks for reserve
-capacity that no technology can give.
+states which technology holds that reserve. The AETOS model keys the second table by country, in
+78 files named `<country>ReserveMarginTagTechnology.csv`, and `config_otoole_AETOS.yaml` declares
+all 78. The canonical schema names no such table, so the `osemosys-csv-to-sienna` leg stages each
+one as a canonical extension table. `extensions.json` holds component records alone, so nothing
+carries those tables to the `sienna-to-osemosys-csv` leg:
+`outputs/canonical_in/extensions/` of the round trip holds all 78 and
+`outputs/canonical_out/extensions/` holds none.
+
+The written model therefore tags no technology, every technology keeps the OSeMOSYS default tag
+of 0, and the constraint asks for reserve capacity that no technology can give.
+`ReserveMarginTagFuel` is faithful: the written model holds the same 2,730 rows as the source.
 
 We repaired the names, the configuration and the capacity factor of the AETOS round trip by hand,
 and we cut the model to its operations year, 2021. GLPK then built the model, which holds 268,570
@@ -219,9 +227,9 @@ rows and 184,522 columns. HiGHS 1.14.0 reported it infeasible. The model becomes
 row, and when only `TotalTechnologyAnnualActivityUpperLimit` and
 `TotalTechnologyAnnualActivityLowerLimit` hold no row.
 
-The fix is to write `ReserveMarginTagTechnology` for each technology that can hold the reserve, or
-to write no reserve margin at all. This is about 25 lines in this leg. Which technology holds
-reserve is a convention, so the owner chooses it.
+The fix gives the sidecar a record that carries a parameter table of any energy model format,
+which both OSeMOSYS legs then read and write. That record is a convention, so the owner chooses
+it.
 
 ### What this test does not cover
 
