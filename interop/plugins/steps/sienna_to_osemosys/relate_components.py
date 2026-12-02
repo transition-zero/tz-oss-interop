@@ -5,6 +5,10 @@ component, so the buses write the region and the fuel sets. Every other set exis
 key of a parameter, so this step builds it from the parameter tables and writes no member that
 no parameter table names. The defaults table follows the same rule: a parameter the leg writes
 states a default, so the written configuration states one number for it.
+
+A name of the written model holds letters, digits and underscores alone, because GNU
+MathProg ends a symbolic name at any other character, so this step renames each member
+that a Sienna name gave another character to.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     list_destination_parameter_tables,
     set_defaults_table,
     set_derived_set_tables,
+    set_legal_member_names,
 )
 
 
@@ -33,4 +38,5 @@ class SiennaToOsemosysRelateComponents(TranslationStep):
         written = list(list_destination_parameter_tables(state))
         set_derived_set_tables(state, self._recorder)
         set_defaults_table(state, written, self._recorder)
+        set_legal_member_names(state, self._recorder)
         return state

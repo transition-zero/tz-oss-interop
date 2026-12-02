@@ -3,7 +3,7 @@
 OSeMOSYS holds the energy of a storage on a member of the `STORAGE` set, and it gives that
 member its power through one technology that charges it and one technology that discharges it.
 A Sienna storage holds all three on one component, so this leg writes the member and both
-technologies, and it names them `<storage>/charge` and `<storage>/discharge`.
+technologies, and it names them `<storage>_charge` and `<storage>_discharge`.
 
 The forward leg merged the activity ratio of each technology with the storage link of that
 technology into one efficiency. So this leg writes each storage link as 1, which makes one unit

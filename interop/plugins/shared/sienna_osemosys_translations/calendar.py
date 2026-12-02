@@ -28,7 +28,7 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import ALL_COMPONENTS, HOURS_PER_YEAR
 from interop.plugins.shared.osemosys_canonical.constants import TIMESLICE
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
-    NAME_SEPARATOR,
+    MEMBER_NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
@@ -257,7 +257,7 @@ def _report_unusable_records(
 def _list_period_timeslices(record: RepresentativePeriodExtension) -> list[Timeslice]:
     return [
         Timeslice(
-            name=f"{record.name}{NAME_SEPARATOR}{hour + 1}",
+            name=f"{record.name}{MEMBER_NAME_SEPARATOR}{hour + 1}",
             weight=record.weight,
             season=record.season,
             day_type=record.day_type,

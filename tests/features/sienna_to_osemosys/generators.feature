@@ -209,7 +209,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY | FUEL    | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | GAS        | gas/lng | 1                 | 2020 | 2     |
+      | R1     | GAS        | gas_lng | 1                 | 2020 | 2     |
 
   Scenario: a generator whose series covers fewer hours than the calendar gets no capacity factor
     `CapacityFactor` takes its default of 1 where the written model states no row, so the

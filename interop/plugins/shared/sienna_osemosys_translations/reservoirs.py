@@ -8,7 +8,7 @@ turbine that the reservoir feeds gains the link that spends its energy.
 The generator group already wrote each turbine as a technology, so this group joins to the
 table of that group and writes no second technology for a turbine. The inflow of the reservoir
 has no Sienna technology behind it, so the group writes one charging technology of its own,
-named `<reservoir>/inflow`, whose fleet is the megawatts of the inflow.
+named `<reservoir>_inflow`, whose fleet is the megawatts of the inflow.
 
 A reservoir states its levels in megawatt hours only where its `level_data_type` is `ENERGY`.
 A level in cubic metres or in metres of head becomes megawatt hours through the head curve of

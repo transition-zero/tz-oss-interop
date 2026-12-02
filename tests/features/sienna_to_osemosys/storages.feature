@@ -18,7 +18,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
 
   Scenario: a storage gives one STORAGE member and the two technologies that move its energy
     The energy of the storage is its `storage_capacity` in hours times its base power, and the
-    two technologies take the name of the storage with `/charge` and `/discharge` after it.
+    two technologies take the name of the storage with `_charge` and `_discharge` after it.
     Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
@@ -26,10 +26,10 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 2 rows
     And the otoole CSV file "outputs/model/csv/TechnologyToStorage.csv" states the values:
       | REGION | TECHNOLOGY | STORAGE | MODE_OF_OPERATION | VALUE |
-      | R1     | PHS/charge | PHS     | 1                 | 1     |
+      | R1     | PHS_charge | PHS     | 1                 | 1     |
     And the otoole CSV file "outputs/model/csv/TechnologyFromStorage.csv" states the values:
       | REGION | TECHNOLOGY    | STORAGE | MODE_OF_OPERATION | VALUE |
-      | R1     | PHS/discharge | PHS     | 1                 | 1     |
+      | R1     | PHS_discharge | PHS     | 1                 | 1     |
     And the otoole CSV file "outputs/model/csv/ResidualStorageCapacity.csv" states the values:
       | REGION | STORAGE | YEAR | VALUE |
       | R1     | PHS     | 2020 | 400   |
@@ -44,10 +44,10 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | PHS/charge | electricity | 1                 | 2020 | 1.25  |
+      | R1     | PHS_charge | electricity | 1                 | 2020 | 1.25  |
     And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY    | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | PHS/discharge | electricity | 1                 | 2020 | 0.5   |
+      | R1     | PHS_discharge | electricity | 1                 | 2020 | 0.5   |
 
   Scenario: each power limit gives the fleet of its own technology
     A Sienna power limit is a share of the base power of the storage, and OSeMOSYS states the
@@ -58,8 +58,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | PHS/charge    | 2020 | 48    |
-      | R1     | PHS/discharge | 2020 | 160   |
+      | R1     | PHS_charge    | 2020 | 48    |
+      | R1     | PHS_discharge | 2020 | 160   |
 
   Scenario: the level that the storage starts at becomes StorageLevelStart
     Sienna states the level as a share of the energy of the storage, and OSeMOSYS states it as
@@ -162,12 +162,12 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE             |
       | R1     | GAS           | 2020 | 100               |
-      | R1     | PHS/charge    | 2020 | 90                |
-      | R1     | PHS/discharge | 2020 | 105.2631578947368 |
+      | R1     | PHS_charge    | 2020 | 90                |
+      | R1     | PHS_discharge | 2020 | 105.2631578947368 |
     And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY    | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GAS           | electricity | 1                 | 2020 | 1     |
-      | R1     | PHS/discharge | electricity | 1                 | 2020 | 0.95  |
+      | R1     | PHS_discharge | electricity | 1                 | 2020 | 0.95  |
 
   Scenario: neither technology of a storage builds above the power limits of the storage
     The power limits of the Sienna storage bound the fleet of the charging technology and of
@@ -178,8 +178,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
       | REGION | TECHNOLOGY     | YEAR | VALUE |
-      | R1     | PHS/charge     | 2020 | 0     |
-      | R1     | PHS/discharge  | 2020 | 0     |
+      | R1     | PHS_charge     | 2020 | 0     |
+      | R1     | PHS_discharge  | 2020 | 0     |
     And the file "decisions.md" contains "new capacity of the technology would move more than those limits allow"
 
   Scenario: a storage that may fill only part of its energy is reported

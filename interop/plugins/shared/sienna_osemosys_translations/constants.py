@@ -4,9 +4,14 @@ from __future__ import annotations
 
 SIENNA_TO_OSEMOSYS_PIPELINE = "sienna-to-osemosys"
 
-# The character between a region and a fuel in the name of a bus, and between a
-# representative period and the hour of that period in the name of a timeslice.
+# The character between a region and a fuel in the name of a Sienna bus, and between the key
+# members that an event names.
 NAME_SEPARATOR = "/"
+
+# The character between the parts of a name that this leg invents, such as the technology that
+# charges a storage. GNU MathProg ends a symbolic name at a `/`, so no name of the written model
+# can hold one.
+MEMBER_NAME_SEPARATOR = "_"
 
 # Every value of a Sienna system is in these units, so the written model states them.
 CAPACITY_UNIT = "MW"

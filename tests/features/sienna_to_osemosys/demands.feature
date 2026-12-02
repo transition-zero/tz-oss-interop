@@ -50,10 +50,10 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
       | R1     | electricity | 2020 | 21900000 |
     And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" states the values:
       | REGION | FUEL        | TIMESLICE | YEAR | VALUE |
-      | R1     | electricity | S1/D1/1   | 2020 | 0.1   |
-      | R1     | electricity | S1/D1/2   | 2020 | 0.2   |
-      | R1     | electricity | S1/D2/1   | 2020 | 0.3   |
-      | R1     | electricity | S1/D2/2   | 2020 | 0.4   |
+      | R1     | electricity | S1_D1_1   | 2020 | 0.1   |
+      | R1     | electricity | S1_D1_2   | 2020 | 0.2   |
+      | R1     | electricity | S1_D2_1   | 2020 | 0.3   |
+      | R1     | electricity | S1_D2_2   | 2020 | 0.4   |
 
   Scenario: a load named for accumulated demand gives an annual total and no profile
     An accumulated annual demand is the energy of the year that the model can meet in any

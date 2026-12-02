@@ -27,13 +27,13 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | R1/gas supply | 2020 | 500   |
+      | R1     | R1_gas_supply | 2020 | 500   |
     And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY    | FUEL | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | R1/gas supply | gas  | 1                 | 2020 | 1     |
+      | R1     | R1_gas_supply | gas  | 1                 | 2020 | 1     |
     And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
       | REGION | TECHNOLOGY    | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | R1/gas supply | 1                 | 2020 | 3     |
+      | R1     | R1_gas_supply | 1                 | 2020 | 3     |
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 1 rows
     And the otoole CSV file "outputs/model/csv/FUEL.csv" has 2 rows
     And the file "decisions.md" contains "R1/gas supply"
@@ -49,7 +49,7 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/AvailabilityFactor.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | R1/gas supply | 2020 | 0.9   |
+      | R1     | R1_gas_supply | 2020 | 0.9   |
     And the file "outputs/model/csv/CapacityFactor.csv" does not exist
 
   Scenario: the emission rates and the build cost of such a technology come back
@@ -64,13 +64,13 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/EmissionActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY    | EMISSION | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | R1/gas supply | CH4      | 1                 | 2020 | 0.02  |
+      | R1     | R1_gas_supply | CH4      | 1                 | 2020 | 0.02  |
     And the otoole CSV file "outputs/model/csv/CapitalCost.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE  |
-      | R1     | R1/gas supply | 2020 | 100000 |
+      | R1     | R1_gas_supply | 2020 | 100000 |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE   |
-      | R1     | R1/gas supply | 2020 | 7000000 |
+      | R1     | R1_gas_supply | 2020 | 7000000 |
 
   Scenario: a plant and the producer of its fuel both give a technology
     A plant that draws its fuel from a bus takes that fuel in, and the record of the producer
@@ -88,11 +88,11 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY    | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GAS           | electricity | 1                 | 2020 | 1     |
-      | R1     | R1/gas supply | gas         | 1                 | 2020 | 1     |
+      | R1     | R1_gas_supply | gas         | 1                 | 2020 | 1     |
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
       | R1     | GAS           | 2020 | 100   |
-      | R1     | R1/gas supply | 2020 | 500   |
+      | R1     | R1_gas_supply | 2020 | 500   |
 
   Scenario: a record that states no bus is the record of a Sienna component
     The record of a Sienna generator carries the fields that no Sienna field holds, and it
@@ -135,19 +135,19 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 1 rows
     And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY    | FUEL | MODE_OF_OPERATION | YEAR | VALUE |
-      | R1     | R1/gas supply | gas  | 1                 | 2020 | 1     |
+      | R1     | R1_gas_supply | gas  | 1                 | 2020 | 1     |
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | R1/gas supply | 2020 | 0     |
+      | R1     | R1_gas_supply | 2020 | 0     |
     And the otoole CSV file "outputs/model/csv/CapitalCost.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE  |
-      | R1     | R1/gas supply | 2020 | 100000 |
+      | R1     | R1_gas_supply | 2020 | 100000 |
     And the otoole CSV file "outputs/model/csv/FixedCost.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | R1/gas supply | 2020 | 2000  |
+      | R1     | R1_gas_supply | 2020 | 2000  |
     And the otoole CSV file "outputs/model/csv/OperationalLife.csv" states the values:
       | REGION | TECHNOLOGY    | VALUE |
-      | R1     | R1/gas supply | 35    |
+      | R1     | R1_gas_supply | 35    |
     And the file "outputs/model/csv/CapacityFactor.csv" does not exist
     And the log does not contain "state no capacity"
 
@@ -162,10 +162,10 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 1 rows
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | R1/gas supply | 2020 | 0     |
+      | R1     | R1_gas_supply | 2020 | 0     |
     And the otoole CSV file "outputs/model/csv/CapitalCost.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE  |
-      | R1     | R1/gas supply | 2020 | 100000 |
+      | R1     | R1_gas_supply | 2020 | 100000 |
 
   Scenario: a record that states no capacity and that no model may build is left out
     OSeMOSYS states the share of a fleet that a technology can use, so a record of no
@@ -178,7 +178,7 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
-      | R1     | R1/gas supply | 2020 | 500   |
+      | R1     | R1_gas_supply | 2020 | 500   |
     And the file "decisions.md" contains "R1/coal supply"
     And the log contains "state no capacity"
     And the log contains "1 generator(s) state no capacity"

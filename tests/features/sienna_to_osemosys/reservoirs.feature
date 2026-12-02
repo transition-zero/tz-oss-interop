@@ -94,15 +94,15 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 2 rows
     And the otoole CSV file "outputs/model/csv/TechnologyToStorage.csv" states the values:
       | REGION | TECHNOLOGY | STORAGE | MODE_OF_OPERATION | VALUE |
-      | R1     | DAM/inflow | DAM     | 1                 | 1     |
+      | R1     | DAM_inflow | DAM     | 1                 | 1     |
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | DAM_G      | 2020 | 50    |
-      | R1     | DAM/inflow | 2020 | 20    |
-    And the file "decisions.md" contains "DAM/inflow"
+      | R1     | DAM_inflow | 2020 | 20    |
+    And the file "decisions.md" contains "DAM_inflow"
     And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
-      | R1     | DAM/inflow | 2020 | 0     |
+      | R1     | DAM_inflow | 2020 | 0     |
 
   Scenario: a reservoir of no inflow gets no charging technology
     A reservoir that nothing refills holds the energy that it starts with, so the group writes
@@ -202,5 +202,5 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
-      | R1     | DAM/inflow | 2020 | 0     |
+      | R1     | DAM_inflow | 2020 | 0     |
     And the file "decisions.md" contains "not a capacity that a model can build"

@@ -45,6 +45,9 @@ from interop.plugins.shared.sienna_osemosys_translations.generators import (
     build_generator_sources,
 )
 from interop.plugins.shared.sienna_osemosys_translations.hours import build_calendar_hours
+from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
+    set_legal_member_names,
+)
 from interop.plugins.shared.sienna_osemosys_translations.line_tables import set_line_tables
 from interop.plugins.shared.sienna_osemosys_translations.lines import build_line_sources
 from interop.plugins.shared.sienna_osemosys_translations.policies import (
@@ -94,6 +97,7 @@ __all__ = [
     "set_defaults_table",
     "set_demand_tables",
     "set_derived_set_tables",
+    "set_legal_member_names",
     "set_generator_tables",
     "set_generator_value_tables",
     "set_line_tables",

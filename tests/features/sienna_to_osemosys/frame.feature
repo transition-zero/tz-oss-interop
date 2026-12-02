@@ -55,7 +55,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the otoole CSV file "outputs/model/csv/FUEL.csv" has the rows:
       | VALUE       |
       | electricity |
-      | gas/lng     |
+      | gas_lng     |
 
   Scenario: a bus of the topology that a record also holds takes the location of that record
     A bus of the system can carry a `bus` record too, and the location of that record is the
@@ -71,7 +71,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the otoole CSV file "outputs/model/csv/FUEL.csv" has the rows:
       | VALUE       |
       | electricity |
-      | gas/lng     |
+      | gas_lng     |
 
   Scenario: the YearSplit of a stated period names the record that states its weight
     A timeslice of the written model is named after the record and its hour, and the record
@@ -211,16 +211,16 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | 2     |
     And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
       | TIMESLICE | SEASON | VALUE |
-      | S1/D1/1   | S1     | 1     |
-      | S1/D1/2   | S1     | 1     |
+      | S1_D1_1   | S1     | 1     |
+      | S1_D1_2   | S1     | 1     |
     And the otoole CSV file "outputs/model/csv/Conversionld.csv" has the rows:
       | TIMESLICE | DAYTYPE | VALUE |
-      | S1/D1/1   | D1      | 1     |
-      | S1/D1/2   | D1      | 1     |
+      | S1_D1_1   | D1      | 1     |
+      | S1_D1_2   | D1      | 1     |
     And the otoole CSV file "outputs/model/csv/Conversionlh.csv" has the rows:
       | TIMESLICE | DAILYTIMEBRACKET | VALUE |
-      | S1/D1/1   | 1                | 1     |
-      | S1/D1/2   | 2                | 1     |
+      | S1_D1_1   | 1                | 1     |
+      | S1_D1_2   | 2                | 1     |
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
       | SEASON | DAYTYPE | YEAR | VALUE |
       | S1     | D1      | 2030 | 7     |
