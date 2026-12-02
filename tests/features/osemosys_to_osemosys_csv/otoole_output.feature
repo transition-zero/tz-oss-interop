@@ -67,14 +67,16 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
 
   Scenario: a parameter name of more than 31 characters states a short name
     otoole refuses a configuration that names a parameter in more than 31 characters and
-    states no short name of its own, and it shortens such a name to its first 31 characters.
+    states no short name of its own, and it refuses a name that holds a digit. A short name
+    is built of whole words: the last word of the name, after as many of its first words as
+    fit. Two parameters of one family keep the words that tell them apart.
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "GAS"
     And the otoole set "YEAR" holds "2030"
     When I write the otoole model back out to "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityLowerLimit" to "TotalTechnologyAnnualActivityLo"
-    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityUpperLimit" to "TotalTechnologyAnnualActivityUp"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityLowerLimit" to "TotalTechnologyAnnualLowerLimit"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityUpperLimit" to "TotalTechnologyAnnualUpperLimit"
 
   Scenario: an extension table comes out under its raw name with its own columns
     Given the otoole set "REGION" holds "R1"
@@ -136,10 +138,11 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     And the otoole config "outputs/model/config.yaml" declares nothing called "REGIONGROUP"
     And the log contains "extension table(s) take the name of a canonical table"
 
-  Scenario: a parameter whose default comes from another parameter gets that number
-    The canonical schema takes the default of `DiscountRateIdv` from `DiscountRate`. An otoole
-    config states one number for each default, so the step writes the number that
-    `DiscountRate` defaults to.
+  Scenario: a parameter whose default comes from another parameter states no default of its own
+    The OSeMOSYS model file declares `DiscountRateIdv` with a default that it reads from
+    `DiscountRate` at each key. GNU MathProg refuses a datafile that states a second default
+    for such a parameter, so the written configuration states none. The canonical stage still
+    records the number that the step resolved.
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "GAS"
     And the otoole parameter "DiscountRate" keyed by "REGION" with default 0.07 has the rows:
@@ -150,7 +153,7 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | R1     | GAS        | 0.09  |
     When I write the otoole model back out to "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole config "outputs/model/config.yaml" declares the parameter "DiscountRateIdv" indexed by "REGION TECHNOLOGY" with default 0.07
+    And the otoole config "outputs/model/config.yaml" declares the parameter "DiscountRateIdv" indexed by "REGION TECHNOLOGY" with no default
     And the file "decisions.md" contains "takes this default from DiscountRate"
     And the file "decisions.md" contains "`osemosys.parameter.DiscountRateIdv.default` = 0.07"
 

@@ -21,19 +21,33 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of two regio
   Scenario: a conversion record of two regions opens a trade route in each year that it names
     `TradeRoute` is 1 in a year that the route is open in, and the `active` field of the record
     names the years that the forward leg read it from.
-    When I write the Sienna system out as an otoole model in "outputs/model"
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TradeRoute.csv" states the values:
       | REGION | _REGION | FUEL        | YEAR | VALUE |
       | R1     | R2      | electricity | 2020 | 1     |
     And the otoole CSV file "outputs/model/csv/REGION.csv" has 2 rows
+    And the otoole config "outputs/model/config.yaml" declares the set "_REGION"
+    And the otoole CSV file "outputs/model/csv/_REGION.csv" has 2 rows
     And the file "decisions.md" contains "TradeRoute"
+
+  Scenario: the default run writes no row of a parameter that keys by two regions
+    otoole reads one index name as one set, and a stock OSeMOSYS model file declares no set of
+    a second region. So a run that asks for the core parameter set alone declares `TradeRoute`
+    by one region, writes no row of it and says so. A reader of that model then takes the
+    default of the parameter at every key.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TradeRoute.csv" holds no row
+    And the otoole config "outputs/model/config.yaml" declares the parameter "TradeRoute" indexed by "REGION FUEL YEAR" with default 0
+    And the otoole config "outputs/model/config.yaml" declares nothing called "_REGION"
+    And the log contains "key by two regions"
 
   Scenario: a year that the record closes the route in gets no TradeRoute row
     The default of the parameter closes a route, so OSeMOSYS reads a year with no row as a
     year that the route is closed in.
     Given the system has a conversion extension record "R1/R2/electricity" with "active" set to {"2020": true, "2021": false}
-    When I write the Sienna system out as an otoole model in "outputs/model"
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/YEAR.csv" has 2 rows
     And the otoole CSV file "outputs/model/csv/TradeRoute.csv" states the values:
@@ -129,7 +143,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of two regio
     Given the system has a conversion extension record "R1/R3/gas" with "bus0" set to "R1/gas"
     And the system has a conversion extension record "R1/R3/gas" with "bus1" set to "R3/oil"
     And the system has a conversion extension record "R1/R3/gas" with "active" set to {"2020": true}
-    When I write the Sienna system out as an otoole model in "outputs/model"
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TradeRoute.csv" has 1 rows
     And the file "decisions.md" contains "keys a trade route by one fuel"
@@ -140,7 +154,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of two regio
     instead of moving it to another region.
     Given the system has a conversion extension record "R1/export" with "bus0" set to "R1/electricity"
     And the system has a conversion extension record "R1/export" with "active" set to {"2020": true}
-    When I write the Sienna system out as an otoole model in "outputs/model"
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TradeRoute.csv" has 1 rows
 

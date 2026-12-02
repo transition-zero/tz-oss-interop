@@ -128,7 +128,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the EnergyReservoirStorage "PHS" states "power_units" set to "NATURAL_UNITS"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the file "decisions.md" contains "PHS"
     And the log contains "1 storage(s) state a power basis this reader does not read"
 
@@ -138,7 +138,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 0 initial_level 0 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the log contains "1 storage(s) hold no energy"
 
   Scenario: a storage whose efficiency is 0 is left out
@@ -147,7 +147,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the log contains "1 storage(s) state an efficiency of 0"
 
   Scenario: a storage and a generator both reach the written model

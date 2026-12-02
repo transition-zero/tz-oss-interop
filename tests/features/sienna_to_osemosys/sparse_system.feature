@@ -27,6 +27,6 @@ Feature: sienna-to-osemosys-csv writes what a sparse Sienna system states, and n
   Scenario: a system that states no bus declares no region and no fuel
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/REGION.csv" does not exist
-    And the file "outputs/model/csv/FUEL.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/REGION.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/FUEL.csv" holds no row
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 1 rows
