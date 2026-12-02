@@ -82,7 +82,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
       | REGION | TECHNOLOGY | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GASIFIER   | coal        | 1                 | 2020 | 1     |
       | R1     | SALES      | electricity | 1                 | 2020 | 1     |
-    And the file "outputs/model/csv/OutputActivityRatio.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" holds no row
 
   Scenario: the marginal cost of the record becomes the VariableCost of its mode
     OSeMOSYS prices the activity of each mode, and the record states what one megawatt hour of
@@ -191,7 +191,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
     Given the system has a conversion extension record "GASIFIER" with "p_nom" set to 100
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/OutputActivityRatio.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" holds no row
     And the file "decisions.md" contains "holds no output activity ratio for that bus"
     And the file "decisions.md" contains "`sienna.conversion.GASIFIER.extensions.bus1` = R1/gas"
 

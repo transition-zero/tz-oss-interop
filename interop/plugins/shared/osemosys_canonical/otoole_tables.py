@@ -29,6 +29,7 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     REGION,
     START_REGION,
     VALUE_COL,
+    YEAR,
     MetadataColumn,
     MetadataTable,
     TableKind,
@@ -169,7 +170,7 @@ def _build_taken_stems(
     set_stems = {_build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER for name in sets}
     parameter_stems = {
         _build_clash_key(schema.parameters[name].osemosys_name): _PARAMETER_HOLDER
-        for name in parameters
+        for name in schema.parameters
         if _is_written_parameter(schema, name, origins)
     }
     return {**set_stems, **parameter_stems}
@@ -257,25 +258,41 @@ def _build_parameter_files(
     parameters: dict[str, pl.LazyFrame],
     origins: frozenset[str],
 ) -> list[OtooleFile]:
+    """One file for each parameter of the asked set, and not only the ones that hold a row.
+
+    GNU MathProg needs a value for each parameter that its model file declares and gives no
+    default of its own, so a parameter that this model states no row of writes an empty file
+    and a declaration of its default. A reader then takes that default at every key.
+    """
     return [
-        _build_parameter_file(schema, defaults, name, table)
-        for name, table in parameters.items()
+        _build_parameter_file(schema, defaults, name, parameters.get(name))
+        for name in schema.parameters
         if _is_written_parameter(schema, name, origins)
     ]
 
 
 def _build_parameter_file(
-    schema: CanonicalSchema, defaults: TableDefaults, name: str, table: pl.LazyFrame
+    schema: CanonicalSchema, defaults: TableDefaults, name: str, table: pl.LazyFrame | None
 ) -> OtooleFile:
     parameter = schema.parameters[name]
     stem = parameter.osemosys_name
-    rows = table.rename(_build_parameter_column_names(parameter)).select(
+    held = _build_empty_table(parameter) if table is None else table
+    rows = held.rename(_build_parameter_column_names(parameter)).select(
         [*parameter.osemosys_columns, RAW_VALUE_COL]
     )
     entry = OtooleTableEntry(
         stem, OtooleEntryType.PARAM, parameter.osemosys_columns, defaults.parameters.get(name)
     )
     return OtooleFile(stem, rows, entry)
+
+
+def _build_empty_table(parameter: CanonicalParameter) -> pl.LazyFrame:
+    """A table of the columns of one parameter and no row, which writes a header and nothing."""
+    columns: dict[str, pl.DataType | type[pl.DataType]] = {
+        column: pl.Int64 if parameter.get_column_set(column) == YEAR else pl.Utf8
+        for column in parameter.column_names
+    }
+    return pl.LazyFrame(schema={**columns, VALUE_COL: pl.Float64})
 
 
 def _build_parameter_column_names(parameter: CanonicalParameter) -> dict[str, str]:

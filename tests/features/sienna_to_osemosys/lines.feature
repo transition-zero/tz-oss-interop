@@ -113,7 +113,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the TwoTerminalGenericHVDCLine "DC" has ext "has_stand_in_limit" set to true
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/ResidualCapacity.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" holds no row
     And the otoole CSV file "outputs/model/csv/InputActivityRatio.csv" states the values:
       | REGION | TECHNOLOGY | FUEL         | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | DC         | transmission | 1                 | 2020 | 1     |
@@ -151,7 +151,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the HVDC line "DC" states a p_max_pu series from "2021-01-01T00:00:00" of 1 1 0.5 1
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole model holds no CSV file "outputs/model/csv/CapacityFactor.csv"
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" holds no row
     And the log contains "line(s) state a share for fewer than the 4 timeslices of the calendar"
     And the file "decisions.md" contains "states an hour of this line for 0 of the 4"
 
@@ -232,7 +232,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the HVDC line "DC" has ext p_max_pu 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/ResidualCapacity.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" holds no row
     And the log contains "are available none of the time"
     And the file "decisions.md" contains "which a share of 0 states no capacity for"
 

@@ -65,8 +65,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
     And the otoole CSV file "outputs/model/csv/AccumulatedAnnualDemand.csv" states the values:
       | REGION | FUEL        | YEAR | VALUE    |
       | R1     | electricity | 2020 | 21900000 |
-    And the file "outputs/model/csv/SpecifiedDemandProfile.csv" does not exist
-    And the file "outputs/model/csv/SpecifiedAnnualDemand.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/SpecifiedDemandProfile.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/SpecifiedAnnualDemand.csv" holds no row
 
   Scenario: a load whose bus is no bus of the system is left out
     A model's data never stops a translation, so a load that names a bus the system does not

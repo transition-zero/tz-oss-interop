@@ -125,7 +125,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/CapacityFactor.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" holds no row
 
   Scenario: a thermal generator whose output limit is below its fleet uses that share in every hour
     A `ThermalStandard` that states no series can use the same share of its base power in

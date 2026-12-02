@@ -52,6 +52,30 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | VALUE |
       | GAS   |
 
+  Scenario: a parameter that the model states no value of writes its header and its default
+    GNU MathProg needs a value for each parameter that its model file declares and gives no
+    default of its own, so a model that leaves one out does not run. The written model holds a
+    file of every parameter of the set that the run asks for, and the file of a parameter that
+    no row fills states its header alone.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole set "YEAR" holds "2030"
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" holds no row
+    And the otoole config "outputs/model/config.yaml" declares the parameter "CapacityFactor" indexed by "REGION TECHNOLOGY TIMESLICE YEAR" with default 1
+
+  Scenario: a parameter name of more than 31 characters states a short name
+    otoole refuses a configuration that names a parameter in more than 31 characters and
+    states no short name of its own, and it shortens such a name to its first 31 characters.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole set "YEAR" holds "2030"
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityLowerLimit" to "TotalTechnologyAnnualActivityLo"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityUpperLimit" to "TotalTechnologyAnnualActivityUp"
+
   Scenario: an extension table comes out under its raw name with its own columns
     Given the otoole set "REGION" holds "R1"
     And the otoole set "YEAR" holds "2030"

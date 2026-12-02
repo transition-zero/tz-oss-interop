@@ -18,6 +18,9 @@ _TYPE_KEY = "type"
 _INDICES_KEY = "indices"
 _DTYPE_KEY = "dtype"
 _DEFAULT_KEY = "default"
+_SHORT_NAME_KEY = "short_name"
+# The longest table name that otoole takes without a `short_name`.
+MAX_NAME_LENGTH = 31
 # A table name becomes a file name in the staging directory, so it must not leave it.
 _UNSAFE_NAME_PARTS = ("/", "\\", "..")
 
@@ -91,22 +94,52 @@ class OtooleTableEntry(NamedTuple):
 def build_otoole_config(entries: Sequence[OtooleTableEntry]) -> bytes:
     """The sets come first, so a reader meets each set before a parameter indexes by it."""
     ordered = sorted(entries, key=_build_entry_order)
-    document = {entry.name: _build_written_entry(entry) for entry in ordered}
+    short_names = build_short_names([entry.name for entry in ordered])
+    document = {
+        entry.name: _build_written_entry(entry, short_names.get(entry.name)) for entry in ordered
+    }
     text: str = yaml.safe_dump(document, sort_keys=False)
     return text.encode("utf-8")
+
+
+def build_short_names(names: Sequence[str]) -> dict[str, str]:
+    """The short name of each name that is too long for otoole, where no two names share one.
+
+    otoole refuses a configuration that names a table in more than `MAX_NAME_LENGTH`
+    characters and states no `short_name`, and it shortens such a name to its first
+    `MAX_NAME_LENGTH` characters itself.
+    """
+    taken = {name for name in names if len(name) <= MAX_NAME_LENGTH}
+    short_names: dict[str, str] = {}
+    for name in names:
+        if len(name) <= MAX_NAME_LENGTH:
+            continue
+        short_names[name] = _choose_free_short_name(name[:MAX_NAME_LENGTH], taken)
+        taken.add(short_names[name])
+    return short_names
+
+
+def _choose_free_short_name(wanted: str, taken: set[str]) -> str:
+    """The wanted name, or that name with its last characters given to a number."""
+    if wanted not in taken:
+        return wanted
+    number = 2
+    while f"{wanted[: MAX_NAME_LENGTH - len(str(number))]}{number}" in taken:
+        number += 1
+    return f"{wanted[: MAX_NAME_LENGTH - len(str(number))]}{number}"
 
 
 def _build_entry_order(entry: OtooleTableEntry) -> tuple[bool, str]:
     return entry.type != OtooleEntryType.SET, entry.name
 
 
-def _build_written_entry(entry: OtooleTableEntry) -> dict[str, object]:
+def _build_written_entry(entry: OtooleTableEntry, short_name: str | None) -> dict[str, object]:
     if entry.type == OtooleEntryType.SET:
         return {_TYPE_KEY: str(entry.type), _DTYPE_KEY: SET_DTYPE}
-    return _build_written_parameter(entry)
+    return _build_written_parameter(entry, short_name)
 
 
-def _build_written_parameter(entry: OtooleTableEntry) -> dict[str, object]:
+def _build_written_parameter(entry: OtooleTableEntry, short_name: str | None) -> dict[str, object]:
     """A parameter that the canonical schema gives no default leaves the key out, which the
     reader takes as no default."""
     written: dict[str, object] = {
@@ -116,4 +149,6 @@ def _build_written_parameter(entry: OtooleTableEntry) -> dict[str, object]:
     }
     if entry.default is not None:
         written[_DEFAULT_KEY] = entry.default
+    if short_name is not None:
+        written[_SHORT_NAME_KEY] = short_name
     return written

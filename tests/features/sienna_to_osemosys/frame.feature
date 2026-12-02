@@ -157,7 +157,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 2 rows
-    And the file "outputs/model/csv/DaysInDayType.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
 
   Scenario: two records of one season and one day type that disagree keep the first value
     `DaysInDayType` is keyed by the season, the day type and the year, so two records of one

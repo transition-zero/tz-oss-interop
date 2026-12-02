@@ -112,16 +112,17 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
       | R1     | ATDELINE   | ATELEC | 1              | 2030 | 1     |
       | R1     | ATGASCC    | ATGAS  | 1              | 2030 | 2     |
 
-  Scenario: the chain asks the sink for every parameter, and the model declares each one that the leg built
+  Scenario: the chain asks the sink for every parameter, and the model declares every one of them
     The sink declares the core OSeMOSYS parameter set by default, and the other 28 parameters
     of the canonical schema behind a sink parameter. The chain states that parameter, so no
-    parameter is left out for its origin and the run gives no warning that names one. The
-    written model declares one parameter for each table that the leg built, and a later rung
-    that builds one of the other 28 then round trips through the same chain.
+    parameter is left out for its origin and the run gives no warning that names one. GNU
+    MathProg needs a value for each parameter that its model file declares, so the written
+    model declares all 82 parameters of the canonical schema, and a parameter that the leg
+    built no table of writes a file of its header alone.
     When I run the round trip "osemosys-round-trip" from "model" into "outputs/model"
     Then the pipeline exit code is 0
     And the log does not contain "come from outside the core OSeMOSYS parameter set"
-    And the otoole config "outputs/model/config.yaml" declares 17 parameters
+    And the otoole config "outputs/model/config.yaml" declares 82 parameters
     And the otoole config "outputs/model/config.yaml" declares the parameter "ResidualCapacity" indexed by "REGION TECHNOLOGY YEAR" with default 0
     And the otoole config "outputs/model/config.yaml" declares the parameter "TotalAnnualMaxCapacityInvestment" indexed by "REGION TECHNOLOGY YEAR" with default -1
     And the otoole config "outputs/model/config.yaml" declares the parameter "CapacityToActivityUnit" indexed by "REGION TECHNOLOGY" with default 8760
@@ -171,7 +172,7 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
     And the otoole CSV file "outputs/model/csv/AnnualEmissionLimit.csv" states the values:
       | REGION | EMISSION | YEAR | VALUE  |
       | R1     | CO2      | 2030 | 499000 |
-    And the file "outputs/model/csv/AnnualExogenousEmission.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/AnnualExogenousEmission.csv" holds no row
 
   Scenario: the validator of the unsupplied fuels reports nothing on a round trip
     Every fuel of the written model has a producer, because the forward leg relays each
@@ -201,7 +202,7 @@ Feature: an otoole model goes out through Sienna and comes back as an otoole mod
     And the otoole model is written to config "model/config.yaml" and directory "model/csv"
     When I run the round trip "osemosys-round-trip" from "model" into "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/EmissionsPenalty.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/EmissionsPenalty.csv" holds no row
     And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
       | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | ATGASCC    | 1                 | 2030 | 3     |

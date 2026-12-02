@@ -44,7 +44,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the system has a constraint extension record "CO2" with "limits" set to [{"period": "year", "value": 1000, "unit": "t", "investment_period": 2020}]
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/AnnualExogenousEmission.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/AnnualExogenousEmission.csv" holds no row
     And the file "decisions.md" contains "AnnualExogenousEmission"
 
   Scenario: a limit of the model period becomes a ModelPeriodEmissionLimit row
@@ -202,7 +202,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the system has a constraint extension record "CO2" with "limits" set to [{"period": "year", "value": 1000, "unit": "t", "investment_period": 2020}]
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/AnnualEmissionLimit.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/AnnualEmissionLimit.csv" holds no row
     And the log contains "name no pollutant"
 
   Scenario: a record whose sense disagrees with its policy is left out
@@ -214,7 +214,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the system has a constraint extension record "CO2" with "limits" set to [{"period": "year", "value": 1000, "unit": "t", "investment_period": 2020}]
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/AnnualEmissionLimit.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/AnnualEmissionLimit.csv" holds no row
     And the log contains "hold their sum the other way"
 
   Scenario: a record that the leg cannot place in a region is left out
@@ -224,7 +224,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the system has a constraint extension record "TARGET" with "limits" set to [{"period": "year", "value": 0.3, "unit": "fraction", "investment_period": 2020}]
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/REMinProductionTarget.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/REMinProductionTarget.csv" holds no row
     And the log contains "name no region of the model"
 
   Scenario: a limit of a span that no OSeMOSYS parameter holds is reported
@@ -250,7 +250,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the system has a constraint extension record "EU/renewable_share" with "limits" set to [{"period": "year", "value": 0.4, "unit": "fraction", "investment_period": 2020}]
     When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/RETagTechnology.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/RETagTechnology.csv" holds no row
     And the log contains "name no region of the written model"
 
   Scenario: two policies of one region group write one membership row for each region
@@ -287,7 +287,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the system has a constraint extension record "CO2" with "limits" set to [{"period": "year", "value": 1000, "unit": "t"}]
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/AnnualEmissionLimit.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/AnnualEmissionLimit.csv" holds no row
     And the log contains "state a span that no OSeMOSYS parameter holds"
 
   Scenario: the default run writes no REGIONGROUP file, because it declares no parameter of one

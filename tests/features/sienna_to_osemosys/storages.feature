@@ -89,7 +89,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/STORAGE.csv" has 1 rows
-    And the file "outputs/model/csv/MinStorageCharge.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/MinStorageCharge.csv" holds no row
 
   Scenario: the build cost and the life of the storage come from its record
     OSeMOSYS prices the energy of a storage and not its power, and no Sienna field holds that
@@ -115,8 +115,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the otoole CSV file "outputs/model/csv/ResidualStorageCapacity.csv" states the values:
       | REGION | STORAGE | YEAR | VALUE |
       | R1     | PHS     | 2020 | 400   |
-    And the file "outputs/model/csv/CapitalCostStorage.csv" does not exist
-    And the file "outputs/model/csv/OperationalLifeStorage.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/CapitalCostStorage.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/OperationalLifeStorage.csv" holds no row
     And the file "decisions.md" contains "extensions.energy_overnight_cost"
     And the file "decisions.md" contains "extensions.lifetime_years"
 

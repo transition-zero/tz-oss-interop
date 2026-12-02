@@ -18,12 +18,14 @@ _PARAMETER_COLUMN = "parameter"
 _PARAMETER_KIND = "parameter"
 _EXTENSION_KIND = "extension"
 _DEFAULT_COLUMN = "default"
+_DEFAULT_FROM_COLUMN = "default_from"
 _EMPTY_STRING_CELL = '""'
 _PARQUET_GLOB = "**/*.parquet"
 _CONFIG_TYPE_KEY = "type"
 _CONFIG_INDICES_KEY = "indices"
 _CONFIG_DTYPE_KEY = "dtype"
 _CONFIG_DEFAULT_KEY = "default"
+_CONFIG_SHORT_NAME_KEY = "short_name"
 _PARAM_TYPE = "param"
 _SET_TYPE = "set"
 _FLOAT_DTYPE = "float"
@@ -272,6 +274,15 @@ def assert_otoole_csv_rows(path: str, datatable: list[list[str]]) -> None:
     )
 
 
+@then(parsers.parse('the otoole CSV file "{path}" holds no row'))
+def assert_otoole_csv_holds_no_row(path: str) -> None:
+    """A parameter that the model states no value of writes its header and nothing else, so a
+    reader of the model takes the default of the parameter at every key."""
+    header, *rows = _read_csv_rows(Path(path))
+    assert header, f"expected a header in {path}"
+    assert not rows, f"expected no row in {path}, got {rows}"
+
+
 @then(parsers.parse('the otoole CSV file "{path}" states the values:'))
 def assert_otoole_csv_values(path: str, datatable: list[list[str]]) -> None:
     """Compare the rows in any order, and the VALUE column within a relative tolerance.
@@ -307,8 +318,8 @@ def _build_values_by_key(rows: list[list[str]], index: int) -> dict[tuple[str, .
 
 @then(parsers.parse('the otoole model holds no CSV file "{path}"'))
 def assert_otoole_csv_absent(path: str) -> None:
-    """The sink writes no file for a parameter that holds no row, so the model takes its
-    default."""
+    """The sink writes no file for a parameter that the run does not ask for, so no
+    declaration of it reaches the configuration either."""
     assert not Path(path).is_file(), f"expected no file at {path}"
 
 
@@ -378,6 +389,15 @@ def assert_otoole_config_absent(path: str, name: str) -> None:
     assert name not in entries, f"expected no declaration of {name}"
 
 
+@then(parsers.parse('the otoole config "{path}" shortens the parameter "{name}" to "{short}"'))
+def assert_otoole_config_short_name(path: str, name: str, short: str) -> None:
+    """otoole refuses a name of more than 31 characters that states no short name."""
+    entry = _read_config_entry(Path(path), name)
+    assert entry.get(_CONFIG_SHORT_NAME_KEY) == short, (
+        f"expected the short name {short} of {name}, got {entry.get(_CONFIG_SHORT_NAME_KEY)}"
+    )
+
+
 @then(parsers.parse('the otoole config "{path}" declares the set "{name}"'))
 def assert_otoole_config_set(path: str, name: str) -> None:
     entry = _read_config_entry(Path(path), name)
@@ -387,13 +407,18 @@ def assert_otoole_config_set(path: str, name: str) -> None:
 
 @then(parsers.parse('the canonical stage "{actual}" holds the same tables as "{expected}"'))
 def assert_canonical_stage_matches(actual: str, expected: str) -> None:
+    """Every table of the first stage comes back with its rows, and a table that only the
+    second stage holds holds no row, because the written model declares every parameter of the
+    set that the run asks for."""
     actual_tables = _list_stage_tables(Path(actual))
     expected_tables = _list_stage_tables(Path(expected))
-    assert sorted(actual_tables) == sorted(expected_tables), (
-        f"{actual} holds the tables {sorted(actual_tables)}, not {sorted(expected_tables)}"
-    )
+    missing = sorted(set(expected_tables) - set(actual_tables))
+    assert not missing, f"{actual} holds none of the tables {missing}"
     for name in sorted(expected_tables):
         _assert_table_matches(name, actual_tables[name], expected_tables[name])
+    for name in sorted(set(actual_tables) - set(expected_tables)):
+        rows = pl.read_parquet(actual_tables[name]).rows()
+        assert not rows, f"{name} is in {actual} alone and holds the rows {rows}"
 
 
 def _list_stage_tables(directory: Path) -> dict[str, Path]:
@@ -409,9 +434,28 @@ def _assert_table_matches(name: str, actual_path: Path, expected_path: Path) -> 
     assert actual.columns == expected.columns, (
         f"{name} holds the columns {actual.columns}, not {expected.columns}"
     )
+    if name == str(_DEFAULTS_TABLE):
+        expected = _build_resolved_defaults(expected)
     assert sorted(actual.rows()) == sorted(expected.rows()), (
         f"{name} holds the rows {actual.rows()}, not {expected.rows()}"
     )
+
+
+def _build_resolved_defaults(expected: pl.DataFrame) -> pl.DataFrame:
+    """The defaults table of the first stage, as a reader of the written model states it.
+
+    The canonical schema lets a parameter take its default from another parameter, and an
+    otoole config states one number for a default, so the written model holds the number of
+    the named parameter and names no parameter.
+    """
+    rows = expected.to_dicts()
+    numbers = {row[_PARAMETER_COLUMN]: row[_DEFAULT_COLUMN] for row in rows}
+    for row in rows:
+        source = row[_DEFAULT_FROM_COLUMN]
+        if row[_DEFAULT_COLUMN] is None and source in numbers:
+            row[_DEFAULT_COLUMN] = numbers[source]
+            row[_DEFAULT_FROM_COLUMN] = None
+    return pl.DataFrame(rows, schema=expected.schema)
 
 
 def _read_config_entry(path: Path, name: str) -> dict[str, object]:

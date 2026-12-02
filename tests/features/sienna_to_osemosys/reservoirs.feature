@@ -81,7 +81,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/STORAGE.csv" has 1 rows
-    And the file "outputs/model/csv/MinStorageCharge.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/MinStorageCharge.csv" holds no row
 
   Scenario: the inflow of the reservoir becomes a charging technology of its own
     No Sienna component puts the inflow into the reservoir, so the group writes one technology
@@ -112,7 +112,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/TechnologyToStorage.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/TechnologyToStorage.csv" holds no row
 
   Scenario: two turbines of one region both spend the energy of the reservoir
     A reservoir can feed more than one turbine, and each one draws on the same storage.

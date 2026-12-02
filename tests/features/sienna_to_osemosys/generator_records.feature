@@ -50,7 +50,7 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/AvailabilityFactor.csv" states the values:
       | REGION | TECHNOLOGY    | YEAR | VALUE |
       | R1     | R1_gas_supply | 2020 | 0.9   |
-    And the file "outputs/model/csv/CapacityFactor.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" holds no row
 
   Scenario: the emission rates and the build cost of such a technology come back
     A record of a fuel technology states what it emits for each megawatt hour of its fuel,
@@ -148,7 +148,7 @@ Feature: sienna-to-osemosys-csv turns each generator record into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/OperationalLife.csv" states the values:
       | REGION | TECHNOLOGY    | VALUE |
       | R1     | R1_gas_supply | 35    |
-    And the file "outputs/model/csv/CapacityFactor.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" holds no row
     And the log does not contain "state no capacity"
 
   Scenario: a record that a model may build and that states no megawatts still gives a technology
