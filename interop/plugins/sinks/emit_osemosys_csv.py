@@ -43,6 +43,10 @@ _SECOND_REGION_WARNING = (
     "%d parameter(s) key by two regions, which otoole reads as one index of one set, so the "
     "written model states the default of each one at every key and leaves its rows out: %s"
 )
+_INHERITED_DEFAULT_WARNING = (
+    "%d parameter(s) take their default from another parameter, which the OSeMOSYS model file "
+    "states itself, so the written model declares none of them: %s"
+)
 _CLASHED_WARNING = (
     "%d extension table(s) take the name of a canonical table that the written model already "
     "writes a file of, so each one is left out: %s"
@@ -94,6 +98,7 @@ class EmitOsemosysCsv(Sink):
         _warn_left_out_parameters(model.left_out)
         _warn_clashed_extensions(model.clashed)
         _warn_second_region_rows(model.second_region)
+        _warn_inherited_defaults(model.inherited_default)
 
     def _write_csv_file(self, csv_dir: Path, written: OtooleFile) -> None:
         with self._fs.open_write(csv_dir / f"{written.stem}{CSV_SUFFIX}") as stream:
@@ -115,6 +120,15 @@ def _warn_second_region_rows(second_region: dict[str, int]) -> None:
         return
     labels = [f"{name} ({rows} row(s))" for name, rows in sorted(second_region.items())]
     log.warning(_SECOND_REGION_WARNING, len(labels), name_a_few(labels))
+
+
+def _warn_inherited_defaults(inherited_default: dict[str, int]) -> None:
+    """otoole writes one default for each parameter that it writes, and GNU MathProg refuses a
+    second default for a parameter that its model file already defaults."""
+    if not inherited_default:
+        return
+    labels = [f"{name} ({rows} row(s))" for name, rows in sorted(inherited_default.items())]
+    log.warning(_INHERITED_DEFAULT_WARNING, len(labels), name_a_few(labels))
 
 
 def _warn_left_out_parameters(left_out: dict[str, str]) -> None:
