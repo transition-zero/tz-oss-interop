@@ -142,8 +142,9 @@ one rule, the evidence for it, and the size of the fix in the code of this leg.
 ### A name that holds a slash
 
 The leg names the charging technology of a storage `<storage>/charge`, and its discharging
-technology `<storage>/discharge`. It names a mode that travels as a record of its own
-`<name>/mode<mode>`. It names an invented timeslice `<season>/<daytype>/<bracket>`.
+technology `<storage>/discharge`. It names an invented timeslice `<season>/<daytype>/<bracket>`.
+A round trip holds a third such name: the `osemosys-csv-to-sienna` leg names a mode that travels
+as a record of its own `<name>/mode<mode>`, and this leg writes that name back.
 
 GNU MathProg ends a name at a `/`. It reads `AD3/charge` as the name `AD3`, and then it stops:
 
