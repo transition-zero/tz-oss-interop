@@ -113,6 +113,9 @@ class CanonicalSchema(BaseModel):
         return self.sets[set_name].osemosys_name
 
     def find_set_name(self, osemosys_name: str) -> str | None:
+        """`_REGION` is the region set under the second name that a route between two needs."""
+        if osemosys_name == OSEMOSYS_SECOND_REGION:
+            return REGION
         found = (name for name, entry in self.sets.items() if entry.osemosys_name == osemosys_name)
         return next(found, None)
 

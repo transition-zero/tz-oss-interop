@@ -267,9 +267,9 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     parameter table names one and the written model declares none of the three sets.
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/SEASON.csv" does not exist
-    And the file "outputs/model/csv/DAYTYPE.csv" does not exist
-    And the file "outputs/model/csv/DAILYTIMEBRACKET.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" holds no row
 
   Scenario: the YEAR set holds the years that the sidecar names
     The leg writes a dispatch model over the years that the `ByYear` fields of the sidecar name.

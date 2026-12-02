@@ -150,7 +150,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the file "decisions.md" contains "DAM"
     And the log contains "1 reservoir(s) state a level that is not energy"
 
@@ -162,7 +162,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the log contains "1 reservoir(s) feed no HydroTurbine that reached a technology"
 
   Scenario: a reservoir that holds no energy is left out
@@ -173,7 +173,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the log contains "1 reservoir(s) hold no energy"
 
   Scenario: a reservoir whose turbines sit in more than one region is left out
@@ -188,7 +188,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_H"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/STORAGE.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the log contains "1 reservoir(s) feed turbines of more than one region"
 
   Scenario: the inflow technology builds nothing above the inflow that the reservoir states

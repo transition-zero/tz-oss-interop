@@ -182,7 +182,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the Line "AC" states power_units NATURAL_UNITS
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/TECHNOLOGY.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" holds no row
     And the file "decisions.md" contains "power_units is NATURAL_UNITS"
     And the log contains "state a power basis this reader does not read"
 
@@ -193,7 +193,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the system contains an HVDC line "DC" from "R1/transmission" to "R2/transmission" with p_nom 100 efficiency 1
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/TECHNOLOGY.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" holds no row
     And the file "decisions.md" contains "keys a technology by one region"
     And the log contains "join two regions"
 
@@ -203,7 +203,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 0 efficiency 1
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the file "outputs/model/csv/TECHNOLOGY.csv" does not exist
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" holds no row
     And the file "decisions.md" contains "carries no power either way"
     And the log contains "carry no power"
 

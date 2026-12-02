@@ -364,13 +364,32 @@ def _build_sums_by_column(path: Path, column: str) -> dict[str, float]:
     )
 )
 def assert_otoole_config_parameter(path: str, name: str, indices: str, expected: float) -> None:
-    entry = _read_config_entry(Path(path), name)
-    assert entry[_CONFIG_TYPE_KEY] == _PARAM_TYPE, f"expected {name} to be a {_PARAM_TYPE}"
-    assert entry[_CONFIG_INDICES_KEY] == indices.split(), f"expected {name} indexed by {indices}"
-    assert entry[_CONFIG_DTYPE_KEY] == _FLOAT_DTYPE, f"expected {name} to be a {_FLOAT_DTYPE}"
+    entry = _read_declared_parameter(Path(path), name, indices)
     assert entry[_CONFIG_DEFAULT_KEY] == expected, (
         f"expected the default of {name} to be {expected}"
     )
+
+
+@then(
+    parsers.parse(
+        'the otoole config "{path}" declares the parameter "{name}" '
+        'indexed by "{indices}" with no default'
+    )
+)
+def assert_otoole_config_parameter_without_default(path: str, name: str, indices: str) -> None:
+    """A parameter that the OSeMOSYS model file already defaults takes no default here."""
+    entry = _read_declared_parameter(Path(path), name, indices)
+    assert _CONFIG_DEFAULT_KEY not in entry, (
+        f"expected no default of {name}, got {entry[_CONFIG_DEFAULT_KEY]}"
+    )
+
+
+def _read_declared_parameter(path: Path, name: str, indices: str) -> dict[str, object]:
+    entry = _read_config_entry(path, name)
+    assert entry[_CONFIG_TYPE_KEY] == _PARAM_TYPE, f"expected {name} to be a {_PARAM_TYPE}"
+    assert entry[_CONFIG_INDICES_KEY] == indices.split(), f"expected {name} indexed by {indices}"
+    assert entry[_CONFIG_DTYPE_KEY] == _FLOAT_DTYPE, f"expected {name} to be a {_FLOAT_DTYPE}"
+    return entry
 
 
 @then(parsers.parse('the otoole config "{path}" declares {count:d} parameters'))
@@ -435,27 +454,29 @@ def _assert_table_matches(name: str, actual_path: Path, expected_path: Path) -> 
         f"{name} holds the columns {actual.columns}, not {expected.columns}"
     )
     if name == str(_DEFAULTS_TABLE):
+        actual = _build_resolved_defaults(actual)
         expected = _build_resolved_defaults(expected)
     assert sorted(actual.rows()) == sorted(expected.rows()), (
         f"{name} holds the rows {actual.rows()}, not {expected.rows()}"
     )
 
 
-def _build_resolved_defaults(expected: pl.DataFrame) -> pl.DataFrame:
-    """The defaults table of the first stage, as a reader of the written model states it.
+def _build_resolved_defaults(table: pl.DataFrame) -> pl.DataFrame:
+    """One defaults table, with the number of each default that another parameter states.
 
-    The canonical schema lets a parameter take its default from another parameter, and an
-    otoole config states one number for a default, so the written model holds the number of
-    the named parameter and names no parameter.
+    The canonical schema lets a parameter take its default from another parameter. A config
+    that states a number for such a parameter gives the number, and a config that states none
+    leaves the schema to name the parameter again, so the two stages state one default two
+    ways. Both resolve to the same number here.
     """
-    rows = expected.to_dicts()
+    rows = table.to_dicts()
     numbers = {row[_PARAMETER_COLUMN]: row[_DEFAULT_COLUMN] for row in rows}
     for row in rows:
         source = row[_DEFAULT_FROM_COLUMN]
         if row[_DEFAULT_COLUMN] is None and source in numbers:
             row[_DEFAULT_COLUMN] = numbers[source]
             row[_DEFAULT_FROM_COLUMN] = None
-    return pl.DataFrame(rows, schema=expected.schema)
+    return pl.DataFrame(rows, schema=table.schema)
 
 
 def _read_config_entry(path: Path, name: str) -> dict[str, object]:

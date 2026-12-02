@@ -159,7 +159,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
     Given the system has a conversion extension record "R1/R2/electricity" with "bus0" set to "R1/electricity"
     And the system has a conversion extension record "R1/R2/electricity" with "bus1" set to "R2/electricity"
     And the system has a conversion extension record "R1/R2/electricity" with "active" set to {"2020": true}
-    When I write the Sienna system out as an otoole model in "outputs/model"
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 1 rows
     And the otoole CSV file "outputs/model/csv/TradeRoute.csv" has 1 rows

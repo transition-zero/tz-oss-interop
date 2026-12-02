@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from typing import Annotated, NamedTuple
 
@@ -21,6 +23,8 @@ _DEFAULT_KEY = "default"
 _SHORT_NAME_KEY = "short_name"
 # The longest table name that otoole takes without a `short_name`.
 MAX_NAME_LENGTH = 31
+# What a word of a table name looks like, where a capital letter opens each word.
+_WORD_PATTERN = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
 # A table name becomes a file name in the staging directory, so it must not leave it.
 _UNSAFE_NAME_PARTS = ("/", "\\", "..")
 
@@ -106,27 +110,49 @@ def build_short_names(names: Sequence[str]) -> dict[str, str]:
     """The short name of each name that is too long for otoole, where no two names share one.
 
     otoole refuses a configuration that names a table in more than `MAX_NAME_LENGTH`
-    characters and states no `short_name`, and it shortens such a name to its first
-    `MAX_NAME_LENGTH` characters itself.
+    characters and states no `short_name`, and it refuses a name that holds a digit. A short
+    name is built of whole words instead: the last word of the name, after as many of its
+    first words as fit. Two names of one family differ in their last words, such as
+    `LowerLimit` against `UpperLimit`, so a name that another name takes keeps one more word
+    of its end.
     """
     taken = {name for name in names if len(name) <= MAX_NAME_LENGTH}
-    short_names: dict[str, str] = {}
-    for name in names:
-        if len(name) <= MAX_NAME_LENGTH:
-            continue
-        short_names[name] = _choose_free_short_name(name[:MAX_NAME_LENGTH], taken)
-        taken.add(short_names[name])
+    endings = {name: 1 for name in sorted(names) if len(name) > MAX_NAME_LENGTH}
+    short_names = _build_names_by_ending(endings)
+    for _ in range(MAX_NAME_LENGTH):
+        clashing = _list_clashing(short_names, taken)
+        if not clashing:
+            return short_names
+        for name in clashing:
+            endings[name] += 1
+        short_names = _build_names_by_ending(endings)
     return short_names
 
 
-def _choose_free_short_name(wanted: str, taken: set[str]) -> str:
-    """The wanted name, or that name with its last characters given to a number."""
-    if wanted not in taken:
-        return wanted
-    number = 2
-    while f"{wanted[: MAX_NAME_LENGTH - len(str(number))]}{number}" in taken:
-        number += 1
-    return f"{wanted[: MAX_NAME_LENGTH - len(str(number))]}{number}"
+def _build_names_by_ending(endings: Mapping[str, int]) -> dict[str, str]:
+    return {name: _build_short_name(_list_words(name), ending) for name, ending in endings.items()}
+
+
+def _list_clashing(short_names: Mapping[str, str], taken: set[str]) -> list[str]:
+    """Each name whose short name another short name or another table name already holds."""
+    counted = Counter(short_names.values())
+    return [name for name, short in short_names.items() if counted[short] > 1 or short in taken]
+
+
+def _list_words(name: str) -> list[str]:
+    """The words of a name that joins each word to the next with a capital letter."""
+    return _WORD_PATTERN.findall(name) or [name]
+
+
+def _build_short_name(words: Sequence[str], ending: int) -> str:
+    """The last `ending` words of the name, after as many of its first words as fit."""
+    tail = "".join(words[max(len(words) - ending, 1) :])
+    head = ""
+    for word in words[: max(len(words) - ending, 1)]:
+        if len(head) + len(word) + len(tail) > MAX_NAME_LENGTH:
+            break
+        head += word
+    return f"{head}{tail}"[:MAX_NAME_LENGTH]
 
 
 def _build_entry_order(entry: OtooleTableEntry) -> tuple[bool, str]:
