@@ -119,6 +119,21 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | WIND       | 4         | 2020 | 0.4   |
     And the file "decisions.md" contains "CapacityFactor"
 
+  Scenario: a generator whose series reaches its whole fleet in one hour states every hour
+    GNU MathProg refuses a parameter that states some keys of a group and not others, so a
+    generator that writes one share writes one for each timeslice, and the hour that reaches
+    its whole fleet states 1.
+    Given the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 100 rating 100 active_power 0 marginal_cost 0 prime_mover "WT"
+    And the RenewableDispatch "WIND" has a max_active_power series 1 1 0.5 1
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
+      | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
+      | R1     | WIND       | 1         | 2020 | 1     |
+      | R1     | WIND       | 2         | 2020 | 1     |
+      | R1     | WIND       | 3         | 2020 | 0.5   |
+      | R1     | WIND       | 4         | 2020 | 1     |
+
   Scenario: a generator that can use its whole fleet in every hour gets no capacity factor
     `CapacityFactor` defaults to 1, so a generator whose output limit is its whole base power
     and which states no series needs no row at all.

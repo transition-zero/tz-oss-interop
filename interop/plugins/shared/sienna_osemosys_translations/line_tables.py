@@ -155,8 +155,10 @@ def _build_shares(
 ) -> pl.DataFrame:
     """One row for each line and each timeslice whose hour the companion parquet states.
 
-    A share of the whole capacity is what the default of the parameter holds, so the frame
-    drops it before it collects, and the series of every line never lands in memory at once.
+    A share of the whole capacity is what the default of the parameter holds, so a line whose
+    every share is the whole capacity writes no row at all, and the series of every line never
+    lands in memory at once. A line that writes a row writes one for each timeslice, because
+    GNU MathProg refuses a parameter that states some keys of a group and not others.
     """
     if stated is None:
         return pl.DataFrame(schema=_SHARES_SCHEMA)
@@ -171,7 +173,7 @@ def _build_shares(
             pl.col(TIMESLICE),
             pl.col(StagedTimeSeriesCol.VALUE).alias(SHARE),
         )
-        .filter(pl.col(SHARE) != WHOLE_SHARE)
+        .filter((pl.col(SHARE) != WHOLE_SHARE).any().over(REGION, TECHNOLOGY))
         .collect()
     )
 

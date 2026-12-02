@@ -267,15 +267,17 @@ def _build_shares(sources: GeneratorSources, hours: pl.DataFrame) -> pl.DataFram
     A share is megawatts over the fleet of the technology, so a technology that a model must
     build first has no share and `AvailabilityFactor` alone bounds what it can make.
 
-    A share of the whole fleet is what the default of the parameter holds, so the frame drops
-    it before it collects: a flat fleet of 10,000 technologies over 8,760 hours would
-    otherwise hold 87,600,000 rows that no row of the written model comes from.
+    A share of the whole fleet is what the default of the parameter holds, so a technology
+    whose every share is the whole fleet writes no row at all: a flat fleet of 10,000
+    technologies over 8,760 hours would otherwise hold 87,600,000 rows that no row of the
+    written model comes from. A technology that writes a row writes one for each timeslice,
+    because GNU MathProg refuses a parameter that states some keys of a group and not others.
     """
     fleets = _list_fleets(sources)
     shaped = pl.concat([_build_shaped(fleets, hours), _build_flat(fleets, hours)])
     return (
         shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE)
-        .filter(pl.col(SHARE) != WHOLE_SHARE)
+        .filter((pl.col(SHARE) != WHOLE_SHARE).any().over(REGION, TECHNOLOGY))
         .collect()
     )
 

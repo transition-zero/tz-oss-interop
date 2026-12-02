@@ -133,14 +133,19 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
 
   Scenario: the p_max_pu series of the record becomes the CapacityFactor of each timeslice
     The companion parquet of the line record states the share of its capacity that the line
-    may use in each hour, and OSeMOSYS states that share for each timeslice.
+    may use in each hour, and OSeMOSYS states that share for each timeslice. GNU MathProg
+    refuses a parameter that states some keys of a group and not others, so a line that states
+    a share below its whole capacity in one hour states one in every hour.
     Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 100 efficiency 1
     And the HVDC line "DC" has a p_max_pu series 1 1 0.5 1
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
       | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
+      | R1     | DC         | 1         | 2020 | 1     |
+      | R1     | DC         | 2         | 2020 | 1     |
       | R1     | DC         | 3         | 2020 | 0.5   |
+      | R1     | DC         | 4         | 2020 | 1     |
     And the file "decisions.md" contains "CapacityFactor"
 
   Scenario: a line whose companion parquet states no hour of the calendar keeps its rating
