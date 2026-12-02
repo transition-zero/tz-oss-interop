@@ -79,6 +79,9 @@ class OtooleModel(NamedTuple):
 
     `second_region` names each parameter that keys by a second region, with the number of rows
     that it leaves out.
+
+    `inherited_default` names each parameter whose default the OSeMOSYS model file states, with
+    the number of rows that it leaves out.
     """
 
     files: list[OtooleFile]
@@ -86,6 +89,7 @@ class OtooleModel(NamedTuple):
     left_out: dict[str, str]
     clashed: dict[str, str]
     second_region: dict[str, int]
+    inherited_default: dict[str, int]
 
 
 def build_schema_origins() -> frozenset[str]:
@@ -99,14 +103,15 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     defaults = _build_table_defaults(held)
     parameters = held[TableKind.PARAMETER]
     sets = held[TableKind.SET]
-    taken = _build_taken_stems(schema, sets, parameters, origins)
+    written = _list_written_parameters(schema, origins)
+    taken = _build_taken_stems(schema, sets, written)
     own = _build_own_extensions(held[TableKind.EXTENSION], taken)
-    declared = _list_declared_sets(schema, origins) | _list_extension_sets(schema, own.tables)
+    declared = _list_declared_sets(schema, written) | _list_extension_sets(schema, own.tables)
     wants_second_region = origins != CORE_ORIGINS
     files = [
         *_build_set_files(schema, sets, declared),
         *_build_second_region_files(sets, wants_second_region),
-        *_build_parameter_files(schema, defaults, parameters, origins, wants_second_region),
+        *_build_parameter_files(schema, defaults, parameters, written, wants_second_region),
         *_build_extension_files(schema, defaults, own.tables),
     ]
     units = _build_units(held)
@@ -115,8 +120,40 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
         units,
         _build_left_out(schema, parameters, origins),
         own.clashed,
-        _build_second_region_rows(schema, parameters, origins, wants_second_region),
+        _build_second_region_rows(schema, parameters, written, wants_second_region),
+        _build_inherited_default_rows(schema, parameters, origins),
     )
+
+
+def _list_written_parameters(schema: CanonicalSchema, origins: frozenset[str]) -> list[str]:
+    """Each parameter of the asked set that the written model can declare.
+
+    A parameter whose default the OSeMOSYS model file states is not one of them in a run that
+    asks for the core parameter set alone. otoole writes one default into the datafile for
+    every parameter that it writes, and GNU MathProg refuses a datafile that states a second
+    default for such a parameter. The model file states the same default anyway, so a reader
+    of the written model reads what the canonical table holds.
+    """
+    return [
+        name
+        for name, entry in schema.parameters.items()
+        if entry.origin in origins and (entry.default_from is None or origins != CORE_ORIGINS)
+    ]
+
+
+def _build_inherited_default_rows(
+    schema: CanonicalSchema, parameters: dict[str, pl.LazyFrame], origins: frozenset[str]
+) -> dict[str, int]:
+    """The rows that a parameter of an inherited default leaves out, by the name of it."""
+    if origins != CORE_ORIGINS:
+        return {}
+    counted = {}
+    for name, table in parameters.items():
+        entry = schema.parameters[name]
+        if entry.origin not in origins or entry.default_from is None:
+            continue
+        counted[entry.osemosys_name] = table.select(pl.len()).collect().item()
+    return counted
 
 
 def _build_second_region_files(
@@ -144,7 +181,7 @@ def _build_second_region_files(
 def _build_second_region_rows(
     schema: CanonicalSchema,
     parameters: dict[str, pl.LazyFrame],
-    origins: frozenset[str],
+    written: Sequence[str],
     wants_second_region: bool,
 ) -> dict[str, int]:
     """The rows that a parameter of two regions leaves out, by the name of that parameter."""
@@ -153,7 +190,7 @@ def _build_second_region_rows(
     counted = {}
     for name, table in parameters.items():
         entry = schema.parameters[name]
-        if not _is_written_parameter(schema, name, origins) or not _has_second_region(entry):
+        if name not in written or not _has_second_region(entry):
             continue
         height = table.select(pl.len()).collect().item()
         if height:
@@ -214,10 +251,7 @@ def _build_clash_key(stem: str) -> str:
 
 
 def _build_taken_stems(
-    schema: CanonicalSchema,
-    sets: dict[str, pl.LazyFrame],
-    parameters: dict[str, pl.LazyFrame],
-    origins: frozenset[str],
+    schema: CanonicalSchema, sets: dict[str, pl.LazyFrame], written: Sequence[str]
 ) -> dict[str, str]:
     """The name of each file that a canonical table can write, and what writes it.
 
@@ -229,8 +263,7 @@ def _build_taken_stems(
     set_stems = {_build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER for name in sets}
     parameter_stems = {
         _build_clash_key(schema.parameters[name].osemosys_name): _PARAMETER_HOLDER
-        for name in schema.parameters
-        if _is_written_parameter(schema, name, origins)
+        for name in written
     }
     return {**set_stems, **parameter_stems}
 
@@ -288,13 +321,12 @@ def _build_empty_set_table() -> pl.LazyFrame:
     return pl.LazyFrame(schema={VALUE_COL: pl.Utf8})
 
 
-def _list_declared_sets(schema: CanonicalSchema, origins: frozenset[str]) -> frozenset[str]:
-    """Each set that a parameter the run asks for keys by, whether this model fills it or not."""
+def _list_declared_sets(schema: CanonicalSchema, written: Sequence[str]) -> frozenset[str]:
+    """Each set that a parameter the model declares keys by, whether this model fills it or not."""
     return frozenset(
-        entry.get_column_set(column)
-        for name, entry in schema.parameters.items()
-        if _is_written_parameter(schema, name, origins)
-        for column in entry.column_names
+        schema.parameters[name].get_column_set(column)
+        for name in written
+        for column in schema.parameters[name].column_names
     )
 
 
@@ -326,7 +358,7 @@ def _build_parameter_files(
     schema: CanonicalSchema,
     defaults: TableDefaults,
     parameters: dict[str, pl.LazyFrame],
-    origins: frozenset[str],
+    written: Sequence[str],
     wants_second_region: bool,
 ) -> list[OtooleFile]:
     """One file for each parameter of the asked set, and not only the ones that hold a row.
@@ -337,8 +369,7 @@ def _build_parameter_files(
     """
     return [
         _build_parameter_file(schema, defaults, name, parameters.get(name), wants_second_region)
-        for name in schema.parameters
-        if _is_written_parameter(schema, name, origins)
+        for name in written
     ]
 
 
@@ -368,7 +399,7 @@ def _build_parameter_file(
         stem,
         OtooleEntryType.PARAM,
         columns,
-        _choose_default(parameter, defaults, name),
+        defaults.parameters.get(name),
     )
     return OtooleFile(stem, rows.select([*columns, RAW_VALUE_COL]), entry)
 
@@ -378,20 +409,6 @@ def _list_otoole_columns(parameter: CanonicalParameter, wants_second_region: boo
     if wants_second_region:
         return list(parameter.osemosys_columns)
     return [name for name in parameter.osemosys_columns if name != OSEMOSYS_SECOND_REGION]
-
-
-def _choose_default(
-    parameter: CanonicalParameter, defaults: TableDefaults, name: str
-) -> float | None:
-    """The default of one parameter in the written configuration, or none to state.
-
-    A parameter whose canonical default comes from another parameter takes that default from
-    the OSeMOSYS model file, which states it as an expression. GNU MathProg refuses a datafile
-    that states a default for such a parameter, so the configuration states none.
-    """
-    if parameter.default_from is not None:
-        return None
-    return defaults.parameters.get(name)
 
 
 def _build_empty_table(parameter: CanonicalParameter) -> pl.LazyFrame:
