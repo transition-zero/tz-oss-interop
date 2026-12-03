@@ -27,8 +27,14 @@ from interop.plugins.shared.sienna_osemosys_translations.calendar import (
     Timeslice,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    DAY_TYPE_FIELD,
+    DAYS_FIELD,
+    HOURS_FIELD,
     MEMBERSHIP_FLAG,
     NAME_SEPARATOR,
+    RECORD_KIND,
+    SEASON_FIELD,
+    WEIGHT_FIELD,
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     ParameterRows,
@@ -49,9 +55,6 @@ TIMESLICE_IN_SEASON = "timeslice_in_season"
 TIMESLICE_IN_DAY_TYPE = "timeslice_in_day_type"
 TIMESLICE_IN_DAILY_TIME_BRACKET = "timeslice_in_daily_time_bracket"
 
-_RECORD_KIND = "representative_period"
-_WEIGHT_FIELD = "weight"
-_DAYS_FIELD = "days_in_day_type"
 _YEAR_SPLIT_DERIVATION = "the weight of the representative period / the 8760 hours of a year"
 _DAY_SPLIT_DERIVATION = (
     "the weight of the representative period / the 8760 hours of a year, because one timeslice "
@@ -96,7 +99,7 @@ def _build_year_split_event(timeslice: Timeslice) -> TranslationEvent:
     destination = build_osemosys_parameter(YEAR_SPLIT, timeslice.name, timeslice.year_split)
     if timeslice.record is None:
         return build_defaulted([destination], _INVENTED_YEAR_SPLIT_NOTE)
-    source = build_sienna_source(_RECORD_KIND, timeslice.record, _WEIGHT_FIELD, timeslice.weight)
+    source = build_sienna_source(RECORD_KIND, timeslice.record, WEIGHT_FIELD, timeslice.weight)
     return build_derived([source], [destination], _YEAR_SPLIT_DERIVATION)
 
 
@@ -117,8 +120,8 @@ def _build_day_split_event(
     """The event names the record that states the weight behind the length of the bracket."""
     if bracket.record is None or bracket.weight is None:
         return build_defaulted([destination], bracket.note)
-    source = build_sienna_source(_RECORD_KIND, bracket.record, _WEIGHT_FIELD, bracket.weight)
-    return build_derived([source], [destination], _DAY_SPLIT_DERIVATION, bracket.note)
+    source = build_sienna_source(RECORD_KIND, bracket.record, WEIGHT_FIELD, bracket.weight)
+    return build_derived([source], [destination], _DAY_SPLIT_DERIVATION)
 
 
 def _list_day_split_rows(
@@ -158,7 +161,7 @@ def _build_days_event(days: DayTypeDays) -> TranslationEvent:
     destination = build_osemosys_parameter(DAYS_IN_DAY_TYPE, name, days.days)
     if days.record is None:
         return build_defaulted([destination], _INVENTED_DAYS_NOTE)
-    source = build_sienna_source(_RECORD_KIND, days.record, _DAYS_FIELD, days.days)
+    source = build_sienna_source(RECORD_KIND, days.record, DAYS_FIELD, days.days)
     return build_derived([source], [destination], _DAYS_DERIVATION)
 
 
@@ -206,7 +209,7 @@ _MEMBERSHIPS = (
         TIMESLICE_IN_SEASON,
         SEASON,
         lambda timeslice: timeslice.season,
-        "season",
+        SEASON_FIELD,
         "the season of the representative period that holds the hour",
         _build_member_value,
     ),
@@ -214,7 +217,7 @@ _MEMBERSHIPS = (
         TIMESLICE_IN_DAY_TYPE,
         DAY_TYPE,
         lambda timeslice: timeslice.day_type,
-        "day_type",
+        DAY_TYPE_FIELD,
         "the day type of the representative period that holds the hour",
         _build_member_value,
     ),
@@ -222,7 +225,7 @@ _MEMBERSHIPS = (
         TIMESLICE_IN_DAILY_TIME_BRACKET,
         DAILY_TIME_BRACKET,
         lambda timeslice: timeslice.bracket,
-        "hours",
+        HOURS_FIELD,
         "the hour of the representative period, as one timeslice covers one hour",
         _build_hours_value,
     ),
@@ -263,7 +266,7 @@ def _build_membership_event(
         return build_defaulted([destination], note)
     record = _require_record(origin)
     value = membership.build_source_value(member, origin)
-    source = build_sienna_source(_RECORD_KIND, record, membership.field, value)
+    source = build_sienna_source(RECORD_KIND, record, membership.field, value)
     return build_derived([source], [destination], membership.derivation)
 
 

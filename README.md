@@ -203,7 +203,7 @@ Four facts about a translation are known and measured:
 - **A written OSeMOSYS model dispatches its storage.** OSeMOSYS tracks the level of a storage by
   the season, the day type and the daily time bracket, and it bounds the flow of a storage by
   `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose defaults are both 0. The leg writes
-  both rates for every storage. It takes the season, the day type and the daily time bracket of
+  both rates for every storage that can charge and discharge. It takes the season, the day type and the daily time bracket of
   each timeslice from the representative period records of the system, and where no record
   states them it writes them from the dates of the series. It reports each record that states
   one of the three and not the others, because such a record leaves its timeslice out of every

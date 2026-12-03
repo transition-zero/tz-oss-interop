@@ -29,6 +29,7 @@ from interop.plugins.shared.constants import StagedTimeSeriesCol
 from interop.plugins.shared.osemosys_canonical.constants import TIMESLICE
 from interop.plugins.shared.sienna_osemosys_translations.calendar import Calendar, Timeslice
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    RECORD_KIND,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
@@ -40,7 +41,6 @@ from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
-_RECORD_KIND = "representative_period"
 _TIMESTAMP_FIELD = "first_timestamp"
 _OFF_THE_SERIES_NOTE = (
     "no snapshot of the series states the hour that the timeslice {timeslice} covers, so the "
@@ -83,7 +83,7 @@ def _report_hours_off_the_series(
         return
     for timeslice in missing:
         source = build_sienna_source(
-            _RECORD_KIND,
+            RECORD_KIND,
             timeslice.record or timeslice.name,
             _TIMESTAMP_FIELD,
             _build_hour(timeslice),

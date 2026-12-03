@@ -27,6 +27,15 @@ MEMBERSHIP_FLAG = 1.0
 # The one year of a model whose sidecar names no year and whose series states no timestamp.
 UNDATED_YEAR = 1
 
+# The kind that the sidecar holds a representative period record under.
+RECORD_KIND = "representative_period"
+# The fields of a representative period record that an event names.
+WEIGHT_FIELD = "weight"
+DAYS_FIELD = "days_in_day_type"
+SEASON_FIELD = "season"
+DAY_TYPE_FIELD = "day_type"
+HOURS_FIELD = "hours"
+
 # The activity of one unit of capacity over one year, which a rate in megawatts passes through
 # because every rate parameter of OSeMOSYS bounds an activity.
 CAPACITY_TO_ACTIVITY = HOURS_PER_YEAR

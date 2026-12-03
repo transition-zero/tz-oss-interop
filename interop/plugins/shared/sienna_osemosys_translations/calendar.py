@@ -32,8 +32,13 @@ from interop.plugins.shared.osemosys_canonical.constants import DAY_TYPE, SEASON
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.osemosys_sienna_constants import DAYS_IN_DAY_TYPE
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    DAY_TYPE_FIELD,
+    DAYS_FIELD,
     MEMBER_NAME_SEPARATOR,
+    RECORD_KIND,
+    SEASON_FIELD,
     SIENNA_TO_OSEMOSYS_PIPELINE,
+    WEIGHT_FIELD,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_defaulted,
@@ -48,16 +53,11 @@ from interop.ports.outbound.reporting import SourceField
 
 log = logging.getLogger(__name__)
 
-_RECORD_KIND = "representative_period"
 _HOURS_FIELD = "hours"
-_WEIGHT_FIELD = "weight"
 _TIMESTAMP_FIELD = "first_timestamp"
-_DAYS_FIELD = "days_in_day_type"
-_SEASON_FIELD = "season"
-_DAY_TYPE_FIELD = "day_type"
-# A member of SEASON or of DAYTYPE reaches the model file as a number, because the file writes
-# `ls-1`, and `int` refuses a string of more than 4300 digits.
-_WHOLE_NUMBER = re.compile(r"[0-9]{1,4300}")
+# A member of SEASON or of DAYTYPE reaches the model file as a double, because the file writes
+# `ls-1`, and no double holds a number of more than 308 digits.
+_WHOLE_NUMBER = re.compile(r"[0-9]{1,308}")
 
 _UNUSABLE_REASON = (
     "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
@@ -110,11 +110,12 @@ _WINDOW_WARNING = (
 _WINDOW_TOLERANCE_HOURS = 1e-6
 _MEMBER_DERIVATION = "the {field} of the representative period, as the record states it"
 _UNREADABLE_MEMBER_NOTE = (
-    "the {field} of the representative period is {value}, which is no whole number. A member of "
-    "this set holds digits alone, because the written model holds a member of letters, digits "
-    "and underscores alone and a decimal point reaches it as an underscore. The OSeMOSYS model "
-    "file subtracts 1 from a season and takes the lowest day type, so a model that holds a "
-    "storage and this member does not generate"
+    "the {field} of the representative period is {value}, which is no whole number that a "
+    "double holds. A member of this set holds digits alone and states no more than 308 of "
+    "them, because the written model holds a member of letters, digits and underscores alone, "
+    "a decimal point reaches it as an underscore, and GNU MathProg reads such a member as a "
+    "double. The OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, "
+    "so a model that holds a storage and this member does not generate"
 )
 _ALIASED_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, and another record states {held}, "
@@ -180,6 +181,15 @@ _DISAGREEING_DAYS_NOTE = (
 _UNUSABLE_DAYS_WARNING = (
     "%s: %d representative period record(s) state a day count that is no count of days, so "
     "the written model takes the default of DaysInDayType for each: %s"
+)
+_SLOTLESS_DAYS_WARNING = (
+    "%s: %d representative period record(s) state a day count and no season or no day type, so "
+    "the written model holds no DaysInDayType row of that count: %s"
+)
+_SLOTLESS_DAYS_NOTE = (
+    "the representative period states {days} days in the day type and no season or no day "
+    "type, so the leg writes no DaysInDayType row for it and the written model holds the day "
+    "structure that the leg writes instead"
 )
 _ABSENT_DAYS_WARNING = (
     "%s: %d representative period record(s) state more than one day type between them and no "
@@ -294,8 +304,8 @@ class _MemberField(NamedTuple):
 
 
 _MEMBER_FIELDS = (
-    _MemberField(_SEASON_FIELD, SEASON, lambda timeslice: timeslice.season),
-    _MemberField(_DAY_TYPE_FIELD, DAY_TYPE, lambda timeslice: timeslice.day_type),
+    _MemberField(SEASON_FIELD, SEASON, lambda timeslice: timeslice.season),
+    _MemberField(DAY_TYPE_FIELD, DAY_TYPE, lambda timeslice: timeslice.day_type),
 )
 
 
@@ -333,8 +343,8 @@ def report_calendar_faults(
 
     Every check of the calendar reads the one that the leg writes, and not the records,
     because the day structure of the series replaces what a record states. A day structure
-    that the leg writes holds no fault of those four kinds, so such a calendar needs no check
-    of them. The years come from the sidecar either way, so that check always runs.
+    that the leg writes holds no fault of the five kinds below, so such a calendar needs no
+    check of them. The years come from the sidecar either way, so that check always runs.
     """
     _report_broken_years(years, recorder)
     if calendar.is_day_structure_invented:
@@ -390,7 +400,7 @@ def _report_slotless_timeslices(calendar: Calendar, recorder: ScopedRecorder) ->
 def _record_empty_fields(empty: Sequence[tuple[str, str]], recorder: ScopedRecorder) -> None:
     """One event for each record and field that the calendar leaves empty."""
     for record, field in empty:
-        source = build_sienna_source(_RECORD_KIND, record, field, None)
+        source = build_sienna_source(RECORD_KIND, record, field, None)
         recorder.append(build_not_mapped([source], _NO_SLOT_NOTE))
 
 
@@ -581,7 +591,7 @@ def _list_repeated_timeslices(calendar: Calendar) -> list[Timeslice]:
 
 def _build_member_source(member: _Member) -> SourceField:
     """The field of the record that an event names."""
-    return build_sienna_source(_RECORD_KIND, member.record, member.field.name, member.value)
+    return build_sienna_source(RECORD_KIND, member.record, member.field.name, member.value)
 
 
 def _warn_about_members(faulted: Sequence[_Member], warning: str) -> None:
@@ -638,7 +648,7 @@ def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
         return _RecordFault(_HOURS_FIELD, record.hours, _UNUSABLE_REASON.format(hours=record.hours))
     if not math.isfinite(record.weight) or record.weight <= 0:
         return _RecordFault(
-            _WEIGHT_FIELD, record.weight, _UNUSABLE_WEIGHT_REASON.format(weight=record.weight)
+            WEIGHT_FIELD, record.weight, _UNUSABLE_WEIGHT_REASON.format(weight=record.weight)
         )
     if record.first_timestamp.tzinfo is not None:
         return _RecordFault(
@@ -675,7 +685,7 @@ def _report_unusable_records(
     unusable: list[tuple[RepresentativePeriodExtension, _RecordFault]], recorder: ScopedRecorder
 ) -> None:
     for record, fault in unusable:
-        source = build_sienna_source(_RECORD_KIND, record.name, fault.field, fault.value)
+        source = build_sienna_source(RECORD_KIND, record.name, fault.field, fault.value)
         recorder.append(build_not_mapped([source], fault.reason))
     if unusable:
         names = [record.name for record, _ in unusable]
@@ -719,6 +729,7 @@ def _build_day_type_days(
         )
     _report_unusable_days(records, kept, recorder)
     _report_absent_days(records, kept, recorder)
+    _report_slotless_days(records, recorder)
     return tuple(kept.values())
 
 
@@ -754,9 +765,32 @@ def _report_absent_days(
     faulted = [record for record in records if _is_day_count_absent(record, kept)]
     note = _ABSENT_DAYS_NOTE.format(default=_read_days_default())
     for record in faulted:
-        source = build_sienna_source(_RECORD_KIND, record.name, _DAYS_FIELD, None)
+        source = build_sienna_source(RECORD_KIND, record.name, DAYS_FIELD, None)
         recorder.append(build_not_mapped([source], note))
     _warn_about_days(faulted, _ABSENT_DAYS_WARNING)
+
+
+def _report_slotless_days(
+    records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
+) -> None:
+    """Say so where a record states a count of days and no season or no day type.
+
+    `DaysInDayType` keys a season and a day type, so such a count reaches no row, and the
+    written model holds the count of the day structure that the leg writes.
+    """
+    faulted = [record for record in records if _is_day_count_slotless(record)]
+    for record in faulted:
+        note = _SLOTLESS_DAYS_NOTE.format(days=record.days_in_day_type)
+        source = build_sienna_source(RECORD_KIND, record.name, DAYS_FIELD, record.days_in_day_type)
+        recorder.append(build_not_mapped([source], note))
+    _warn_about_days(faulted, _SLOTLESS_DAYS_WARNING)
+
+
+def _is_day_count_slotless(record: RepresentativePeriodExtension) -> bool:
+    """Whether the record states a count of days that keys no season and day type."""
+    if record.days_in_day_type is None:
+        return False
+    return record.season is None or record.day_type is None
 
 
 def _is_day_count_absent(
@@ -797,7 +831,7 @@ def _is_day_count_unusable(
 
 
 def _record_unusable_days(record: RepresentativePeriodExtension, recorder: ScopedRecorder) -> None:
-    source = build_sienna_source(_RECORD_KIND, record.name, _DAYS_FIELD, record.days_in_day_type)
+    source = build_sienna_source(RECORD_KIND, record.name, DAYS_FIELD, record.days_in_day_type)
     note = _UNUSABLE_DAYS_NOTE.format(days=record.days_in_day_type, default=_read_days_default())
     recorder.append(build_not_mapped([source], note))
 
@@ -824,7 +858,7 @@ def _find_record_days(record: RepresentativePeriodExtension) -> DayTypeDays | No
 def _record_disagreeing_days(
     record: RepresentativePeriodExtension, kept: float, recorder: ScopedRecorder
 ) -> None:
-    source = build_sienna_source(_RECORD_KIND, record.name, _DAYS_FIELD, record.days_in_day_type)
+    source = build_sienna_source(RECORD_KIND, record.name, DAYS_FIELD, record.days_in_day_type)
     recorder.append(build_not_mapped([source], _DISAGREEING_DAYS_NOTE.format(kept=kept)))
 
 
