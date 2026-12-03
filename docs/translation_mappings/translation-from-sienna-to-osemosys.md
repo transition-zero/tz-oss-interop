@@ -52,10 +52,13 @@ findings to `validation-report.md`.
 OSeMOSYS states no unserved energy variable, so a region that cannot meet its demand for a fuel
 makes the whole written model infeasible. A Sienna bus is one OSeMOSYS region and one OSeMOSYS
 fuel, so the validator names each bus that a demand sits on and that nothing supplies. A bus is
-supplied when a Sienna generator or a storage sits on it, when a line, a transformer or an HVDC
-line whose two buses balance in one region reaches it, when a `generator` record of the sidecar
-puts its fuel out at it, or when a `conversion` record puts a fuel out at it. A demand is a
-Sienna load on the bus, or a `load` record that names it.
+supplied when a Sienna generator sits on it, when a line or an HVDC line whose two buses balance
+in one region reaches it, when a `generator` record of the sidecar puts its fuel out at it, or
+when a `conversion` record puts a fuel out at it. A demand is a Sienna load on the bus, or a
+`load` record that names it.
+
+A storage is no supply, because it puts out no more energy over a year than it took in, and a
+transformer is no supply either, because the leg writes no technology for one.
 
 Each finding is a WARNING and not a CRITICAL one, so a translate run carries on: the written
 model holds what the system holds, and the user chooses what to add. One warning on the console
@@ -160,6 +163,10 @@ records one event for each rename and writes one warning. A member that GNU Math
 read keeps its name, and a renamed member that takes a name another member holds gets a number
 at its end.
 
+GNU MathProg reads a name of digits alone as a double, so `001` and `1` are two Sienna names and
+one member of the written model. The rename step compares each name as GNU MathProg reads it, so
+one of those two takes a number at its end although both names are legal as they stand.
+
 A round trip meets that rule often: the `osemosys-csv-to-sienna` leg names a Sienna component for
 a mode that travels as a record of its own, `<name>/mode<mode>`, and the rename step writes it
 to the model as `<name>_mode<mode>`.
@@ -189,8 +196,13 @@ end. `TotalTechnologyAnnualActivityLowerLimit` becomes `TotalTechnologyAnnualLow
 GNU MathProg needs a complete data group, so a technology that states a capacity factor must
 state one for every timeslice of the model.
 
-A technology that states any value other than the default writes one row for each timeslice. An
-hour that the source series leaves empty takes the default of the parameter, which is 1.
+A technology that states any value other than the default writes one row for each timeslice.
+
+A series that states an hour for fewer timeslices than the calendar holds would leave the rest at
+the default of 1, which lets the technology run at its whole fleet in them. So the leg keeps the
+timeslices that the series states and writes a share of 0 in every other one, and it records the
+count that the series covered. A series that shares no hour with the calendar therefore reaches a
+share of 0 in every timeslice, and the technology runs nowhere.
 
 ### A parameter that the OSeMOSYS model file defaults is left out
 
@@ -290,10 +302,14 @@ An OSeMOSYS model builds capacity in every year of its horizon. A model that sta
 `TotalAnnualMaxCapacity` row therefore builds as much capacity as the objective wants, and its
 answer is not the dispatch of the fleet that the source model states.
 
-The leg writes `ResidualCapacity` from the rating of each component, and it writes no
-`TotalAnnualMaxCapacity` row. Each test writes one `TotalAnnualMaxCapacity` row for each technology
-and year, equal to the `ResidualCapacity` of that technology, so that the solve holds the fleet of
-the source model.
+The leg writes `ResidualCapacity` from the rating of each component, and it writes
+`TotalAnnualMaxCapacityInvestment` of 0 for each technology and year, so a model builds nothing
+above the fleet that the source model states. The one exception is the producer that the forward
+leg relayed because its own model cannot run it: that record states `p_nom_extendable` true, and
+the written model must build it to meet the demand for its fuel, so it takes no limit.
+
+The leg writes no `TotalAnnualMaxCapacity` row, because the investment limit of 0 already holds
+the fleet.
 
 ### A model with no season carries no storage level
 
@@ -466,6 +482,19 @@ and `decisions.md` records the count that it gained.
 | `STORAGE` (`storage`) | `sienna_to_osemosys_relate_components` | The `storage` column of each parameter table |
 | `EMISSION` (`pollutant`) | `sienna_to_osemosys_relate_components` | The `pollutant` column of each parameter table |
 | `REGIONGROUP` (`region_group`) | `sienna_to_osemosys_relate_components` | The `region_group` column of each parameter table |
+
+#### One key of a parameter holds one value
+
+A set of the written model is flat, so two Sienna components of one name reach one member of
+it: a generator and a line of one name both reach the `TECHNOLOGY` set. Each component group
+writes its own rows, and no group sees the row that another group wrote for the same key, so
+the two would write two rows of one key. GNU MathProg refuses a datafile that gives one key two
+values, so the model would not load at all.
+
+One step, `sienna_to_osemosys_drop_repeated_keys`, runs over the finished parameter tables after
+every group. It keeps the first row of each key, and it records one `NOT_MAPPED` event and one
+warning for each row that it drops. `report_unheld` names the shared member of the set beside
+it, so `decisions.md` holds both the clash and each value that it cost.
 
 #### A bus → one region and one fuel
 
@@ -865,7 +894,7 @@ already divides by the electricity output ratio, so the leg writes each one as i
 
 | Parameter | Value | Source |
 | --- | --- | --- |
-| `VariableCost` (`variable_operation_cost`) | The cost of one MWh at the held mode, in $/MWh, in each year of the model | `own_marginal_cost` of the record, else the proportional term of `operation_cost.variable_operation_cost` |
+| `VariableCost` (`variable_operation_cost`) | The cost of one MWh at the held mode, in $/MWh, in each year of the model | `own_marginal_cost` of the record, else the proportional term of `operation_cost.variable_operation_cost` plus the proportional term of its `vom_cost` |
 | `VariableCost` | The cost of one MWh at each other mode, in each year | `generator.operating_modes[].variable_cost` |
 | `FixedCost` (`fixed_cost`) | The yearly charge on one MW of capacity, in each year | `generator.fom_charge_per_mw_year` |
 | `CapitalCost` (`capital_cost`) | What one MW of new capacity costs, in each year | `generator.overnight_cost_per_mw` |
@@ -893,6 +922,15 @@ where a model states no row, so a generator that costs 0 to run writes no `Varia
 an emission rate of 0 writes no `EmissionActivityRatio` row. A limit of 0 is still written,
 because `TotalTechnologyAnnualActivityUpperLimit` defaults to -1 and a limit of 0 states that the
 technology may not run.
+
+**A curve that states no dollars for each MWh reaches no cost.** `VariableCost` holds what one
+MWh of the activity costs, and two kinds of curve state something else. A curve whose
+`variable_cost_type` is `FUEL` states how much fuel one MWh burns, such as 10 MMBtu for each MWh,
+and the fuel price that turns it into money is not on the curve. A curve whose `power_units` is
+`COMPONENT_BASE` states dollars for each per unit hour of the base power of the generator. The
+leg writes no cost of such a generator and names it, rather than writing a number that nobody
+meant. The `vom_cost` of a curve is dollars for each MWh, which is what `VariableCost` holds, so
+it joins the proportional term.
 
 **Three of these parameters are not core OSeMOSYS v1.0.1.**
 `TechnologyActivityByModeUpperLimit`, `TechnologyActivityByModeLowerLimit` and
@@ -934,8 +972,9 @@ left out. A record that a model may build and that states no `p_nom` has a fleet
 `CapacityFactor` is megawatts over the fleet of the technology, so a technology of no fleet has
 no share and gets no row. `AvailabilityFactor` alone then bounds what the built capacity makes.
 
-`TotalAnnualMaxCapacity` and `TotalAnnualMaxCapacityInvestment` have no rule yet, so the written
-model builds that capacity without the limit that `generator.p_nom_max` states.
+Such a record is the one technology that takes no `TotalAnnualMaxCapacityInvestment` row, so the
+written model builds what the demand needs. It still holds no limit from `generator.p_nom_max`,
+so the built capacity has no ceiling of its own.
 
 The region and the fuel of such a technology come from the bus of its record, under the same
 rule as the bus group. The record names the bus, so a bus that the bus group placed gives its
@@ -1501,7 +1540,7 @@ ones that a later component group reads.
 | The `status`, the `time_at_status`, the `ramp_limits` and the `time_limits` of a generator | OSeMOSYS states no unit commitment data. |
 | The `available` of a generator | OSeMOSYS states no availability of a technology, so the leg writes the technology of every generator. |
 | The `committable` and the `efficiency` of a `generator` record | Each one is a PyPSA field of the round trip, and OSeMOSYS states the efficiency of a technology as its activity ratios. The leg reads `p_nom_extendable` of a record that holds a producer of a fuel that is not electricity, which states that a model may build that producer; it reads no `portfolio.json`, so the bounds and the prices of new capacity below are what the written model has no home for. |
-| The `fixed`, the `start_up`, the `shut_down` and the `vom_cost` of a generator's `operation_cost` | OSeMOSYS charges a fixed cost on capacity and not on a plant, which `FixedCost` holds, and it states no unit commitment cost. |
+| The `fixed`, the `start_up` and the `shut_down` of a generator's `operation_cost` | OSeMOSYS charges a fixed cost on capacity and not on a plant, which `FixedCost` holds, and it states no unit commitment cost. |
 | The `unit_size_mw`, the `p_nom_min`, the `p_nom_max`, the `discount_rate`, the `technical_life_years`, the `build_year`, the `retirement_year`, the `max_growth`, the `min_growth`, the `max_growth_rate`, the `min_growth_rate`, the `max_growth_floor`, the `capacity_factor_min`, the `production_share_min` and the `production_share_max` of a `generator` record | Each one bounds or prices new capacity, and this epic writes a dispatch model over the years that the sidecar names. OSeMOSYS holds each of them, so a later epic that writes a capacity expansion model can add them: about 100 lines in this leg. |
 | The `marginal_cost_series` of a `generator` record | OSeMOSYS prices a technology by the year and not by the hour. |
 | The `operation_cost` of a storage | OSeMOSYS prices the activity of the charging technology and of the discharging technology as a `VariableCost` of each. A later rung can write both from the charge cost and the discharge cost of the `StorageCost`: about 40 lines in this leg. `decisions.md` records neither cost today. |
@@ -1580,7 +1619,9 @@ which is about 20 lines in each leg and makes the whole technology exact.
 **The split of `CapacityFactor` and `AvailabilityFactor`.** The forward leg multiplied the two
 into one hourly derate. This leg writes the whole derate as `CapacityFactor`, so a model that
 stated both no longer limits the energy of its year with a factor of its own. The hourly limit
-of the written model is the hourly limit of the input model, so the dispatch is the same.
+of the written model is the hourly limit of the input model, and the annual limit that
+`AvailabilityFactor` held is gone, so a technology can make more energy over the year than the
+input model allowed it. A later rung could relay the split through a field of the record.
 
 **A `HydroTurbine` whose reservoir the system does not hold as a component.** The reservoir
 group gives a turbine its energy budget through the `HydroReservoir` that feeds it. A system

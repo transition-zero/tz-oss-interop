@@ -247,7 +247,11 @@ def _read_staged(state: State, table: str, *, wants_share: bool) -> list[dict[st
 
 
 def _build_ends_by_id(state: State, members: pl.DataFrame) -> dict[int, BusEnd]:
-    """The region and the fuel of each Sienna bus, by the id a line names it under."""
+    """The region and the fuel of each Sienna bus, by the id a line names it under.
+
+    Every id that a line names reaches a bus, because the system reader drops a row that
+    refers to no row that it keeps.
+    """
     joined = build_bus_ids(state).join(members, on=SiennaACBusCol.NAME, how="inner")
     return {row[BUS_ID]: BusEnd(row[REGION], row[FUEL]) for row in joined.iter_rows(named=True)}
 

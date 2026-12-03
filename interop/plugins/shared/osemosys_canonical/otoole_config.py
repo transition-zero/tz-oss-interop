@@ -110,11 +110,11 @@ def build_short_names(names: Sequence[str]) -> dict[str, str]:
     """The short name of each name that is too long for otoole, where no two names share one.
 
     otoole refuses a configuration that names a table in more than `MAX_NAME_LENGTH`
-    characters and states no `short_name`, and it refuses a name that holds a digit. A short
-    name is built of whole words instead: the last word of the name, after as many of its
-    first words as fit. Two names of one family differ in their last words, such as
-    `LowerLimit` against `UpperLimit`, so a name that another name takes keeps one more word
-    of its end.
+    characters and states no `short_name`, and it refuses a short name that holds a digit. No
+    canonical parameter name holds a digit, so a name built of the whole words of one holds
+    none either: the last word of the name, after as many of its first words as fit. Two names
+    of one family differ in their last words, such as `LowerLimit` against `UpperLimit`, so a
+    name that another name takes keeps one more word of its end.
     """
     taken = {name for name in names if len(name) <= MAX_NAME_LENGTH}
     endings = {name: 1 for name in sorted(names) if len(name) > MAX_NAME_LENGTH}

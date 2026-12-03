@@ -22,6 +22,7 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import (
     UNIT_MW,
     UNIT_PER_UNIT,
+    Framework,
     StagedTimeSeriesCol,
 )
 from interop.plugins.shared.osemosys_canonical.constants import (
@@ -34,9 +35,13 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     YEAR,
     FlowParameter,
 )
-from interop.plugins.shared.osemosys_sienna_constants import SupplyParameter
+from interop.plugins.shared.osemosys_sienna_constants import (
+    InvestmentParameter,
+    SupplyParameter,
+)
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     NAME_SEPARATOR,
+    NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
@@ -55,6 +60,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_columns impor
     BASE_POWER_MW,
     CAPACITY_ATTRIBUTE,
     CAPACITY_MW,
+    IS_BUILT,
     SOURCE_COMPONENT,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generator_flows import (
@@ -64,6 +70,8 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_flows import 
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.series import list_short_series
+from interop.plugins.shared.sienna_osemosys_translations.written_values import LARGEST_VALUE
+from interop.plugins.shared.translation_runner import SkipReport, filter_component
 from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
@@ -72,6 +80,8 @@ log = logging.getLogger(__name__)
 SHARE = "share"
 # The share that is the default of CapacityFactor, which needs no row of its own.
 WHOLE_SHARE = 1.0
+# The share of a timeslice that the series of a technology does not state.
+_NO_SHARE = 0.0
 
 # What one row of an activity ratio is keyed by, so the ports of one key sum.
 _FLOW_KEYS = (REGION, TECHNOLOGY, FUEL, OPERATING_MODE)
@@ -79,13 +89,27 @@ _FLOW_PARAMETERS = (
     FlowParameter.INPUT_ACTIVITY_RATIO,
     FlowParameter.OUTPUT_ACTIVITY_RATIO,
 )
+_GENERATOR_COMPONENT = "Generator"
+_GENERATOR_COUNTED_NOUN = "generators"
+_UNWRITABLE_REASON = (
+    "state a base power above the {largest} MW that the written model holds, which stops GNU "
+    "MathProg"
+)
+_UNWRITABLE_NOTE = (
+    "the base power of this generator is above the {largest} MW that the written model holds, "
+    "because the model file multiplies a capacity by CapacityToActivityUnit"
+)
+_NO_INVESTMENT_DERIVATION = (
+    "0, because the base power of the generator is its fleet and the written model prices no "
+    "new capacity of a generator, so a generator that a model could build would run at no cost"
+)
 _CAPACITY_DERIVATION = (
     "the base power of the generator, because one MW of capacity runs the 8760 MWh of a whole "
     "year in the units of the written model"
 )
 _WHOLE_RATIO_NOTE = (
-    "the forward leg divided every value of the technology by its electricity output ratio, "
-    "and no Sienna field states that ratio, so the leg writes the ratio as 1"
+    "no field of the Sienna system states how much of this fuel one unit of the activity of "
+    "the technology puts out, so the leg writes that ratio as 1"
 )
 _FLOW_DERIVATION = "the ratio of the record, which already divides by the electricity ratio"
 _SHARE_DERIVATION = (
@@ -93,12 +117,13 @@ _SHARE_DERIVATION = (
 )
 _SHORT_SERIES_NOTE = (
     "the series of this generator states an hour for {covered} of the {whole} timeslices of "
-    "the calendar, and the hours that it does not state would let the technology run at its "
-    "whole fleet, so the written model holds no capacity factor of this technology at all"
+    "the calendar, and a timeslice that it does not state would let the technology run at its "
+    "whole fleet, so the written model holds a capacity factor of 0 in each of them"
 )
 _SHORT_SERIES_WARNING = (
     "%s: %d generator(s) state a series that covers fewer than the %d timeslices of the "
-    "calendar, so the written model holds no capacity factor of each: %s"
+    "calendar, so the written model holds a capacity factor of 0 in each timeslice that the "
+    "series leaves out: %s"
 )
 _UNRECOVERED_RATIO_NOTE = (
     "no Sienna field states the output_activity_ratio of the fuel that one unit of the "
@@ -121,13 +146,69 @@ def set_generator_tables(
     """Write the fleet, the flows and the hourly share of each technology, over every year."""
     if sources.table.height == 0:
         return
-    _set_residual_capacity(state, sources.table, years, recorder)
-    _set_activity_ratios(state, sources, years, recorder)
+    held = _drop_unwritable_capacity(sources.table, recorder)
+    if held.height == 0:
+        return
+    sources = replace(sources, table=held)
+    flows = build_generator_flows(sources, recorder)
+    _set_residual_capacity(state, held, years, recorder)
+    _set_no_investment(state, held, years, recorder)
+    _set_activity_ratios(state, flows, years, recorder)
     _set_capacity_factor(state, sources, hours, years, recorder)
-    _report_unrecovered_ratio(sources.table, recorder)
+    _report_unrecovered_ratio(flows, held, recorder)
 
 
 # --- the fleet ------------------------------------------------------------------
+
+
+def _drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+    """Each generator whose base power the written model holds as a number.
+
+    `CAa4_Constraint_Capacity` multiplies a capacity by `CapacityToActivityUnit`, so a
+    capacity above `LARGEST_VALUE` stops GNU MathProg before it reads the whole model.
+    """
+    report = SkipReport(
+        pipeline=SIENNA_TO_OSEMOSYS_PIPELINE,
+        framework=Framework.SIENNA,
+        component=_GENERATOR_COMPONENT,
+        name_col=TECHNOLOGY,
+        reason=_UNWRITABLE_REASON.format(largest=LARGEST_VALUE),
+        counted_noun=_GENERATOR_COUNTED_NOUN,
+        note=_UNWRITABLE_NOTE.format(largest=LARGEST_VALUE),
+        attribute_col=BASE_POWER_ATTRIBUTE,
+    )
+    held, _ = filter_component(generators, _express_is_writable_capacity(), report, recorder)
+    return held
+
+
+def _express_is_writable_capacity() -> pl.Expr:
+    """Whether the base power of the row is a number that the written model holds."""
+    return pl.col(BASE_POWER_MW).is_finite() & (pl.col(BASE_POWER_MW).abs() <= LARGEST_VALUE)
+
+
+def _set_no_investment(
+    state: State, generators: pl.DataFrame, years: Sequence[int], recorder: ScopedRecorder
+) -> None:
+    """No generator of a fleet builds, because the model prices no new capacity of one.
+
+    The leg writes a dispatch model, and `CapitalCost` takes its default of 0 where no record
+    states a cost, so a model that could build a generator would build it at no cost. A record
+    that states `p_nom_extendable` true is the producer that the forward leg relayed because
+    its own model cannot run it, so that one builds and takes no limit.
+    """
+    held = generators.filter(~pl.col(IS_BUILT))
+    rows = [
+        {REGION: row[REGION], TECHNOLOGY: row[TECHNOLOGY], YEAR: year, VALUE_COL: NO_INVESTMENT}
+        for row in held.iter_rows(named=True)
+        for year in years
+    ]
+    append_parameter_rows(state, InvestmentParameter.MAX_CAPACITY_INVESTMENT, rows)
+    for row in held.iter_rows(named=True):
+        source = _build_source(row, row[BASE_POWER_ATTRIBUTE], row[BASE_POWER_MW], UNIT_MW)
+        destination = build_osemosys_parameter(
+            InvestmentParameter.MAX_CAPACITY_INVESTMENT, _build_name(row), NO_INVESTMENT, UNIT_MW
+        )
+        recorder.append(build_derived([source], [destination], _NO_INVESTMENT_DERIVATION))
 
 
 def _set_residual_capacity(
@@ -164,9 +245,8 @@ def _record_capacities(generators: pl.DataFrame, recorder: ScopedRecorder) -> No
 
 
 def _set_activity_ratios(
-    state: State, sources: GeneratorSources, years: Sequence[int], recorder: ScopedRecorder
+    state: State, flows: pl.DataFrame, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
-    flows = build_generator_flows(sources, recorder)
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
         append_parameter_rows(state, parameter, _list_flow_rows(_build_keyed_flows(stated), years))
@@ -226,24 +306,24 @@ def _set_capacity_factor(
 ) -> None:
     if hours.height == 0:
         return
-    sources = _drop_short_series(sources, hours, recorder)
-    shares = _build_shares(sources, hours)
+    short = _report_short_series(sources, hours, recorder)
+    shares = _build_shares(sources, hours, short)
     append_parameter_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
     _record_shares(shares, sources.table, recorder)
 
 
-def _drop_short_series(
+def _report_short_series(
     sources: GeneratorSources, hours: pl.DataFrame, recorder: ScopedRecorder
-) -> GeneratorSources:
-    """Leave out a series that states an hour for fewer timeslices than the calendar holds.
+) -> list[str]:
+    """Name each series that states an hour for fewer timeslices than the calendar holds.
 
-    The hours that such a series does not state take the default `CapacityFactor` of 1, so the
-    written model would let the technology run at its whole fleet in them. The leg writes no
-    share from the series at all and says what that costs.
+    A timeslice that such a series does not state takes the default `CapacityFactor` of 1, so
+    the written model would let the technology run at its whole fleet in it. The leg writes a
+    share of 0 in each such timeslice and says what that costs.
     """
     short = list_short_series(sources.series, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
     if not short:
-        return sources
+        return []
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
     behind = {row[TECHNOLOGY]: row for row in sources.table.iter_rows(named=True)}
     for name, covered in sorted(short.items()):
@@ -257,11 +337,12 @@ def _drop_short_series(
     log.warning(
         _SHORT_SERIES_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), whole, name_a_few(names)
     )
-    kept = sources.series.filter(~pl.col(StagedTimeSeriesCol.COMPONENT).is_in(names))
-    return replace(sources, series=kept)
+    return names
 
 
-def _build_shares(sources: GeneratorSources, hours: pl.DataFrame) -> pl.DataFrame:
+def _build_shares(
+    sources: GeneratorSources, hours: pl.DataFrame, short: Sequence[str]
+) -> pl.DataFrame:
     """One row for each technology and each timeslice, with the share of the fleet it can use.
 
     A share is megawatts over the fleet of the technology, so a technology that a model must
@@ -270,16 +351,43 @@ def _build_shares(sources: GeneratorSources, hours: pl.DataFrame) -> pl.DataFram
     A share of the whole fleet is what the default of the parameter holds, so a technology
     whose every share is the whole fleet writes no row at all: a flat fleet of 10,000
     technologies over 8,760 hours would otherwise hold 87,600,000 rows that no row of the
-    written model comes from. A technology that writes a row writes one for each timeslice,
-    because GNU MathProg refuses a parameter that states some keys of a group and not others.
+    written model comes from. A technology that writes a row writes one for each timeslice, so
+    no timeslice of it takes the default of 1 by accident.
     """
     fleets = _list_fleets(sources)
     shaped = pl.concat([_build_shaped(fleets, hours), _build_flat(fleets, hours)])
+    held = shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE)
     return (
-        shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE)
+        _fill_short_series(held, fleets, hours, short)
         .filter((pl.col(SHARE) != WHOLE_SHARE).any().over(REGION, TECHNOLOGY))
         .collect()
     )
+
+
+def _fill_short_series(
+    shares: pl.LazyFrame,
+    fleets: GeneratorSources,
+    hours: pl.DataFrame,
+    short: Sequence[str],
+) -> pl.LazyFrame:
+    """A share of 0 in each timeslice that the series of a short technology does not state.
+
+    A series that shares no hour with the calendar reaches no share at all, so the technology
+    takes a share of 0 in every timeslice and runs nowhere in the written model.
+    """
+    if not short:
+        return shares
+    held = shares.filter(~pl.col(TECHNOLOGY).is_in(short))
+    filled = (
+        fleets.table.lazy()
+        .filter(pl.col(TECHNOLOGY).is_in(short))
+        .select(REGION, TECHNOLOGY)
+        .unique()
+        .join(hours.lazy().select(TIMESLICE).unique(), how="cross")
+        .join(shares, on=[REGION, TECHNOLOGY, TIMESLICE], how="left")
+        .with_columns(pl.col(SHARE).fill_null(_NO_SHARE))
+    )
+    return pl.concat([held, filled])
 
 
 def _list_fleets(sources: GeneratorSources) -> GeneratorSources:
@@ -350,15 +458,33 @@ def _record_shares(
 # --- what the electricity output ratio took with it -----------------------------
 
 
-def _report_unrecovered_ratio(generators: pl.DataFrame, recorder: ScopedRecorder) -> None:
-    """One event for each value that the ratio scaled, because the leg cannot undo it."""
-    for row in generators.iter_rows(named=True):
+def _report_unrecovered_ratio(
+    flows: pl.DataFrame, generators: pl.DataFrame, recorder: ScopedRecorder
+) -> None:
+    """One event for each technology whose electricity output ratio no record states.
+
+    A technology whose record states that ratio needs no report, because the leg writes the
+    ratio that the record states and scales nothing.
+    """
+    unheld = generators.filter(pl.col(TECHNOLOGY).is_in(_list_unstated_ratios(flows)))
+    for row in unheld.iter_rows(named=True):
         source = _build_source(row, row[BASE_POWER_ATTRIBUTE], row[BASE_POWER_MW], UNIT_MW)
         recorder.append(build_not_mapped([source], _UNRECOVERED_RATIO_NOTE))
-    names = generators[TECHNOLOGY].to_list()
+    if unheld.height == 0:
+        return
+    names = unheld[TECHNOLOGY].to_list()
     log.warning(
         _UNRECOVERED_RATIO_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
     )
+
+
+def _list_unstated_ratios(flows: pl.DataFrame) -> list[str]:
+    """Each technology that puts a fuel out at a ratio no field of the system states."""
+    defaulted = flows.filter(
+        (pl.col(PARAMETER) == FlowParameter.OUTPUT_ACTIVITY_RATIO)
+        & pl.col(SOURCE_ATTRIBUTE).is_null()
+    )
+    return defaulted[TECHNOLOGY].unique().to_list()
 
 
 # --- the tables and the names they take -----------------------------------------

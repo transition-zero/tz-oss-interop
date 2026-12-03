@@ -17,6 +17,9 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     set_frame_parameters,
     set_units_table,
 )
+from interop.plugins.shared.sienna_osemosys_translations.repeated_keys import (
+    drop_repeated_keys,
+)
 from interop.plugins.shared.sienna_osemosys_translations.unheld import report_unheld
 from interop.plugins.steps.sienna_to_osemosys.map_buses import map_buses
 from interop.plugins.steps.sienna_to_osemosys.map_calendar import map_calendar
@@ -41,6 +44,7 @@ _MAP_CONVERSIONS = "sienna_to_osemosys_map_conversions"
 _MAP_POLICIES = "sienna_to_osemosys_map_policies"
 _MAP_FRAME = "sienna_to_osemosys_map_frame"
 _REPORT_UNHELD = "sienna_to_osemosys_report_unheld"
+_DROP_REPEATED = "sienna_to_osemosys_drop_repeated_keys"
 
 
 class SiennaToOsemosysMapComponents(TranslationStep):
@@ -53,27 +57,28 @@ class SiennaToOsemosysMapComponents(TranslationStep):
     def run(self, state: State, params: BaseModel | None) -> State:
         reader = state.extension_reader(self._recorder)
         self._map_frame(state)
-        map_buses(state, self._scoped(_MAP_BUSES), reader)
-        mapped = map_calendar(state, self._scoped(_MAP_CALENDAR), reader)
-        hours = build_calendar_hours(state, mapped.calendar, self._scoped(_MAP_CALENDAR))
-        map_demands(state, self._scoped(_MAP_DEMANDS), reader, hours, mapped.years)
+        map_buses(state, self._build_recorder(_MAP_BUSES), reader)
+        mapped = map_calendar(state, self._build_recorder(_MAP_CALENDAR), reader)
+        hours = build_calendar_hours(state, mapped.calendar, self._build_recorder(_MAP_CALENDAR))
+        map_demands(state, self._build_recorder(_MAP_DEMANDS), reader, hours, mapped.years)
         generators = map_generators(
-            state, self._scoped(_MAP_GENERATORS), reader, hours, mapped.years
+            state, self._build_recorder(_MAP_GENERATORS), reader, hours, mapped.years
         )
-        map_storages(state, self._scoped(_MAP_STORAGES), reader, mapped.years)
-        map_reservoirs(state, self._scoped(_MAP_RESERVOIRS), generators, mapped.years)
-        map_lines(state, self._scoped(_MAP_LINES), reader, hours, mapped.years)
-        map_trade(state, self._scoped(_MAP_TRADE), reader, mapped.years)
-        map_conversions(state, self._scoped(_MAP_CONVERSIONS), reader, mapped.years)
-        map_policies(state, self._scoped(_MAP_POLICIES), reader, mapped.years)
-        report_unheld(state, self._scoped(_REPORT_UNHELD))
+        map_storages(state, self._build_recorder(_MAP_STORAGES), reader, mapped.years)
+        map_reservoirs(state, self._build_recorder(_MAP_RESERVOIRS), generators, mapped.years)
+        map_lines(state, self._build_recorder(_MAP_LINES), reader, hours, mapped.years)
+        map_trade(state, self._build_recorder(_MAP_TRADE), reader, mapped.years)
+        map_conversions(state, self._build_recorder(_MAP_CONVERSIONS), reader, mapped.years)
+        map_policies(state, self._build_recorder(_MAP_POLICIES), reader, mapped.years)
+        report_unheld(state, self._build_recorder(_REPORT_UNHELD))
+        drop_repeated_keys(state, self._build_recorder(_DROP_REPEATED))
         return state
 
     def _map_frame(self, state: State) -> None:
         """The units of the written model, and the two parameters that those units fix."""
-        recorder = self._scoped(_MAP_FRAME)
+        recorder = self._build_recorder(_MAP_FRAME)
         set_units_table(state, recorder)
         set_frame_parameters(state, recorder)
 
-    def _scoped(self, step: str) -> ScopedRecorder:
+    def _build_recorder(self, step: str) -> ScopedRecorder:
         return ScopedRecorder(self._recorder, step=step)

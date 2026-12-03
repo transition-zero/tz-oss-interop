@@ -52,6 +52,11 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     Then the pipeline exit code is 0
     And the log contains "1 member(s) of a set of the written model are reached by more than one Sienna component"
     And the file "decisions.md" contains "reach this technology of the written model"
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | UNIT       | 2020 | 100   |
+    And the log contains "value(s) repeat a key that another component of the system already wrote"
+    And the file "decisions.md" contains "the written model gives one key one value"
 
   Scenario: a load and a generator of one name reach two kinds of member and are no clash
     A demand is keyed by the region and the fuel of its bus, so the name of a load reaches no

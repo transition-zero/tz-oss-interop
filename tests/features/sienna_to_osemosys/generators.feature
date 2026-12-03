@@ -226,38 +226,37 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | REGION | TECHNOLOGY | FUEL    | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GAS        | gas_lng | 1                 | 2020 | 2     |
 
-  Scenario: a generator whose series covers fewer hours than the calendar gets no capacity factor
-    `CapacityFactor` takes its default of 1 where the written model states no row, so the
-    hours that a short series does not state would let the technology run at its whole fleet.
-    The leg writes no share from that series at all, so the generator takes the share of its
-    fleet that its rating states in every timeslice, as a generator of no series does.
+  Scenario: a generator whose series covers fewer hours than the calendar runs nowhere else
+    `CapacityFactor` takes its default of 1 where the written model states no row, so a
+    timeslice that a short series does not state would let the technology run at its whole
+    fleet. The leg keeps the timeslices that the series states and writes a share of 0 in
+    every other timeslice.
     Given the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 100 rating 50 active_power 0 marginal_cost 0 prime_mover "WT"
     And the RenewableDispatch "WIND" has a max_active_power series 0.2 0.4
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
       | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
-      | R1     | WIND       | 1         | 2020 | 0.5   |
-      | R1     | WIND       | 2         | 2020 | 0.5   |
-      | R1     | WIND       | 3         | 2020 | 0.5   |
-      | R1     | WIND       | 4         | 2020 | 0.5   |
+      | R1     | WIND       | 1         | 2020 | 0.1   |
+      | R1     | WIND       | 2         | 2020 | 0.2   |
+      | R1     | WIND       | 3         | 2020 | 0     |
+      | R1     | WIND       | 4         | 2020 | 0     |
     And the log contains "generator(s) state a series that covers fewer than the 4 timeslices of the calendar"
-    And the file "decisions.md" contains "the hours that it does not state would let the technology run at its whole fleet"
+    And the file "decisions.md" contains "the written model holds a capacity factor of 0 in each of them"
 
-  Scenario: a generator whose series states no hour of the calendar gets no capacity factor
-    A series that shares no hour with the calendar covers no timeslice at all. The leg writes
-    no share from it, so the generator takes the share of its fleet that its rating states,
-    and the report names it as a short series does.
+  Scenario: a generator whose series states no hour of the calendar runs nowhere
+    A series that shares no hour with the calendar covers no timeslice at all, so every
+    timeslice takes the share of 0 and the technology runs nowhere in the written model.
     Given the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 100 rating 50 active_power 0 marginal_cost 0 prime_mover "WT"
     And the RenewableDispatch "WIND" states a max_active_power series from "2021-01-01T00:00:00" of 0.2 0.4 0.6 0.8
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
       | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
-      | R1     | WIND       | 1         | 2020 | 0.5   |
-      | R1     | WIND       | 2         | 2020 | 0.5   |
-      | R1     | WIND       | 3         | 2020 | 0.5   |
-      | R1     | WIND       | 4         | 2020 | 0.5   |
+      | R1     | WIND       | 1         | 2020 | 0     |
+      | R1     | WIND       | 2         | 2020 | 0     |
+      | R1     | WIND       | 3         | 2020 | 0     |
+      | R1     | WIND       | 4         | 2020 | 0     |
     And the log contains "generator(s) state a series that covers fewer than the 4 timeslices of the calendar"
     And the file "decisions.md" contains "states an hour for 0 of the 4 timeslices"
 
@@ -273,3 +272,77 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | GAS        | 1                 | 2020 | 25    |
     And the log contains "the cost curve of 1 generator(s) bends"
     And the file "decisions.md" contains "a cost curve that bends has no home"
+
+  Scenario: a generator builds nothing above the base power that it states
+    The default of `TotalAnnualMaxCapacityInvestment` is no limit, and `CapitalCost` takes its
+    default of 0 where no record states a cost, so a model could build a generator at no cost.
+    The leg writes a dispatch model, so it writes a limit of 0 and the fleet never grows.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 0     |
+    And the file "decisions.md" contains "the written model prices no new capacity of a generator"
+
+  Scenario: a relayed producer that a model may build takes no limit on what it builds
+    The forward leg relays a producer that its own model cannot run, with `p_nom` 0 and
+    `p_nom_extendable` true, so the written model must build it to meet the demand for its
+    fuel. That one technology therefore reaches no limit on its new capacity.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a generator extension record "R1/gas supply" with "bus" set to "R1/electricity"
+    And the system has a generator extension record "R1/gas supply" with "p_nom" set to 0.0
+    And the system has a generator extension record "R1/gas supply" with "p_nom_extendable" set to true
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 0     |
+
+  Scenario: a generator whose base power overflows the model file is left out
+    `CAa4_Constraint_Capacity` multiplies a capacity by `CapacityToActivityUnit`, so a base
+    power above that quotient of the largest double stops GNU MathProg while it reads the
+    model. The leg leaves that one generator out and keeps every other one.
+    Given the system contains a ThermalStandard "HUGE" on bus "R1/electricity" with base_power 1e308 rating 1 active_power_min 0 active_power_max 1 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 100   |
+    And the log contains "generators state a base power above"
+    And the file "decisions.md" contains "the model file multiplies a capacity by CapacityToActivityUnit"
+
+  Scenario: a cost curve of fuel states no cost, so the technology reaches none
+    A `FUEL` curve states how much fuel one MWh of the activity burns, such as 10 MMBtu for
+    each MWh, and `VariableCost` holds what one MWh costs. So the leg writes no cost of that
+    technology rather than writing a heat rate as a price.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 10 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" prices its activity on a curve of fuel
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" holds no row
+    And the log contains "states something other than dollars for each MWh"
+    And the file "decisions.md" contains "how much fuel one MWh of its activity burns"
+
+  Scenario: a cost curve on the base power of the component states no cost for each MWh
+    A curve on `COMPONENT_BASE` states dollars for each per unit hour of the base power of the
+    generator, so its proportional term is not dollars for each MWh.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" prices its activity on its own base power
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" holds no row
+    And the log contains "states something other than dollars for each MWh"
+    And the file "decisions.md" contains "dollars for each per unit hour of its base power"
+
+  Scenario: the vom_cost of a curve joins the cost of one MWh
+    `vom_cost` is the variable operation and maintenance cost of the generator, in dollars for
+    each MWh, which is what `VariableCost` holds. So it joins the proportional term.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" states a vom_cost of 3
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
+      | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS        | 1                 | 2020 | 28    |

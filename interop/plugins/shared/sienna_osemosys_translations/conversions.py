@@ -56,6 +56,7 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
@@ -148,6 +149,12 @@ _MODES_NOTE = (
     "a record of a fuel that is not electricity travels once for each mode of its technology "
     "that has a flow, so the operating_modes of the record state a mode that the sidecar "
     "already holds as a record of its own"
+)
+
+
+_NO_INVESTMENT_DERIVATION = (
+    "0, because p_nom is the fleet of the technology and the written model prices no new "
+    "capacity of one, so a technology that a model could build would move its fuel at no cost"
 )
 
 
@@ -324,6 +331,8 @@ def _build_report(reason: str, note: str) -> SkipReport:
 def _list_values(row: ConversionRow) -> Iterator[WrittenValue]:
     """The flows of the technology, each value that the record states, and its emission rates."""
     yield from _list_flow_values(row)
+    if not row.record.p_nom_extendable:
+        yield _build_no_investment_value(row)
     yield from _list_record_values(row)
     yield from _list_yearly_values(row)
     yield from _list_cost_values(row)
@@ -382,6 +391,24 @@ def _build_flow_value(
         UNIT_PER_UNIT,
         row.build_source(stated),
         derivation,
+    )
+
+
+def _build_no_investment_value(row: ConversionRow) -> WrittenValue:
+    """The technology builds nothing, because the default of the parameter is no limit.
+
+    `p_nom` is the fleet of the technology, and the written model prices no new capacity of
+    one, so a technology that a model could build would move its fuel at no cost. A record
+    that states `p_nom_extendable` true builds instead, and reaches no limit at all.
+    """
+    stated = StatedField("p_nom", row.record.p_nom, UNIT_MW)
+    return WrittenValue(
+        InvestmentParameter.MAX_CAPACITY_INVESTMENT,
+        row.technology_keys,
+        NO_INVESTMENT,
+        UNIT_MW,
+        row.build_source(stated),
+        _NO_INVESTMENT_DERIVATION,
     )
 
 
