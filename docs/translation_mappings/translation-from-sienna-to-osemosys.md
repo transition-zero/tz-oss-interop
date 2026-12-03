@@ -632,7 +632,9 @@ calendar and not the records, because the day structure of the series replaces w
 states, and a structure that the leg writes holds none of the three. A member of `SEASON` or of
 `DAYTYPE` that is no whole number is the first. Two records that state one number between them,
 such as `01` and `1`, are the second, because GNU MathProg reads a member of these sets as a
-number and the set then holds one member for the two. A season or a day type that the set holds
+double and the set then holds one member for the two. The check reads each member as a double
+too, so it names a pair such as `9007199254740992` and `9007199254740993`, which hold different
+digits and one double. A season or a day type that the set holds
 no member one below is the third, because `S9_and_S10_StorageLevelSeasonStart` reads season
 `ls-1`. Two records that state one season, one day type and one daily time bracket between them
 are the fourth, because `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such
@@ -642,13 +644,13 @@ its fault in the note of the event. Every report of this group
 runs where the system holds a storage, because every equation that they name is a storage
 equation.
 
-**A value that is no finite number reaches no row of the written model.** A Sienna field can
-state a number whose rate over a year is no finite number: an inflow of 1e308 megawatts gives a
-`StorageMaxChargeRate` of infinity, because the rate is the inflow times the 8760 of
-`CapacityToActivityUnit`. GNU MathProg reads no such number in a datafile, so the writer of the
-values drops that one value, records a `NOT_MAPPED` against the Sienna field behind it, and
-writes one warning that names a few. Every other value of the same component still reaches the
-written model.
+**A value that the written model cannot hold reaches no row of it.** The model file multiplies
+a capacity by the 8760 of `CapacityToActivityUnit`, in `CAa4_Constraint_Capacity`, so a value
+above the largest double over 8760 stops GNU MathProg even where the datafile holds it. An
+inflow of 1e308 megawatts is such a value, and the rate that it gives is infinity, which no
+datafile holds at all. So the writer of the values drops each value above that limit, records a
+`NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
+Every other value of the same component still reaches the written model.
 
 **The `DaySplit` of a day structure that the leg writes comes from the record that states the
 hour.** One timeslice of such a structure covers one daily time bracket, so the share of the

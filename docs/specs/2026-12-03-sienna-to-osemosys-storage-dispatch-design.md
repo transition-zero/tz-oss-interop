@@ -13,7 +13,8 @@ by `SEASON`, `DAYTYPE` and `DAILYTIMEBRACKET`. The leg writes those three sets o
 `representative_period` record of the sidecar states a season. A system from PLEXOS or from
 PyPSA carries no such record, so the leg invents one timeslice for each hour of the series
 and writes no season, no day type and no daily time bracket. GNU MathProg then generates no
-instance of `S5` to `S15` and no instance of `SC1` to `SC4`. Nothing ties the discharge of a
+instance of `SC1` to `SC4`, and it generates `S5` to `S8` over sums that hold no timeslice,
+because those four index a region, a storage and a year alone. Nothing ties the discharge of a
 storage to a charge before it, so the discharging technology runs at its full power with no
 charge at all. A week of the SEM system gives 1,176.5% more storage production than a PyPSA
 dispatch of the same system, and the storages take in 0.0 GWh.

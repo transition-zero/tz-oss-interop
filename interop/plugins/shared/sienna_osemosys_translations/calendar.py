@@ -454,14 +454,18 @@ def _report_aliased_members(calendar: Calendar, recorder: ScopedRecorder) -> Non
 
 
 def _list_aliased_members(calendar: Calendar, field: _MemberField) -> list[tuple[_Member, str]]:
-    """Each member of one set that another member states as the same number, with that one."""
+    """Each member of one set that another member states as the same number, with that one.
+
+    GNU MathProg reads a member of these sets as a double, so two members that hold different
+    digits can still be one number of the set.
+    """
     stated = [
         member for member in _list_stated_members(calendar, field) if _is_number(member.value)
     ]
-    first: dict[int, str] = {}
+    first: dict[float, str] = {}
     aliased = []
     for member in stated:
-        held = first.setdefault(_parse_number(member.value), member.value)
+        held = first.setdefault(float(member.value), member.value)
         if held != member.value:
             aliased.append((member, held))
     return aliased
