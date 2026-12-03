@@ -1,53 +1,36 @@
 """The season, the day type and the daily time bracket of a calendar that no record states.
 
 OSeMOSYS indexes the level of a storage by all three, so a calendar that states none of them
-gives no level equation at all and lets a storage discharge energy that nothing charged. An
-invented calendar holds one timeslice for each snapshot of the series, and the timestamp of
-each snapshot states all three: the season is the date of the snapshot, the day type is the
-one kind of day that a series holds, and the daily time bracket is the step of that date.
+gives no level equation at all and lets a storage discharge energy that nothing charged. Each
+timeslice states the hour that it covers, and that hour states all three: the season is the
+date of the hour, the day type is the one kind of day that a series holds, and the daily time
+bracket is the step of that date.
 
-This is the one reading of a series that keeps the order of the hours, because OSeMOSYS
+This is the one reading of a calendar that keeps the order of the hours, because OSeMOSYS
 carries the level of a storage from one season to the next and from one bracket of a day to
 the next.
 
-A system that states no series holds one timeslice and no snapshot, so it takes one season of
-one day whose brackets are its timeslices. The level equations then balance the storage over
-the whole year, which is the one span that such a calendar holds.
+A system that states no series holds one timeslice and no hour, so it takes one season of one
+day whose brackets are its timeslices. The level equations then balance the storage over the
+whole year, which is the one span that such a calendar holds.
 
-`DaySplit` states one share for each daily time bracket, and this structure makes one bracket
-of each timeslice, so a calendar whose timeslices cover two shares of the year comes back
-unchanged. A calendar where one record states a season and another states none comes back
-unchanged too, because a representative period states its own day structure and the leg does
-not replace it. `report_slotless_timeslices` reports each timeslice that either case leaves
-outside the storage equations.
+`_is_structure_wanted` states every calendar that comes back unchanged.
+`report_calendar_faults` names each hour that such a calendar leaves outside the storage
+equations.
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Sequence
 from datetime import date, datetime
 from typing import NamedTuple
 
-from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import ALL_COMPONENTS
-from interop.plugins.shared.osemosys_canonical.constants import SEASON
 from interop.plugins.shared.sienna_osemosys_translations.calendar import (
     BracketLength,
     Calendar,
     DayTypeDays,
     Timeslice,
 )
-from interop.plugins.shared.sienna_osemosys_translations.constants import (
-    SIENNA_TO_OSEMOSYS_PIPELINE,
-)
-from interop.plugins.shared.sienna_osemosys_translations.events import (
-    build_defaulted,
-    build_osemosys_member,
-)
-from interop.plugins.shared.warning_text import name_a_few
-
-log = logging.getLogger(__name__)
 
 # A series states one kind of day and no other, so every date of it is the same day type.
 ONE_DAY_TYPE = "1"
@@ -61,19 +44,6 @@ _BRACKET_NOTE = (
 )
 
 
-_NO_SLOT_NOTE = (
-    "a timeslice of the calendar states no season, no day type or no daily time bracket, and "
-    "OSeMOSYS indexes every level equation of a storage by all three, so the written model "
-    "carries no storage level over those hours and a storage can put out energy that nothing "
-    "put in"
-)
-_NO_SLOT_WARNING = (
-    "%s: %d timeslice(s) of the calendar state no season, no day type or no daily time "
-    "bracket, so the written model holds no storage level over those hours and a storage can "
-    "put out energy that nothing put in: %s"
-)
-
-
 class _DayMember(NamedTuple):
     """The season and the daily time bracket that one snapshot of the series belongs to."""
 
@@ -84,19 +54,12 @@ class _DayMember(NamedTuple):
 def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Calendar:
     """The calendar again, with the day structure that the snapshots of the series state.
 
-    A calendar where a record states a season or a day type comes back unchanged, because a
-    representative period states its own day structure. A calendar that the snapshots do not
-    pair with takes one season of one day, because a storage needs a season either way.
+    A calendar that the leg cannot date takes one season of one day, because a storage needs a
+    season either way.
     """
-    if not calendar.timeslices or not _is_day_structure_absent(calendar):
+    if not _is_structure_wanted(calendar):
         return calendar
-    if not _is_share_shared(calendar.timeslices):
-        return calendar
-    members = _list_day_members(calendar.timeslices, snapshots)
-    timeslices = tuple(
-        _build_dated_timeslice(timeslice, member)
-        for timeslice, member in zip(calendar.timeslices, members, strict=True)
-    )
+    timeslices = _list_dated_timeslices(calendar, snapshots)
     return Calendar(
         timeslices,
         _list_day_type_days(timeslices),
@@ -105,25 +68,40 @@ def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Cal
     )
 
 
-def report_slotless_timeslices(calendar: Calendar, recorder: ScopedRecorder) -> None:
-    """Say so where a timeslice of the calendar states no complete day structure.
+def _list_dated_timeslices(
+    calendar: Calendar, snapshots: Sequence[datetime]
+) -> tuple[Timeslice, ...]:
+    """Each timeslice of the calendar, under the day structure of its own hour."""
+    members = _list_day_members(calendar.timeslices, snapshots)
+    return tuple(
+        _build_dated_timeslice(timeslice, member)
+        for timeslice, member in zip(calendar.timeslices, members, strict=True)
+    )
 
-    `TIMESLICEofSDB` is the intersection of the three memberships, so such a timeslice sits in
-    no slot of a storage equation and the dispatch of a storage over those hours moves no
-    level.
+
+def _is_structure_wanted(calendar: Calendar) -> bool:
+    """Whether the leg writes a day structure over the calendar that it holds.
+
+    It does so for a calendar that holds a timeslice, where no record states a season or a day
+    type, where every timeslice covers the same share of the year, and where no two timeslices
+    cover one hour. Every other calendar keeps what it states.
     """
-    slotless = [timeslice for timeslice in calendar.timeslices if not timeslice.is_slotted]
-    if not slotless:
-        return
-    for component in _list_slotless_components(slotless):
-        recorder.append(build_defaulted([build_osemosys_member(SEASON, component)], _NO_SLOT_NOTE))
-    names = [timeslice.name for timeslice in slotless]
-    log.warning(_NO_SLOT_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    return (
+        bool(calendar.timeslices)
+        and _is_day_structure_absent(calendar)
+        and _is_share_shared(calendar.timeslices)
+        and not _is_hour_shared(calendar.timeslices)
+    )
 
 
-def _list_slotless_components(slotless: Sequence[Timeslice]) -> list[str]:
-    """The record that an event names for each slotless timeslice, or every component."""
-    return list(dict.fromkeys(timeslice.record or ALL_COMPONENTS for timeslice in slotless))
+def _is_hour_shared(timeslices: Sequence[Timeslice]) -> bool:
+    """Whether two timeslices of the calendar cover one hour.
+
+    This structure gives one daily time bracket to each hour of a date, so two timeslices of
+    one hour would take one bracket and share one storage rate between them.
+    """
+    hours = [timeslice.timestamp for timeslice in timeslices if timeslice.timestamp is not None]
+    return len(set(hours)) != len(hours)
 
 
 def _is_day_structure_absent(calendar: Calendar) -> bool:
@@ -152,26 +130,50 @@ def _list_day_members(
 ) -> list[_DayMember]:
     """The season and the bracket of each timeslice, in the order of the calendar.
 
-    A system that states no series, and one whose snapshots the leg cannot pair with the
-    timeslices, take one season whose brackets are the timeslices themselves.
+    A timeslice of a representative period states the hour that it covers, so the leg reads
+    that hour and not the series. An invented timeslice states none, and takes the hour of the
+    snapshot that sits at its own place in the series. A calendar that the leg cannot date
+    takes one season whose brackets are the timeslices themselves.
     """
-    if len(snapshots) != len(timeslices):
+    hours = _list_timeslice_hours(timeslices, snapshots)
+    if hours is None:
         return [_DayMember(_ONE_SEASON, str(step)) for step in range(1, len(timeslices) + 1)]
-    dated = _build_day_members(snapshots)
-    return [dated[snapshot] for snapshot in snapshots]
+    return _build_day_members(hours)
 
 
-def _build_day_members(snapshots: Sequence[datetime]) -> dict[datetime, _DayMember]:
-    """The season and the bracket of each snapshot, both counted from 1 in time order."""
-    seasons: dict[date, str] = {}
+def _list_timeslice_hours(
+    timeslices: Sequence[Timeslice], snapshots: Sequence[datetime]
+) -> list[datetime] | None:
+    """The hour of each timeslice, or None where the leg cannot date every one of them."""
+    stated = [timeslice.timestamp for timeslice in timeslices]
+    if all(hour is not None for hour in stated):
+        return [hour for hour in stated if hour is not None]
+    if len(snapshots) == len(timeslices):
+        return list(snapshots)
+    return None
+
+
+def _build_day_members(hours: Sequence[datetime]) -> list[_DayMember]:
+    """The season and the bracket of each hour, in the order of the calendar."""
+    seasons = _build_seasons(hours)
+    brackets = _build_brackets(hours)
+    return [_DayMember(seasons[hour.date()], brackets[hour]) for hour in hours]
+
+
+def _build_seasons(hours: Sequence[datetime]) -> dict[date, str]:
+    """One season for each date of the calendar, counted from 1 in date order."""
+    dates = sorted({hour.date() for hour in hours})
+    return {day: str(number) for number, day in enumerate(dates, 1)}
+
+
+def _build_brackets(hours: Sequence[datetime]) -> dict[datetime, str]:
+    """The step of each hour within its own date, counted from 1 in time order."""
     steps: dict[date, int] = {}
-    members = {}
-    for snapshot in sorted(snapshots):
-        day = snapshot.date()
-        seasons.setdefault(day, str(len(seasons) + 1))
-        steps[day] = steps.get(day, 0) + 1
-        members[snapshot] = _DayMember(seasons[day], str(steps[day]))
-    return members
+    brackets = {}
+    for hour in sorted(set(hours)):
+        steps[hour.date()] = steps.get(hour.date(), 0) + 1
+        brackets[hour] = str(steps[hour.date()])
+    return brackets
 
 
 def _build_dated_timeslice(timeslice: Timeslice, member: _DayMember) -> Timeslice:

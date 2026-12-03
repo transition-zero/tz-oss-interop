@@ -32,7 +32,6 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     list_series_snapshots,
     list_usable_records,
     report_calendar_faults,
-    report_slotless_timeslices,
     set_calendar_tables,
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
@@ -69,12 +68,11 @@ def _build_dispatch_calendar(
 
     `build_day_calendar` keeps a calendar where a record states a season or a day type, so a
     set of records that states neither reaches the day structure of the series as an invented
-    calendar does. Both reports read the calendar that comes back from it.
+    calendar does. The report reads the calendar that comes back from it.
     """
     calendar = build_calendar(records, window, recorder)
     if not is_storage_held(state):
         return calendar
     dispatched = build_day_calendar(calendar, list_series_snapshots(state))
-    report_slotless_timeslices(dispatched, recorder)
     report_calendar_faults(dispatched, recorder)
     return dispatched

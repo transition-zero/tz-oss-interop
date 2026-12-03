@@ -28,8 +28,8 @@ MEMBERSHIP_FLAG = 1.0
 UNDATED_YEAR = 1
 
 # The activity of one unit of capacity over one year, which the written model states as
-# `CapacityToActivityUnit`. A rate parameter bounds an activity, so it reads megawatts through
-# this number and a rate written against another number bounds the wrong quantity.
+# `CapacityToActivityUnit`. A rate parameter bounds an activity, so a rate in megawatts must
+# pass through this number.
 CAPACITY_TO_ACTIVITY = HOURS_PER_YEAR
 
 # The megawatts of new capacity that a technology the leg invents may build. OSeMOSYS reads
