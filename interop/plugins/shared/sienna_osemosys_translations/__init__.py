@@ -21,7 +21,6 @@ from interop.plugins.shared.sienna_osemosys_translations.conversions import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.day_structure import (
     build_day_calendar,
-    report_slotless_timeslices,
 )
 from interop.plugins.shared.sienna_osemosys_translations.demand_tables import set_demand_tables
 from interop.plugins.shared.sienna_osemosys_translations.demands import (
@@ -89,7 +88,6 @@ __all__ = [
     "build_calendar_hours",
     "build_day_calendar",
     "report_calendar_faults",
-    "report_slotless_timeslices",
     "build_conversion_sources",
     "build_demand_sources",
     "build_generator_sources",

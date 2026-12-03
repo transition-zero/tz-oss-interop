@@ -552,12 +552,14 @@ This is the one reading of a series that keeps the order of the hours.
 `S9_and_S10_StorageLevelSeasonStart` carries the level of a storage from season `ls-1` to
 season `ls`, so a season that is one date carries it from one date to the next. `SC1` bounds the
 level at the start of each bracket of a day, so a bracket that is one step bounds it at each
-step. A member of `SEASON` and of `DAYTYPE` must be a finite number, because the model file writes
-`ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. A record of
-the sidecar can state a member that is no number, and the leg writes it as the record states it
-and reports it: one event against the member that it writes, and one warning that names a few of
-them. The event is a `VALUE_DERIVED` and not a `NOT_MAPPED`, because the member does reach the
-written model.
+step. A member of `SEASON` and of `DAYTYPE` must hold digits alone, because the model file writes
+`ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. "A name holds
+letters, digits and underscores alone" above states the rename that the leg runs over every
+member of the written model, so a season of `1.0` reaches GNU MathProg as `1_0` and a decimal
+point is no number there either. A record of the sidecar can state such a member, and the leg
+writes it as the record states it and reports it: one event against the member that it writes,
+and one warning that names a few of them. The event is a `VALUE_DERIVED` and not a `NOT_MAPPED`,
+because the member does reach the written model.
 
 `DaySplit` takes the `YearSplit` of a timeslice because an invented season is one date of one
 week. OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
@@ -569,34 +571,53 @@ An invented season holds one day of one week, so `DaysInDayType` is 1 and `DaySp
 **The leg writes this day structure only where no record states one.** A representative period
 states its own season and its own day type, so a set of records that states either keeps what it
 states and the leg replaces none of it. A model that reaches Sienna from OSeMOSYS with no season
-gives records that state neither, and such a calendar takes the day structure of the series as an
-invented calendar does. `decisions.md` then records each member as a translator default, because
-no record states it. A calendar whose timeslices cover two shares of the year keeps no day
-structure either way, because `DaySplit` states one share for each daily time bracket and this
-structure makes one bracket of each timeslice.
+gives records that state neither, and such a calendar takes the day structure of its own hours.
+`decisions.md` then records each member as a translator default, because no record states it. The
+leg also keeps the calendar as it stands in two more cases. A calendar whose timeslices cover two
+shares of the year is the first, because `DaySplit` states one share for each daily time bracket
+and this structure makes one bracket of each timeslice. A calendar whose timeslices cover one
+hour twice is the second, because this structure gives one bracket to each hour of a date and the
+two would then share one storage rate.
+
+**The leg reads the hour of each timeslice, and not the snapshots of the series.** A
+representative period states the first hour of its span, so the hour of each of its timeslices
+follows from the record. A record of January and a record of July give two dates and two seasons,
+whatever window the series covers. An invented timeslice states no hour of its own, and takes the
+hour of the snapshot that sits at its own place in the series.
+
+**A day structure that the leg writes gives one daily time bracket to each hour of a date.**
+`DaySplit` is then the share of the year that one timeslice covers, and `DaysInDayType` is 1. A
+record of one hour states that share for one hour, which is the record that the OSeMOSYS to
+Sienna leg writes, so a round trip reads back what it wrote. A record of four hours and a weight
+of 2190 states a quarter of a year for each of its hours, so one daily time bracket of that
+model stands for 2190 hours in a row. A storage of such a model cannot cycle inside the four
+hours that the record repeats. OSeMOSYS holds the repeats of a day in `DaysInDayType` and in the
+weeks of a season, and no Sienna field states either, so the leg writes no such cycle.
 
 **The leg reports each timeslice that reaches the written model in no slot.** `TIMESLICEofSDB` is
 the intersection of the three memberships, so a timeslice that states fewer than three sits in no
 slot of a storage equation and the dispatch of a storage over those hours moves no level. The leg
-records a translator default against each record that holds such a timeslice, and writes one
-warning that counts them and names a few. A calendar that states no member at all and one where
-one record states a season and another states none both reach this report.
+records a `NOT_MAPPED` against the empty field of each record that holds such a timeslice, and
+writes one warning that counts the timeslices and names a few. A calendar that states no member
+at all and one where one record states a season and another states none both reach this report.
 
-**The leg reports three faults of the calendar that it writes.** Each check reads that calendar
-and not the records, because the day structure of the series replaces what a record states, and a
-structure that the leg invents holds none of the three. A member of `SEASON` or of `DAYTYPE` that
-is no number is the first, and a season or a day type that the set holds no member one below is
-the second, because `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`. Two records that
-state one season, one day type and one daily time bracket between them are the third, because
-`SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such slot and the two then
-share one rate. All four reports run where the system holds a storage, because every equation
-that they name is a storage equation.
+**The leg reports three more faults of the calendar that it writes.** Each check reads that
+calendar and not the records, because the day structure of the series replaces what a record
+states, and a structure that the leg writes holds none of the three. A member of `SEASON` or of
+`DAYTYPE` that is no whole number is the first, and a season or a day type that the set holds no
+member one below is the second, because `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`.
+Two records that state one season, one day type and one daily time bracket between them are the
+third, because `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such slot and
+the two then share one rate. All four reports run where the system holds a storage, because every
+equation that they name is a storage equation.
 
-**A system that holds no storage keeps the smaller calendar.** The three sets index every
-storage equation that carries a level through the year, and each one multiplies the rows of the
-written model, so a model that holds no storage gains nothing from them. There `DaySplit`, `DaysInDayType`, `Conversionls`,
-`Conversionld` and `Conversionlh` each get no row and the `SEASON`, `DAYTYPE` and
-`DAILYTIMEBRACKET` sets each get no member.
+**A system that holds no storage takes no day structure of its own.** The three sets index
+every storage equation that carries a level through the year, and each one multiplies the rows
+of the written model, so a model that holds no storage gains nothing from a structure that the
+leg writes. An invented calendar of such a system then states none of the three, so `DaySplit`,
+`DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` each get no row and the
+`SEASON`, `DAYTYPE` and `DAILYTIMEBRACKET` sets each get no member. A calendar that records give
+keeps every member that the records state, because the leg drops no value that a model states.
 
 **An invented calendar states the window of the series as a whole year.** A series of 8,760
 hourly snapshots covers the year, so each timeslice is one hour, which is exact. A series that
@@ -1417,6 +1438,7 @@ ones that a later component group reads.
 | The `base_voltage` and the `bustype` of a bus | OSeMOSYS holds no electrical data. |
 | The `value_of_lost_load` of a `bus` record | OSeMOSYS states no unserved energy variable. |
 | The timestamps of the series | OSeMOSYS keys a value by its timeslice and not by its hour, so the calendar keeps the hour count and the weight and drops the clock. |
+| The order of the hours inside a weighted representative period that states no season | The leg gives one daily time bracket to each hour of a date, so a bracket of a record of many hours stands for every hour that the record repeats and a storage cannot cycle inside the record. One season for each record, with a bracket of one hour and `DaysInDayType` from the weight, holds that cycle: about 40 lines in this leg and two scenarios. |
 | The `available` of a load | OSeMOSYS states no availability of a demand, so the leg writes the demand of every load. |
 | The `active_power`, the `reactive_power`, the `max_reactive_power` and the `base_power` of a load | OSeMOSYS holds no electrical data, and the energy of the year comes from the series and not from one hour of it. |
 | The `conformity` of a load | OSeMOSYS has no load conformity concept. |

@@ -19,7 +19,11 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     VALUE_COL,
     YEAR,
 )
-from interop.plugins.shared.sienna_osemosys_translations.calendar import Calendar, Timeslice
+from interop.plugins.shared.sienna_osemosys_translations.calendar import (
+    Calendar,
+    DayTypeDays,
+    Timeslice,
+)
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     MEMBERSHIP_FLAG,
     NAME_SEPARATOR,
@@ -134,22 +138,27 @@ def _set_days_in_day_type(
     ]
     append_parameter_rows(state, DAYS_IN_DAY_TYPE, rows)
     for days in calendar.day_type_days:
-        name = f"{days.season}{NAME_SEPARATOR}{days.day_type}"
-        destination = build_osemosys_parameter(DAYS_IN_DAY_TYPE, name, days.days)
-        if calendar.is_day_structure_invented:
-            recorder.append(build_defaulted([destination], _INVENTED_DAYS_NOTE))
-            continue
-        source = build_sienna_source(_RECORD_KIND, name, _DAYS_FIELD, days.days)
-        recorder.append(build_derived([source], [destination], _DAYS_DERIVATION))
+        recorder.append(_build_days_event(calendar, days))
+
+
+def _build_days_event(calendar: Calendar, days: DayTypeDays) -> TranslationEvent:
+    """The event names the record that states the count, and an invented day type states none."""
+    name = f"{days.season}{NAME_SEPARATOR}{days.day_type}"
+    destination = build_osemosys_parameter(DAYS_IN_DAY_TYPE, name, days.days)
+    if calendar.is_day_structure_invented or days.record is None:
+        return build_defaulted([destination], _INVENTED_DAYS_NOTE)
+    source = build_sienna_source(_RECORD_KIND, days.record, _DAYS_FIELD, days.days)
+    return build_derived([source], [destination], _DAYS_DERIVATION)
 
 
 def _set_memberships(state: State, calendar: Calendar, recorder: ScopedRecorder) -> None:
     """Each flag that puts one timeslice in a season, a day type or a daily time bracket."""
     for membership in _MEMBERSHIPS:
-        rows = _list_membership_rows(calendar, membership)
-        append_parameter_rows(state, membership.parameter, rows)
-        members = _list_members(rows, membership.column)
-        _record_membership(membership, members, calendar.is_day_structure_invented, recorder)
+        append_parameter_rows(
+            state, membership.parameter, _list_membership_rows(calendar, membership)
+        )
+        for member, record in _list_member_records(calendar, membership).items():
+            recorder.append(_build_membership_event(calendar, membership, member, record))
 
 
 class _Membership(NamedTuple):
@@ -200,22 +209,23 @@ def _list_membership_rows(calendar: Calendar, membership: _Membership) -> Parame
     ]
 
 
-def _list_members(rows: ParameterRows, column: str) -> list[str]:
-    return sorted({str(row[column]) for row in rows})
+def _list_member_records(calendar: Calendar, membership: _Membership) -> dict[str, str | None]:
+    """The first record that states each member of one set, in the order of the members."""
+    found: dict[str, str | None] = {}
+    for timeslice in calendar.timeslices:
+        member = membership.read_member(timeslice)
+        if member is not None:
+            found.setdefault(member, timeslice.record)
+    return dict(sorted(found.items()))
 
 
-def _record_membership(
-    membership: _Membership,
-    members: list[str],
-    is_day_structure_invented: bool,
-    recorder: ScopedRecorder,
-) -> None:
+def _build_membership_event(
+    calendar: Calendar, membership: _Membership, member: str, record: str | None
+) -> TranslationEvent:
     """One event for each member, because a model of 8760 hours holds few members and many
     rows."""
-    for member in members:
-        destination = build_osemosys_parameter(membership.parameter, member, MEMBERSHIP_FLAG)
-        if is_day_structure_invented:
-            recorder.append(build_defaulted([destination], _INVENTED_MEMBERSHIP_NOTE))
-            continue
-        source = build_sienna_source(_RECORD_KIND, member, membership.field, member)
-        recorder.append(build_derived([source], [destination], membership.derivation))
+    destination = build_osemosys_parameter(membership.parameter, member, MEMBERSHIP_FLAG)
+    if calendar.is_day_structure_invented or record is None:
+        return build_defaulted([destination], _INVENTED_MEMBERSHIP_NOTE)
+    source = build_sienna_source(_RECORD_KIND, record, membership.field, member)
+    return build_derived([source], [destination], membership.derivation)
