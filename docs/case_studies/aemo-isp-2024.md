@@ -375,6 +375,42 @@ holds. We generated the SEM model and the CAISO model in full instead. [Running 
 in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
 states every rule of the toolchain that the leg obeys. We did this test on 2026-12-03.
 
+### Solving the written model
+
+The section above reads the written model. This section solves it, and puts the answer beside a
+PyPSA dispatch of the same Sienna system.
+
+The whole written model is too large for one machine, so the test cuts it to the first 192 steps
+of its series, 2025-01-01 to 2025-01-04, and makes those steps the whole year.
+[Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
+states the cut, and the four repairs that a solve needs. GNU
+MathProg generated the cut model with the fast OSeMOSYS formulation, which holds 1,964,621 rows and
+1,949,928 columns, and HiGHS 1.14.0 solved it. The same model with a season for each day, one day
+type and a daily time bracket for each step of a day holds 5,071,277 rows and 1,969,224 columns.
+
+| What we measured | Unit | As the leg writes it | With a day structure | The PyPSA dispatch |
+| --- | --- | --- | --- | --- |
+| Installed capacity | GW | 81.3 | 81.3 | 81.0 |
+| Demand | TWh | 172.6 | 172.6 | 172.6 |
+| Production of the generators | TWh | 137.9 | 172.3 | 172.7 |
+| Production of the storages | TWh | 39.1 | 0.0 | 2.1 |
+| Energy that the storages take in | TWh | 0.0 | 0.0 | 0.0 |
+| Unserved energy | GWh | 242.5 | 343.8 | 0.0 |
+
+Two differences stand out:
+
+- **The storages supply 39.1 TWh and take in nothing.** The written model states `SEASON`,
+  `DAYTYPE` and `DAILYTIMEBRACKET` with no member, so GNU MathProg generates no storage
+  constraint. The generators then supply 20.2% less than the PyPSA dispatch, and the storages
+  supply that difference as free energy.
+- **A day structure holds the storages at zero.** The leg writes no `StorageMaxChargeRate` row and
+  no `StorageMaxDischargeRate` row, and the default of both is 0. With the three sets filled, the
+  storages supply nothing, and the generators come within 0.2% of the PyPSA dispatch.
+
+Both runs leave energy unserved, because the hydro fleet of this model neither stores nor receives
+water. [What the number does not cover](#what-the-number-does-not-cover) states that limit. This
+model states no emission rate, so neither side reports an emission. We did this test on 2026-12-03.
+
 ### Read the written model again
 
 tz-oss-interop reads the model that it writes. This run proves that, and

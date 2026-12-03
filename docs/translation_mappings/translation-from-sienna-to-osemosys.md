@@ -238,11 +238,124 @@ This is the one rule that is open. The fix gives the sidecar a record that carri
 table of any energy model format, which both OSeMOSYS legs then read and write. That record is a
 convention, so the owner chooses it.
 
+## Solving the written model
+
+The section above proves that the OSeMOSYS toolchain reads the written model. This section solves
+the written model, and puts the result beside a PyPSA dispatch of the same Sienna system.
+
+We did this test on 2026-12-03, on the SEM, CAISO and AEMO case studies. We used otoole 1.1.5, the
+OSeMOSYS GNU MathProg implementation v1.0.1, GLPK 5.0 and HiGHS 1.14.0. The AETOS round trip has
+its own solve, which [the AETOS page](../case_studies/aetos.md#solving-the-written-model) states.
+The CEN model is too large for one machine, and
+[the CEN page](../case_studies/cen-po12meses-2026-09.md#what-the-osemosys-toolchain-does-with-the-written-model)
+states its size.
+
+### How the test cuts the model
+
+A written model holds one timeslice for each step of its series, and GNU MathProg needs more memory
+for that model than one machine holds. Each test therefore keeps the first steps of the series, and
+it makes those steps the whole year. The SEM test and the CAISO test keep 168 timeslices, which is
+one week. The AEMO test keeps 192. The cut changes three tables:
+
+- `YearSplit` of each kept timeslice becomes 1 divided by the number of kept timeslices.
+- `SpecifiedDemandProfile` of each kept timeslice becomes its share of the kept steps.
+- `SpecifiedAnnualDemand` rises by 8,760 divided by the number of kept timeslices, so each kept step
+  keeps the power of the source model.
+
+The PyPSA side solves the same steps of the same Sienna system, and it multiplies each result by the
+same number. The demand of the written model and the demand of the PyPSA network agree to the first
+decimal place in each of the three models, so the two sides state the same problem.
+
+Four rules below stop a solve, or make it answer a different question. The test repairs each one by
+hand, and this section says how.
+
+### OSeMOSYS holds capacity as a decision variable
+
+An OSeMOSYS model builds capacity in every year of its horizon. A model that states no
+`TotalAnnualMaxCapacity` row therefore builds as much capacity as the objective wants, and its
+answer is not the dispatch of the fleet that the source model states.
+
+The leg writes `ResidualCapacity` from the rating of each component, and it writes no
+`TotalAnnualMaxCapacity` row. Each test writes one `TotalAnnualMaxCapacity` row for each technology
+and year, equal to the `ResidualCapacity` of that technology, so that the solve holds the fleet of
+the source model.
+
+### A model with no season holds no storage constraint
+
+Every storage constraint of OSeMOSYS v1.0.1, S1 to S15 and SC1 to SC6, takes `SEASON`, `DAYTYPE` and
+`DAILYTIMEBRACKET` as its index. A model whose three sets hold no member generates none of those
+constraints. Its storage then supplies energy that it never took in.
+
+A Sienna calendar that states a representative period gives the leg a season, a day type and a daily
+time bracket. A Sienna calendar that states a full year of hours states no representative period, so
+the leg writes the three sets with a header and no member. The written AETOS model holds 4 seasons,
+1 day type and 24 daily time brackets. The written SEM, CAISO and AEMO models hold none.
+
+The SEM solve measures the result. The charging technologies take in 0.000 TWh, and the discharging
+technologies put out 10.984 TWh.
+
+### A storage with no charge rate holds no charge
+
+`SC5_MaxChargeConstraint` limits the charge of a storage in one daily time bracket to
+`StorageMaxChargeRate`, and `SC6_MaxDischargeConstraint` limits its discharge to
+`StorageMaxDischargeRate`. The default of both parameters is 0.
+
+The leg writes a header and no row for both parameters. A model whose three calendar sets hold no
+member generates neither constraint, so the default does nothing there. A model whose three sets
+hold a member holds every storage at zero.
+
+Each test added a season for each day, one day type, and a daily time bracket for each hour of a
+day, to measure that second case. The storage of each of the three models then supplied 0.0 TWh.
+
+The written AETOS model needs no such repair, because it states 4 seasons, 1 day type and 24 daily
+time brackets of its own. Its 26 storages supply 0.0 TWh, and they take in 0.0 TWh.
+
+### OSeMOSYS states no unserved energy
+
+An OSeMOSYS model holds no variable for the load that it does not serve. One hour that the fleet
+cannot cover therefore makes the whole solve infeasible.
+
+Each test adds one technology for each fuel that holds a demand, at a variable cost of 100,000 for
+each MWh. The solve then reports the energy that the fleet cannot supply. That technology stands
+where the load shedding generator of a PyPSA network stands.
+
+### What the solve gives
+
+Each row is one dispatch of a written model, beside a PyPSA dispatch of the same Sienna system over
+the same hours. Each percentage is the difference against the PyPSA dispatch. "As the leg writes it"
+holds the three calendar sets with no member. "With a day structure" adds the season, the day type
+and the daily time bracket by hand.
+
+| Model | Variant | Installed capacity | Production of the generators | Production of the storages | Unserved energy |
+| --- | --- | --- | --- | --- | --- |
+| SEM | As the leg writes it | +0.4% | -14.6% | +1,176.5% | 0.0 GWh |
+| SEM | With a day structure | +0.4% | -0.2% | -100.0% | 0.0 GWh |
+| CAISO | As the leg writes it | +1.4% | -33.7% | +1,087.2% | 774.0 GWh |
+| CAISO | With a day structure | +1.4% | -4.3% | -100.0% | 15,849.2 GWh |
+| AEMO | As the leg writes it | +0.5% | -20.2% | +1,753.8% | 242.5 GWh |
+| AEMO | With a day structure | +0.5% | -0.2% | -100.0% | 343.8 GWh |
+
+Four facts explain the table:
+
+- **The installed capacity is a little above the PyPSA capacity in each model.** A discharging
+  technology must cover the loss of its discharge, so its capacity is above the rating of its
+  storage. "How faithful the written model is" of each case study page states that rule.
+- **The free storage energy hides the shortfall of the generators.** As the leg writes it, the
+  storages of each model supply more than ten times what they supply in PyPSA, and the generators
+  supply that much less.
+- **A day structure holds the storage at zero, and the generators then agree with PyPSA.** The
+  production of the generators comes within 0.2% for SEM and AEMO. CAISO is 4.3% low, and it leaves
+  15,849.2 GWh unserved, because its storage fleet is 18.1 GW of its 125.2 GW.
+- **The test measures no emission.** Neither side states an emission rate for these three models, so
+  both report 0 t.
+
 ### What this test does not cover
 
-The test proves that the OSeMOSYS toolchain reads the written model. It does not prove that a
-solve of the written model repeats a solve of the source model. No page of this repository
-compares the two solves today.
+- **A year.** Each test covers one week, which it treats as the whole year.
+- **A reserve.** Neither side holds back capacity for a reserve.
+- **A correct storage.** Both variants above are wrong. The first lets a storage supply free energy,
+  and the second stops it. A right answer needs a calendar decision and a charge rate decision, and
+  the owner makes both.
 
 ## From a Sienna system
 

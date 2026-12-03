@@ -1076,6 +1076,22 @@ A run that forbids every build is infeasible, and so is a run that allows a buil
 model states no capacity. The fleet that the written model states therefore does not meet the
 demand that it states on its own.
 
+**The storages of the written model supply nothing.** This model states 4 seasons, 1 day type and
+24 daily time brackets, so GNU MathProg generates every storage constraint of OSeMOSYS v1.0.1. The
+leg writes no `StorageMaxChargeRate` row and no `StorageMaxDischargeRate` row, and the default of
+both is 0, so `SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` hold each of the 26
+storages at zero. A run over the whole 96 timeslices measures it. The charging technologies take in
+0.0 TWh, and the discharging technologies put out 0.0 TWh.
+
+**A run that pins the fleet does not suit this model.** The test of the four PLEXOS case studies
+writes one `TotalAnnualMaxCapacity` row for each technology, equal to its `ResidualCapacity`, so
+that the solve holds the fleet of the source model.
+[Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
+states that repair. The fuel supply technologies of AETOS carry no residual capacity, because the
+published model builds them. Such a run therefore takes 4,268.4 TWh of its 11,418.8 TWh from the
+priced technologies that stand for unserved energy. The free build run above is the run that this
+model wants.
+
 ### What the AETOS round trip does not exercise
 
 - **A reservoir.** The forward leg writes no `HydroReservoir` and no `HydroTurbine` for this
