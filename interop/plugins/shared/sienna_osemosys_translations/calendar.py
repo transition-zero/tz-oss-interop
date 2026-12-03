@@ -39,6 +39,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.warning_text import name_a_few
+from interop.ports.outbound.reporting import SourceField
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,8 @@ _HOURS_FIELD = "hours"
 _WEIGHT_FIELD = "weight"
 _TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
+_SEASON_FIELD = "season"
+_DAY_TYPE_FIELD = "day_type"
 
 _UNUSABLE_REASON = (
     "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
@@ -97,6 +100,24 @@ _WINDOW_WARNING = (
 # A window of whole hours sums its own step, so the check allows the rounding of that sum and
 # nothing more: a window of 8759 hours is one hour short of the year and not rounding.
 _WINDOW_TOLERANCE_HOURS = 1e-6
+_UNREADABLE_MEMBER_NOTE = (
+    "the {field} of the representative period is {value}, which is no number, and the OSeMOSYS "
+    "model file subtracts 1 from a season and takes the lowest day type, so a model that holds "
+    "a storage and this member does not generate"
+)
+_UNREADABLE_MEMBER_WARNING = (
+    "%s: %d representative period record(s) state a season or a day type that is no number, so "
+    "a written model that holds a storage does not generate: %s"
+)
+_DISAGREEING_WEIGHT_NOTE = (
+    "the representative period occurs {weight} time(s) in the year and its day type holds "
+    "{days} day(s), and a daily time bracket of this leg is one hour of the year, so the "
+    "storage equations weigh this timeslice two ways"
+)
+_DISAGREEING_WEIGHT_WARNING = (
+    "%s: %d representative period record(s) state a weight that their days_in_day_type does "
+    "not match, so the storage equations of the written model weigh them two ways: %s"
+)
 _DISAGREEING_DAYS_WARNING = (
     "%s: %d representative period record(s) state a day count that another record of their "
     "season and day type already states, so the leg keeps the first of each: %s"
@@ -183,7 +204,91 @@ def build_calendar(
         timeslice for record in usable for timeslice in _list_period_timeslices(record)
     )
     _report_part_year_calendar(timeslices, recorder)
-    return Calendar(timeslices, _list_day_type_days(usable, recorder))
+    days = _list_day_type_days(usable, recorder)
+    _report_unreadable_members(usable, recorder)
+    _report_disagreeing_weights(usable, days, recorder)
+    return Calendar(timeslices, days)
+
+
+def _report_unreadable_members(
+    usable: list[RepresentativePeriodExtension], recorder: ScopedRecorder
+) -> None:
+    """Say so where a record names a season or a day type that is no number.
+
+    `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1` and `S11_and_S12` takes the lowest
+    day type, so GNU MathProg refuses a member that it cannot read as a number.
+    """
+    faulted = [(record, _find_unreadable_field(record)) for record in usable]
+    unreadable = [(record, field) for record, field in faulted if field is not None]
+    for record, field in unreadable:
+        note = _UNREADABLE_MEMBER_NOTE.format(field=field, value=getattr(record, str(field)))
+        recorder.append(build_not_mapped([_build_record_source(record, str(field))], note))
+    _warn_about_records([record for record, _ in unreadable], _UNREADABLE_MEMBER_WARNING)
+
+
+def _find_unreadable_field(record: RepresentativePeriodExtension) -> str | None:
+    """The first field of the record that states a member GNU MathProg cannot read."""
+    if not _is_number(record.season):
+        return _SEASON_FIELD
+    if not _is_number(record.day_type):
+        return _DAY_TYPE_FIELD
+    return None
+
+
+def _is_number(member: str | None) -> bool:
+    """Whether the member states a number, which the model file does arithmetic on."""
+    if member is None:
+        return True
+    try:
+        float(member)
+    except ValueError:
+        return False
+    return True
+
+
+def _report_disagreeing_weights(
+    usable: list[RepresentativePeriodExtension],
+    days: tuple[DayTypeDays, ...],
+    recorder: ScopedRecorder,
+) -> None:
+    """Say so where the weight of a record and the days of its day type do not agree.
+
+    OSeMOSYS weighs the level of a storage by `YearSplit` at the start of a season and by
+    `DaySplit` times `DaysInDayType` at the start of a day type. One bracket of this leg is one
+    hour of the year, so the two agree only where the weight equals the days of the day type.
+    """
+    stated = {(day.season, day.day_type): day.days for day in days}
+    faulted = [
+        (record, stated[_build_day_key(record)])
+        for record in usable
+        if _build_day_key(record) in stated and stated[_build_day_key(record)] != record.weight
+    ]
+    for record, held in faulted:
+        note = _DISAGREEING_WEIGHT_NOTE.format(weight=f"{record.weight:g}", days=f"{held:g}")
+        recorder.append(build_not_mapped([_build_record_source(record, _DAYS_FIELD)], note))
+    _warn_about_records([record for record, _ in faulted], _DISAGREEING_WEIGHT_WARNING)
+
+
+def _build_day_key(record: RepresentativePeriodExtension) -> tuple[str, str]:
+    """The season and the day type of the record, as the day counts are keyed."""
+    return (str(record.season), str(record.day_type))
+
+
+def _build_record_source(record: RepresentativePeriodExtension, field: str) -> SourceField:
+    """The field of the record that an event names."""
+    return build_sienna_source(_RECORD_KIND, record.name, field, getattr(record, field, None))
+
+
+def _warn_about_records(faulted: list[RepresentativePeriodExtension], warning: str) -> None:
+    """One warning naming a few of the records, where the list holds any."""
+    if not faulted:
+        return
+    log.warning(
+        warning,
+        SIENNA_TO_OSEMOSYS_PIPELINE,
+        len(faulted),
+        name_a_few([record.name for record in faulted]),
+    )
 
 
 def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: ScopedRecorder) -> None:

@@ -34,6 +34,34 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
       | R1     | DAM_G      | DAM     | 1                 | 1     |
     And the file "decisions.md" contains "ResidualStorageCapacity"
 
+  Scenario: the reservoir states the rate at which it can charge and discharge
+    `SC6_MaxDischargeConstraint` bounds the discharge of every member of the STORAGE set, and
+    the default of `StorageMaxDischargeRate` is 0, so a reservoir with no rate stops its own
+    turbines as soon as the model holds a season. OSeMOSYS bounds an activity of a whole year
+    there, so each rate is a fleet times the `CapacityToActivityUnit` of the model, 8760.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 20
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE  |
+      | R1     | DAM     | 438000 |
+    And the otoole CSV file "outputs/model/csv/StorageMaxChargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE  |
+      | R1     | DAM     | 175200 |
+
+  Scenario: a reservoir gives the model a season of its own
+    A system that holds a reservoir and no battery still needs a calendar, because the level
+    equations of OSeMOSYS index every member of the STORAGE set by the season.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 0
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has 1 rows
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has 4 rows
+
   Scenario: the turbine of the reservoir stays one technology
     The generator group already wrote the turbine, so the reservoir adds no second technology
     for it and the turbine keeps the fleet that its base power states.

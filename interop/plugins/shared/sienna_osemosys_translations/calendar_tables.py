@@ -91,15 +91,21 @@ def _set_day_split(
 ) -> None:
     brackets = _list_brackets(calendar)
     share = calendar.bracket.share
-    rows = [
+    append_parameter_rows(state, DAY_SPLIT, _list_day_split_rows(brackets, years, share))
+    for bracket in brackets:
+        destination = build_osemosys_parameter(DAY_SPLIT, bracket, share)
+        recorder.append(build_defaulted([destination], calendar.bracket.note))
+
+
+def _list_day_split_rows(
+    brackets: Sequence[str], years: Sequence[int], share: float
+) -> list[dict[str, object]]:
+    """One row for each daily time bracket of each year, all of the same share."""
+    return [
         {DAILY_TIME_BRACKET: bracket, YEAR: year, VALUE_COL: share}
         for bracket in brackets
         for year in years
     ]
-    append_parameter_rows(state, DAY_SPLIT, rows)
-    for bracket in brackets:
-        destination = build_osemosys_parameter(DAY_SPLIT, bracket, share)
-        recorder.append(build_defaulted([destination], calendar.bracket.note))
 
 
 def _list_brackets(calendar: Calendar) -> list[str]:

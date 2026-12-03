@@ -25,7 +25,13 @@ import polars as pl
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import UNIT_MW, UNIT_MWH, UNIT_PER_UNIT, Framework
+from interop.plugins.shared.constants import (
+    UNIT_MW,
+    UNIT_MWH,
+    UNIT_MWH_PER_YEAR,
+    UNIT_PER_UNIT,
+    Framework,
+)
 from interop.plugins.shared.osemosys_canonical.constants import (
     OPERATING_MODE,
     REGION,
@@ -47,11 +53,15 @@ from interop.plugins.shared.sienna_constants import (
     SiennaTable,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    CAPACITY_TO_ACTIVITY,
     NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
-from interop.plugins.shared.sienna_osemosys_translations.generator_columns import HELD_MODE
+from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
+    CAPACITY_MW,
+    HELD_MODE,
+)
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
     RESERVOIR_COUNTED_NOUN,
@@ -99,6 +109,14 @@ _INFLOW_LINK_DERIVATION = (
     "1, because one unit of the activity of the inflow technology stores one MWh of the energy "
     "of the reservoir"
 )
+_DISCHARGE_RATE_DERIVATION = (
+    "the fleet of every turbine that draws on the reservoir, times the activity of one unit of "
+    "capacity over a year, because the rate bounds an activity and not a power"
+)
+_CHARGE_RATE_DERIVATION = (
+    "the inflow of the reservoir, times the activity of one unit of capacity over a year, "
+    "because the rate bounds an activity and not a power"
+)
 _INFLOW_CAPACITY_DERIVATION = (
     "the inflow of the reservoir, which its own charging technology holds as its fleet"
 )
@@ -138,11 +156,13 @@ class SkippedAttribute(NamedTuple):
 
 
 class TurbineDraw(NamedTuple):
-    """One turbine that draws on a reservoir: the technology, its region and its mode."""
+    """One turbine that draws on a reservoir: the technology, its region, its mode and its
+    fleet."""
 
     technology: str
     region: str
     mode: str
+    capacity_mw: float
 
 
 class ReservoirRow(NamedTuple):
@@ -165,6 +185,11 @@ class ReservoirRow(NamedTuple):
     def lowest_share(self) -> float:
         """The lowest level of the reservoir, as the share of its energy that OSeMOSYS states."""
         return self.lowest_level_mwh / self.energy_mwh
+
+    @property
+    def turbine_capacity_mw(self) -> float:
+        """The fleet of every turbine that draws on the reservoir."""
+        return sum(turbine.capacity_mw for turbine in self.turbines)
 
     def build_source(self, stated: StatedField) -> SourceField:
         """The Sienna field of this reservoir that an event names."""
@@ -231,7 +256,7 @@ def _build_turbine_draws(
     """One row for each reservoir and turbine pair, with the region and the mode of its
     turbine."""
     turbines = _build_turbine_ids(state).join(
-        generators.select(TECHNOLOGY, REGION, HELD_MODE), on=TECHNOLOGY, how="inner"
+        generators.select(TECHNOLOGY, REGION, HELD_MODE, CAPACITY_MW), on=TECHNOLOGY, how="inner"
     )
     named = reservoirs.select(
         SiennaHydroReservoirCol.NAME,
@@ -285,7 +310,7 @@ def _list_turbine_draws(name: str, draws: pl.DataFrame) -> tuple[TurbineDraw, ..
     """Each turbine of one reservoir, in the order that the reservoir names them."""
     rows = draws.filter(pl.col(SiennaHydroReservoirCol.NAME) == name)
     return tuple(
-        TurbineDraw(row[TECHNOLOGY], row[REGION], row[HELD_MODE])
+        TurbineDraw(row[TECHNOLOGY], row[REGION], row[HELD_MODE], float(row[CAPACITY_MW]))
         for row in rows.iter_rows(named=True)
     )
 
@@ -298,8 +323,22 @@ def _list_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     yield _build_energy_value(reservoir)
     yield _build_level_start_value(reservoir)
     yield _build_lowest_level_value(reservoir)
+    yield _build_discharge_rate_value(reservoir)
     yield from _list_draw_values(reservoir)
     yield from _list_inflow_values(reservoir)
+
+
+def _build_discharge_rate_value(reservoir: ReservoirRow) -> WrittenValue:
+    """`SC6_MaxDischargeConstraint` stops every storage where the model states no rate."""
+    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
+    return WrittenValue(
+        StorageParameter.MAX_DISCHARGE_RATE,
+        reservoir.storage_keys,
+        reservoir.turbine_capacity_mw * CAPACITY_TO_ACTIVITY,
+        UNIT_MWH_PER_YEAR,
+        reservoir.build_source(stated),
+        _DISCHARGE_RATE_DERIVATION,
+    )
 
 
 def _build_energy_value(reservoir: ReservoirRow) -> WrittenValue:
@@ -377,7 +416,20 @@ def _list_inflow_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     stated = StatedField(SiennaHydroReservoirCol.INFLOW, reservoir.inflow_mw, UNIT_MW)
     yield _build_inflow_link_value(reservoir, technology, stated)
     yield _build_inflow_capacity_value(reservoir, technology, stated)
+    yield _build_charge_rate_value(reservoir, stated)
     yield _build_inflow_investment_value(reservoir, technology, stated)
+
+
+def _build_charge_rate_value(reservoir: ReservoirRow, stated: StatedField) -> WrittenValue:
+    """`SC5_MaxChargeConstraint` stops every storage where the model states no rate."""
+    return WrittenValue(
+        StorageParameter.MAX_CHARGE_RATE,
+        reservoir.storage_keys,
+        reservoir.inflow_mw * CAPACITY_TO_ACTIVITY,
+        UNIT_MWH_PER_YEAR,
+        reservoir.build_source(stated),
+        _CHARGE_RATE_DERIVATION,
+    )
 
 
 def _build_inflow_link_value(

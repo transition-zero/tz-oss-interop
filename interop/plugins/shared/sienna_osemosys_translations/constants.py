@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from interop.plugins.shared.constants import HOURS_PER_YEAR
+
 SIENNA_TO_OSEMOSYS_PIPELINE = "sienna-to-osemosys"
 
 # The character between a region and a fuel in the name of a Sienna bus, and between the key
@@ -24,6 +26,11 @@ MEMBERSHIP_FLAG = 1.0
 
 # The one year of a model whose sidecar names no year and whose series states no timestamp.
 UNDATED_YEAR = 1
+
+# The activity of one unit of capacity over one year, which the written model states as
+# `CapacityToActivityUnit`. A rate parameter bounds an activity, so it reads megawatts through
+# this number and a rate written against another number bounds the wrong quantity.
+CAPACITY_TO_ACTIVITY = HOURS_PER_YEAR
 
 # The megawatts of new capacity that a technology the leg invents may build. OSeMOSYS reads
 # the default of the parameter as no limit, so a technology that stands for a physical limit
