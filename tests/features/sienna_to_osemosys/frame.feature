@@ -262,14 +262,91 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log contains "one timeslice for each of the 4 snapshot(s) of the series"
     And the log does not contain "as a whole year"
 
-  Scenario: no set holds a member that no parameter table names
-    An invented calendar states no season, no day type and no daily time bracket, so no
-    parameter table names one and the written model declares none of the three sets.
+  Scenario: a system with no storage holds no season, no day type and no daily time bracket
+    OSeMOSYS reads the three sets for the level of a storage alone, and each one multiplies
+    the rows of the written model, so a system that holds no storage keeps the smaller
+    calendar and no parameter table names a member of the three.
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/SEASON.csv" holds no row
     And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" holds no row
     And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" holds no row
+
+  Scenario: a storage gives an invented calendar the day structure of its own series
+    OSeMOSYS tracks the level of a storage by the season, the day type and the daily time
+    bracket, so a calendar that states none of the three gives no level equation and lets a
+    storage discharge energy that nothing charged. The four snapshots sit on one date and one
+    hour apart, so the model holds one season, one day type and four daily time brackets.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+      | 3     |
+      | 4     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
+      | TIMESLICE | SEASON | VALUE |
+      | 1         | 1      | 1     |
+      | 2         | 1      | 1     |
+      | 3         | 1      | 1     |
+      | 4         | 1      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionlh.csv" has the rows:
+      | TIMESLICE | DAILYTIMEBRACKET | VALUE |
+      | 1         | 1                | 1     |
+      | 2         | 2                | 1     |
+      | 3         | 3                | 1     |
+      | 4         | 4                | 1     |
+
+  Scenario: the day structure weighs each daily time bracket as its own timeslice
+    OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
+    `DaysInDayType` for the level at the start of a day type, so the two must agree. Each
+    date of the series occurs one time, so `DaysInDayType` is 1 and `DaySplit` is the share
+    of the year that one timeslice covers, which four equal timeslices make 0.25.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 1      | 1       | 2020 | 1     |
+    And the otoole CSV file "outputs/model/csv/DaySplit.csv" has the rows:
+      | DAILYTIMEBRACKET | YEAR | VALUE |
+      | 1                | 2020 | 0.25  |
+      | 2                | 2020 | 0.25  |
+      | 3                | 2020 | 0.25  |
+      | 4                | 2020 | 0.25  |
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" sums the VALUE column to 1 for each "YEAR"
+
+  Scenario: each date of the series is a season of its own, in time order
+    OSeMOSYS carries the level of a storage from season `ls-1` to season `ls`, so a season
+    that is one date of the series carries the level from one date to the next. The four
+    snapshots sit 2190 hours apart, so each one is a date of its own.
+    Given the PowerLoad "L1" states a max_active_power series of 10 20 30 40 every 2190 hours
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+      | 3     |
+      | 4     |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
+      | TIMESLICE | SEASON | VALUE |
+      | 1         | 1      | 1     |
+      | 2         | 2      | 1     |
+      | 3         | 3      | 1     |
+      | 4         | 4      | 1     |
 
   Scenario: the YEAR set holds the years that the sidecar names
     The leg writes a dispatch model over the years that the `ByYear` fields of the sidecar name.

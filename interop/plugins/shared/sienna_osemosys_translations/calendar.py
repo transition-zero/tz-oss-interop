@@ -138,11 +138,33 @@ class DayTypeDays(NamedTuple):
     days: float
 
 
+class BracketLength(NamedTuple):
+    """The share of the year that one occurrence of one daily time bracket covers, and why.
+
+    OSeMOSYS reads `YearSplit` for the level of a storage at the start of a season and
+    `DaySplit` times `DaysInDayType` for its level at the start of a day type, so this share
+    times the days of the day type must give the `YearSplit` of the timeslice.
+    """
+
+    share: float
+    note: str
+
+
+# One timeslice of a representative period covers one hour, and the period repeats over the
+# days of its day type, so one occurrence of its bracket is one hour of the year.
+HOUR_BRACKET = BracketLength(
+    1.0 / HOURS_PER_YEAR,
+    "one timeslice covers one hour, so every daily time bracket is one hour of the 8760 hours "
+    "of a year and no Sienna field states its length",
+)
+
+
 class Calendar(NamedTuple):
     """Every hour of the model, and the days of each day type that a record states."""
 
     timeslices: tuple[Timeslice, ...]
     day_type_days: tuple[DayTypeDays, ...]
+    bracket: BracketLength = HOUR_BRACKET
 
 
 def build_calendar(

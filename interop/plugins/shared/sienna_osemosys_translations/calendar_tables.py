@@ -11,7 +11,6 @@ from typing import NamedTuple
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import HOURS_PER_YEAR
 from interop.plugins.shared.osemosys_canonical.constants import (
     DAILY_TIME_BRACKET,
     DAY_TYPE,
@@ -52,14 +51,7 @@ _INVENTED_YEAR_SPLIT_NOTE = (
     "the sidecar states no representative period, so the share of this timeslice is an equal "
     "share of the year and no Sienna field states it"
 )
-_DAY_SPLIT_NOTE = (
-    "one timeslice covers one hour, so every daily time bracket is one hour of the 8760 hours "
-    "of a year and no Sienna field states its length"
-)
 _DAYS_DERIVATION = "the days_in_day_type of the representative period, as it stands"
-
-# One timeslice covers one hour, so every daily time bracket is one hour long.
-_BRACKET_SHARE = 1.0 / HOURS_PER_YEAR
 
 
 def set_calendar_tables(
@@ -98,15 +90,16 @@ def _set_day_split(
     state: State, calendar: Calendar, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     brackets = _list_brackets(calendar)
+    share = calendar.bracket.share
     rows = [
-        {DAILY_TIME_BRACKET: bracket, YEAR: year, VALUE_COL: _BRACKET_SHARE}
+        {DAILY_TIME_BRACKET: bracket, YEAR: year, VALUE_COL: share}
         for bracket in brackets
         for year in years
     ]
     append_parameter_rows(state, DAY_SPLIT, rows)
     for bracket in brackets:
-        destination = build_osemosys_parameter(DAY_SPLIT, bracket, _BRACKET_SHARE)
-        recorder.append(build_defaulted([destination], _DAY_SPLIT_NOTE))
+        destination = build_osemosys_parameter(DAY_SPLIT, bracket, share)
+        recorder.append(build_defaulted([destination], calendar.bracket.note))
 
 
 def _list_brackets(calendar: Calendar) -> list[str]:
