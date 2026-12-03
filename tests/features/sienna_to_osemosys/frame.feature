@@ -674,6 +674,22 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | SEASON | DAYTYPE | YEAR | VALUE |
       | 1      | 1       | 2030 | 3     |
 
+  Scenario: a record of one of two day types that states no day count is reported
+    `S11_and_S12_StorageLevelDayTypeStart` reads DaysInDayType for each day type below the one
+    that it holds, so a set of two day types reads a count that no record states.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system has a representative_period extension record "B" with "day_type" set to "2"
+    And the system has a representative_period extension record "B" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state more than one day type between them and no day count"
+    And the file "decisions.md" contains "the representative period states no days_in_day_type"
+
   Scenario: a YEAR set that leaves a gap is reported where the system holds a storage
     `S5_and_S6_StorageLevelYearStart` reads year y-1 for every year above the lowest, so a
     YEAR set that holds 2030 and 2035 puts the level of a storage outside its own domain.
@@ -682,6 +698,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the log contains "the YEAR set of the written model leaves 1 gap(s)"
+    And the file "decisions.md" contains "osemosys.YEAR.2035"
     And the file "decisions.md" contains "the YEAR set of the written model holds no year 2034"
 
   Scenario: a record that states a day type and no season keeps that day type

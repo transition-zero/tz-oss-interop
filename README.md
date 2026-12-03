@@ -203,9 +203,10 @@ Four facts about a translation are known and measured:
 - **A written OSeMOSYS model dispatches its storage.** OSeMOSYS tracks the level of a storage by
   the season, the day type and the daily time bracket, and it bounds the flow of a storage by
   `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose defaults are both 0. The leg writes
-  both rates for every storage, and it writes the season, the day type and the daily time
-  bracket of each timeslice from the representative period records of the system. It reports
-  each record that it cannot read, because such a record leaves a timeslice out of every
+  both rates for every storage. It takes the season, the day type and the daily time bracket of
+  each timeslice from the representative period records of the system, and where no record
+  states them it writes them from the dates of the series. It reports each record that states
+  one of the three and not the others, because such a record leaves its timeslice out of every
   storage equation.
   [Solving the written model](docs/translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
   measures the result. The energy that reaches the storages of each model, times the efficiency

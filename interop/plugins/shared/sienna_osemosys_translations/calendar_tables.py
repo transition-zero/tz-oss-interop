@@ -21,6 +21,7 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     YEAR,
 )
 from interop.plugins.shared.sienna_osemosys_translations.calendar import (
+    BracketLength,
     Calendar,
     DayTypeDays,
     Timeslice,
@@ -39,7 +40,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
     build_sienna_source,
 )
-from interop.ports.outbound.reporting import TranslationEvent
+from interop.ports.outbound.reporting import DestinationField, TranslationEvent
 
 YEAR_SPLIT = "year_split"
 DAY_SPLIT = "day_split"
@@ -52,6 +53,10 @@ _RECORD_KIND = "representative_period"
 _WEIGHT_FIELD = "weight"
 _DAYS_FIELD = "days_in_day_type"
 _YEAR_SPLIT_DERIVATION = "the weight of the representative period / the 8760 hours of a year"
+_DAY_SPLIT_DERIVATION = (
+    "the weight of the representative period / the 8760 hours of a year, because one timeslice "
+    "of the day structure that the leg wrote covers one daily time bracket"
+)
 _INVENTED_YEAR_SPLIT_NOTE = (
     "the sidecar states no representative period, so the share of this timeslice is an equal "
     "share of the year and no Sienna field states it"
@@ -60,10 +65,6 @@ _DAYS_DERIVATION = "the days_in_day_type of the representative period, as it sta
 _INVENTED_DAYS_NOTE = (
     "no representative period states the day structure of the calendar, so each season of it "
     "holds one day and no Sienna field states the days of that day type"
-)
-_INVENTED_MEMBERSHIP_NOTE = (
-    "no representative period states the season, the day type or the daily time bracket of "
-    "this timeslice, so the leg wrote all three"
 )
 
 
@@ -107,7 +108,17 @@ def _set_day_split(
     append_parameter_rows(state, DAY_SPLIT, _list_day_split_rows(brackets, years, share))
     for bracket in brackets:
         destination = build_osemosys_parameter(DAY_SPLIT, bracket, share)
-        recorder.append(build_defaulted([destination], calendar.bracket.note))
+        recorder.append(_build_day_split_event(calendar.bracket, destination))
+
+
+def _build_day_split_event(
+    bracket: BracketLength, destination: DestinationField
+) -> TranslationEvent:
+    """The event names the record that states the weight behind the length of the bracket."""
+    if bracket.record is None or bracket.weight is None:
+        return build_defaulted([destination], bracket.note)
+    source = build_sienna_source(_RECORD_KIND, bracket.record, _WEIGHT_FIELD, bracket.weight)
+    return build_derived([source], [destination], _DAY_SPLIT_DERIVATION, bracket.note)
 
 
 def _list_day_split_rows(
@@ -177,15 +188,15 @@ class _Membership(NamedTuple):
     read_member: Callable[[Timeslice], str | None]
     field: str
     derivation: str
-    read_source_value: Callable[[str, _MemberOrigin], object]
+    build_source_value: Callable[[str, _MemberOrigin], object]
 
 
-def _read_member_value(member: str, origin: _MemberOrigin) -> object:
+def _build_member_value(member: str, origin: _MemberOrigin) -> object:
     """A season and a day type are the member that the record states."""
     return member
 
 
-def _read_hours_value(member: str, origin: _MemberOrigin) -> object:
+def _build_hours_value(member: str, origin: _MemberOrigin) -> object:
     """A daily time bracket is one hour of the span that the `hours` of the record states."""
     return origin.hours
 
@@ -197,7 +208,7 @@ _MEMBERSHIPS = (
         lambda timeslice: timeslice.season,
         "season",
         "the season of the representative period that holds the hour",
-        _read_member_value,
+        _build_member_value,
     ),
     _Membership(
         TIMESLICE_IN_DAY_TYPE,
@@ -205,7 +216,7 @@ _MEMBERSHIPS = (
         lambda timeslice: timeslice.day_type,
         "day_type",
         "the day type of the representative period that holds the hour",
-        _read_member_value,
+        _build_member_value,
     ),
     _Membership(
         TIMESLICE_IN_DAILY_TIME_BRACKET,
@@ -213,7 +224,7 @@ _MEMBERSHIPS = (
         lambda timeslice: timeslice.bracket,
         "hours",
         "the hour of the representative period, as one timeslice covers one hour",
-        _read_hours_value,
+        _build_hours_value,
     ),
 )
 
@@ -248,8 +259,20 @@ def _build_membership_event(
     rows."""
     destination = build_osemosys_parameter(membership.parameter, member, MEMBERSHIP_FLAG)
     note = calendar.day_structure_note
-    if note is not None or origin.record is None:
-        return build_defaulted([destination], note or _INVENTED_MEMBERSHIP_NOTE)
-    value = membership.read_source_value(member, origin)
-    source = build_sienna_source(_RECORD_KIND, origin.record, membership.field, value)
+    if note is not None:
+        return build_defaulted([destination], note)
+    record = _require_record(origin)
+    value = membership.build_source_value(member, origin)
+    source = build_sienna_source(_RECORD_KIND, record, membership.field, value)
     return build_derived([source], [destination], membership.derivation)
+
+
+def _require_record(origin: _MemberOrigin) -> str:
+    """The record behind one member of a calendar that the records give.
+
+    Every timeslice of such a calendar comes from a record, and a calendar that the leg gives a
+    day structure states a note, so a member with no record behind it is a fault of this code.
+    """
+    if origin.record is None:
+        raise ValueError("a calendar that states no day structure note states a record")
+    return origin.record

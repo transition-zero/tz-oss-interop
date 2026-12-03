@@ -181,6 +181,16 @@ _UNUSABLE_DAYS_WARNING = (
     "%s: %d representative period record(s) state a day count that is no count of days, so "
     "the written model takes the default of DaysInDayType for each: %s"
 )
+_ABSENT_DAYS_WARNING = (
+    "%s: %d representative period record(s) state more than one day type between them and no "
+    "day count, so the written model takes the default of DaysInDayType for each: %s"
+)
+_ABSENT_DAYS_NOTE = (
+    "the representative period states no days_in_day_type, so the leg writes no DaysInDayType "
+    "row for this season and day type, and the written model takes the default of {default}. "
+    "S11_and_S12_StorageLevelDayTypeStart reads that count for a model that holds a storage, "
+    "because the records state more than one day type"
+)
 _UNUSABLE_DAYS_NOTE = (
     "{days} is no count of days, so the leg writes no DaysInDayType row for this season and "
     "day type, and the written model takes the default of {default}"
@@ -242,6 +252,8 @@ class BracketLength(NamedTuple):
 
     share: float
     note: str
+    record: str | None = None
+    weight: float | None = None
 
 
 # One timeslice of a representative period covers one hour, and the period repeats over the
@@ -311,7 +323,7 @@ def build_calendar(
         timeslice for record in usable for timeslice in _list_period_timeslices(record)
     )
     _report_part_year_calendar(timeslices, recorder)
-    return Calendar(timeslices, _list_day_type_days(usable, recorder))
+    return Calendar(timeslices, _build_day_type_days(usable, recorder))
 
 
 def report_calendar_faults(
@@ -681,7 +693,7 @@ def _list_period_timeslices(record: RepresentativePeriodExtension) -> list[Times
     ]
 
 
-def _list_day_type_days(
+def _build_day_type_days(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> tuple[DayTypeDays, ...]:
     kept: dict[tuple[str, str], DayTypeDays] = {}
@@ -702,6 +714,7 @@ def _list_day_type_days(
             name_a_few(sorted(disagreeing)),
         )
     _report_unusable_days(records, kept, recorder)
+    _report_absent_days(records, kept, recorder)
     return tuple(kept.values())
 
 
@@ -719,11 +732,46 @@ def _report_unusable_days(
     faulted = [record for record in records if _is_day_count_unusable(record, kept)]
     for record in faulted:
         _record_unusable_days(record, recorder)
-    if faulted:
-        names = sorted(record.name for record in faulted)
-        log.warning(
-            _UNUSABLE_DAYS_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
-        )
+    _warn_about_days(faulted, _UNUSABLE_DAYS_WARNING)
+
+
+def _report_absent_days(
+    records: list[RepresentativePeriodExtension],
+    kept: Mapping[tuple[str, str], DayTypeDays],
+    recorder: ScopedRecorder,
+) -> None:
+    """Say so where a record of one of several day types states no day count.
+
+    `S11_and_S12_StorageLevelDayTypeStart` reads `DaysInDayType` for each day type below the
+    one that it holds, so a set of two day types reads a count that no record states.
+    """
+    if len({record.day_type for record in records if record.day_type is not None}) < 2:
+        return
+    faulted = [record for record in records if _is_day_count_absent(record, kept)]
+    note = _ABSENT_DAYS_NOTE.format(default=_read_days_default())
+    for record in faulted:
+        source = build_sienna_source(_RECORD_KIND, record.name, _DAYS_FIELD, None)
+        recorder.append(build_not_mapped([source], note))
+    _warn_about_days(faulted, _ABSENT_DAYS_WARNING)
+
+
+def _is_day_count_absent(
+    record: RepresentativePeriodExtension, kept: Mapping[tuple[str, str], DayTypeDays]
+) -> bool:
+    """Whether the record states a season and a day type and no count of days for them."""
+    if record.season is None or record.day_type is None:
+        return False
+    if (record.season, record.day_type) in kept:
+        return False
+    return record.days_in_day_type is None
+
+
+def _warn_about_days(faulted: Sequence[RepresentativePeriodExtension], warning: str) -> None:
+    """One warning naming a few of the records, where the list holds any."""
+    if not faulted:
+        return
+    names = sorted(record.name for record in faulted)
+    log.warning(warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _is_day_count_unusable(

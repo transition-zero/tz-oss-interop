@@ -82,16 +82,16 @@ def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Cal
     if not _is_structure_wanted(calendar):
         return calendar
     structure = _build_day_structure(calendar.timeslices, snapshots)
-    timeslices = _list_dated_timeslices(calendar, structure.members)
+    timeslices = _build_dated_timeslices(calendar, structure.members)
     return Calendar(
         timeslices,
-        _list_day_type_days(timeslices),
+        _build_day_type_days(timeslices),
         _build_bracket(timeslices),
         day_structure_note=structure.note,
     )
 
 
-def _list_dated_timeslices(
+def _build_dated_timeslices(
     calendar: Calendar, members: Sequence[_DayMember]
 ) -> tuple[Timeslice, ...]:
     """Each timeslice of the calendar, under the day structure of its own hour."""
@@ -204,7 +204,7 @@ def _build_dated_timeslice(timeslice: Timeslice, member: _DayMember) -> Timeslic
     return timeslice._replace(season=member.season, day_type=ONE_DAY_TYPE, bracket=member.bracket)
 
 
-def _list_day_type_days(timeslices: Sequence[Timeslice]) -> tuple[DayTypeDays, ...]:
+def _build_day_type_days(timeslices: Sequence[Timeslice]) -> tuple[DayTypeDays, ...]:
     """One day in the day type of each season, because each date of the calendar occurs once."""
     seasons = dict.fromkeys(
         timeslice.season for timeslice in timeslices if timeslice.season is not None
@@ -218,4 +218,5 @@ def _build_bracket(timeslices: Sequence[Timeslice]) -> BracketLength:
     Every invented timeslice takes an equal share of the year, so every bracket of such a
     calendar covers the same share and `DaysInDayType` is 1.
     """
-    return BracketLength(timeslices[0].year_split, _BRACKET_NOTE)
+    first = timeslices[0]
+    return BracketLength(first.year_split, _BRACKET_NOTE, first.record, first.weight)
