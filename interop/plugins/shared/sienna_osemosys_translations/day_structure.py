@@ -16,7 +16,10 @@ the whole year, which is the one span that such a calendar holds.
 
 `DaySplit` states one share for each daily time bracket, and this structure makes one bracket
 of each timeslice, so a calendar whose timeslices cover two shares of the year comes back
-unchanged. `map_calendar` reports the storage that such a calendar leaves with no season.
+unchanged. A calendar where one record states a season and another states none comes back
+unchanged too, because a representative period states its own day structure and the leg does
+not replace it. `report_slotless_timeslices` reports each timeslice that either case leaves
+outside the storage equations.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_defaulted,
     build_osemosys_member,
 )
+from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
@@ -57,14 +61,16 @@ _BRACKET_NOTE = (
 )
 
 
-_NO_SEASON_NOTE = (
-    "the calendar of the system states no season, and OSeMOSYS indexes every level equation of "
-    "a storage by the season, so the written model carries no level for this storage and it "
-    "can put out energy that nothing put in"
+_NO_SLOT_NOTE = (
+    "a timeslice of the calendar states no season, no day type or no daily time bracket, and "
+    "OSeMOSYS indexes every level equation of a storage by all three, so the written model "
+    "carries no storage level over those hours and a storage can put out energy that nothing "
+    "put in"
 )
-_NO_SEASON_WARNING = (
-    "%s: the calendar states no season, so the written model holds no level equation for its "
-    "storage and the storage can put out energy that nothing put in"
+_NO_SLOT_WARNING = (
+    "%s: %d timeslice(s) of the calendar state no season, no day type or no daily time "
+    "bracket, so the written model holds no storage level over those hours and a storage can "
+    "put out energy that nothing put in: %s"
 )
 
 
@@ -78,11 +84,11 @@ class _DayMember(NamedTuple):
 def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Calendar:
     """The calendar again, with the day structure that the snapshots of the series state.
 
-    A calendar whose timeslices already state a season comes back unchanged, because a
+    A calendar where a record states a season or a day type comes back unchanged, because a
     representative period states its own day structure. A calendar that the snapshots do not
     pair with takes one season of one day, because a storage needs a season either way.
     """
-    if not calendar.timeslices or _is_day_structure_held(calendar):
+    if not calendar.timeslices or not _is_day_structure_absent(calendar):
         return calendar
     if not _is_share_shared(calendar.timeslices):
         return calendar
@@ -91,21 +97,44 @@ def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Cal
         _build_dated_timeslice(timeslice, member)
         for timeslice, member in zip(calendar.timeslices, members, strict=True)
     )
-    return Calendar(timeslices, _list_day_type_days(timeslices), _build_bracket(timeslices))
+    return Calendar(
+        timeslices,
+        _list_day_type_days(timeslices),
+        _build_bracket(timeslices),
+        is_day_structure_invented=True,
+    )
 
 
-def report_calendar_with_no_season(calendar: Calendar, recorder: ScopedRecorder) -> None:
-    """Say so where a system holds a storage and its calendar still states no season."""
-    if _is_day_structure_held(calendar):
+def report_slotless_timeslices(calendar: Calendar, recorder: ScopedRecorder) -> None:
+    """Say so where a timeslice of the calendar states no complete day structure.
+
+    `TIMESLICEofSDB` is the intersection of the three memberships, so such a timeslice sits in
+    no slot of a storage equation and the dispatch of a storage over those hours moves no
+    level.
+    """
+    slotless = [timeslice for timeslice in calendar.timeslices if not timeslice.is_slotted]
+    if not slotless:
         return
-    destination = build_osemosys_member(SEASON, ALL_COMPONENTS)
-    recorder.append(build_defaulted([destination], _NO_SEASON_NOTE))
-    log.warning(_NO_SEASON_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE)
+    for component in _list_slotless_components(slotless):
+        recorder.append(build_defaulted([build_osemosys_member(SEASON, component)], _NO_SLOT_NOTE))
+    names = [timeslice.name for timeslice in slotless]
+    log.warning(_NO_SLOT_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
-def _is_day_structure_held(calendar: Calendar) -> bool:
-    """Whether a timeslice already states a season, which a representative period gives it."""
-    return any(timeslice.season is not None for timeslice in calendar.timeslices)
+def _list_slotless_components(slotless: Sequence[Timeslice]) -> list[str]:
+    """The record that an event names for each slotless timeslice, or every component."""
+    return list(dict.fromkeys(timeslice.record or ALL_COMPONENTS for timeslice in slotless))
+
+
+def _is_day_structure_absent(calendar: Calendar) -> bool:
+    """Whether no timeslice of the calendar states a season and none states a day type.
+
+    Every record gives its timeslices a daily time bracket, which is the hour of the record,
+    so the bracket says nothing about what a record states.
+    """
+    return all(
+        timeslice.season is None and timeslice.day_type is None for timeslice in calendar.timeslices
+    )
 
 
 def _is_share_shared(timeslices: Sequence[Timeslice]) -> bool:

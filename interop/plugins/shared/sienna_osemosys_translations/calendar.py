@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -161,6 +162,15 @@ class Timeslice(NamedTuple):
     def year_split(self) -> float:
         return self.weight / HOURS_PER_YEAR
 
+    @property
+    def is_slotted(self) -> bool:
+        """Whether the timeslice states a season, a day type and a daily time bracket.
+
+        `TIMESLICEofSDB` is the intersection of the three memberships, so a timeslice that
+        states fewer than three sits in no slot of a storage equation.
+        """
+        return None not in (self.season, self.day_type, self.bracket)
+
 
 class DayTypeDays(NamedTuple):
     """The days of one day type in one week of one season, as a record states them."""
@@ -192,16 +202,39 @@ HOUR_BRACKET = BracketLength(
 
 
 class Calendar(NamedTuple):
-    """Every hour of the model, and the days of each day type that a record states."""
+    """Every hour of the model, and the days of each day type that a record states.
+
+    `is_day_structure_invented` says that the leg wrote the season, the day type and the daily
+    time bracket of every timeslice from the snapshots of the series, which it does where no
+    record states them. A record can state the weight of a timeslice whose day structure the
+    leg invented, so the audit trail reads this field and not the record of a timeslice.
+    """
 
     timeslices: tuple[Timeslice, ...]
     day_type_days: tuple[DayTypeDays, ...]
     bracket: BracketLength = HOUR_BRACKET
+    is_day_structure_invented: bool = False
 
-    @property
-    def is_invented(self) -> bool:
-        """Whether no representative period states this calendar, so the leg invented it."""
-        return all(timeslice.record is None for timeslice in self.timeslices)
+
+class _Member(NamedTuple):
+    """One member of a set that the calendar states, and the record that states it."""
+
+    record: str
+    field: str
+    value: str
+
+
+class _MemberField(NamedTuple):
+    """One field of a record that names a member, and how to read it off a timeslice."""
+
+    name: str
+    read_member: Callable[[Timeslice], str | None]
+
+
+_MEMBER_FIELDS = (
+    _MemberField(_SEASON_FIELD, lambda timeslice: timeslice.season),
+    _MemberField(_DAY_TYPE_FIELD, lambda timeslice: timeslice.day_type),
+)
 
 
 def build_calendar(
@@ -220,153 +253,154 @@ def build_calendar(
         timeslice for record in usable for timeslice in _list_period_timeslices(record)
     )
     _report_part_year_calendar(timeslices, recorder)
-    days = _list_day_type_days(usable, recorder)
-    _report_unreadable_members(usable, recorder)
-    _report_broken_sequence(usable, recorder)
-    _report_shared_slots(usable, timeslices, recorder)
-    return Calendar(timeslices, days)
+    return Calendar(timeslices, _list_day_type_days(usable, recorder))
 
 
-def _report_unreadable_members(
-    usable: list[RepresentativePeriodExtension], recorder: ScopedRecorder
-) -> None:
-    """Say so where a record names a season or a day type that is no number.
+def report_calendar_faults(calendar: Calendar, recorder: ScopedRecorder) -> None:
+    """Say so where the members of the calendar stop a model that holds a storage.
+
+    Every check reads the calendar that the leg writes, and not the records, because the day
+    structure of the series replaces what a record states. A day structure that the leg
+    invents holds no fault of these three kinds, so such a calendar needs no check.
+    """
+    if calendar.is_day_structure_invented:
+        return
+    _report_unreadable_members(calendar, recorder)
+    _report_broken_sequence(calendar, recorder)
+    _report_shared_slots(calendar, recorder)
+
+
+def _report_unreadable_members(calendar: Calendar, recorder: ScopedRecorder) -> None:
+    """Say so where the calendar names a season or a day type that is no number.
 
     `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1` and `S11_and_S12` takes the lowest
     day type, so GNU MathProg refuses a member that it cannot read as a number.
     """
-    faulted = [(record, _find_unreadable_field(record)) for record in usable]
-    unreadable = [(record, field) for record, field in faulted if field is not None]
-    for record, field in unreadable:
-        value = getattr(record, str(field))
-        note = _UNREADABLE_MEMBER_NOTE.format(field=field, value=value)
-        _record_member_fault(record, str(field), value, note, recorder)
-    _warn_about_records([record for record, _ in unreadable], _UNREADABLE_MEMBER_WARNING)
+    faulted = [
+        member
+        for field in _MEMBER_FIELDS
+        for member in _list_stated_members(calendar, field)
+        if not _is_number(member.value)
+    ]
+    for member in faulted:
+        note = _UNREADABLE_MEMBER_NOTE.format(field=member.field, value=member.value)
+        _record_member_fault(member, note, recorder)
+    _warn_about_members(faulted, _UNREADABLE_MEMBER_WARNING)
 
 
-def _record_member_fault(
-    record: RepresentativePeriodExtension,
-    field: str,
-    value: object,
-    note: str,
-    recorder: ScopedRecorder,
-) -> None:
+def _list_stated_members(calendar: Calendar, field: _MemberField) -> list[_Member]:
+    """The member that each record of the calendar states for one field, in calendar order.
+
+    A timeslice that states no record, and one whose field is empty, states no member, so
+    neither reaches the list and neither counts as the number 0.
+    """
+    found: dict[str, _Member] = {}
+    for timeslice in calendar.timeslices:
+        value = field.read_member(timeslice)
+        if timeslice.record is not None and value is not None:
+            found.setdefault(timeslice.record, _Member(timeslice.record, field.name, value))
+    return list(found.values())
+
+
+def _record_member_fault(member: _Member, note: str, recorder: ScopedRecorder) -> None:
     """One event against the member that the leg writes, which the record states as it is."""
-    source = _build_record_source(record, field)
-    destination = build_osemosys_member(_MEMBER_SETS[field], str(value))
-    recorder.append(build_derived([source], [destination], note))
+    destination = build_osemosys_member(_MEMBER_SETS[member.field], member.value)
+    recorder.append(build_derived([_build_member_source(member)], [destination], note))
 
 
-def _find_unreadable_field(record: RepresentativePeriodExtension) -> str | None:
-    """The first field of the record that states a member GNU MathProg cannot read."""
-    if not _is_number(record.season):
-        return _SEASON_FIELD
-    if not _is_number(record.day_type):
-        return _DAY_TYPE_FIELD
-    return None
-
-
-def _is_number(member: str | None) -> bool:
-    """Whether the member states a number, which the model file does arithmetic on."""
-    if member is None:
-        return True
+def _is_number(member: str) -> bool:
+    """Whether the member states a finite number, which the model file does arithmetic on."""
     try:
-        float(member)
+        return math.isfinite(float(member))
     except ValueError:
         return False
-    return True
 
 
-def _report_broken_sequence(
-    usable: list[RepresentativePeriodExtension], recorder: ScopedRecorder
-) -> None:
+def _parse_number(member: str) -> float:
+    """The member as the number that the model file reads it as."""
+    return float(member)
+
+
+def _report_broken_sequence(calendar: Calendar, recorder: ScopedRecorder) -> None:
     """Say so where a season or a day type has no member one below it.
 
     `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1` for every season above the lowest,
     and `S11_and_S12_StorageLevelDayTypeStart` reads day type `ld-1`, so GNU MathProg refuses a
     set whose members leave a gap.
     """
-    faulted = [
-        (record, field, missing)
-        for record in usable
-        for field, missing in _list_gaps(record, usable)
+    faulted = [member for field in _MEMBER_FIELDS for member in _list_gaps(calendar, field)]
+    for member in faulted:
+        missing = f"{_parse_number(member.value) - 1:g}"
+        note = _BROKEN_SEQUENCE_NOTE.format(field=member.field, value=member.value, missing=missing)
+        _record_member_fault(member, note, recorder)
+    _warn_about_members(faulted, _BROKEN_SEQUENCE_WARNING)
+
+
+def _list_gaps(calendar: Calendar, field: _MemberField) -> list[_Member]:
+    """Each member of one set that the set holds no member one below, above its lowest."""
+    stated = [
+        member for member in _list_stated_members(calendar, field) if _is_number(member.value)
     ]
-    for record, field, missing in faulted:
-        value = getattr(record, field)
-        note = _BROKEN_SEQUENCE_NOTE.format(field=field, value=value, missing=f"{missing:g}")
-        _record_member_fault(record, field, value, note, recorder)
-    _warn_about_records([record for record, _, _ in faulted], _BROKEN_SEQUENCE_WARNING)
+    held = {_parse_number(member.value) for member in stated}
+    return [member for member in stated if _is_gap(_parse_number(member.value), held)]
 
 
-def _list_gaps(
-    record: RepresentativePeriodExtension, usable: list[RepresentativePeriodExtension]
-) -> list[tuple[str, float]]:
-    """The field and the missing member one below it, for each set that leaves a gap here."""
-    return [
-        (field, _read_number(getattr(record, field)) - 1)
-        for field in (_SEASON_FIELD, _DAY_TYPE_FIELD)
-        if _is_member_missing(field, getattr(record, field), usable)
-    ]
-
-
-def _is_member_missing(
-    field: str, member: str | None, usable: list[RepresentativePeriodExtension]
-) -> bool:
-    """Whether the set holds the member one below this one, which it must above its lowest."""
-    held = {
-        _read_number(getattr(other, field)) for other in usable if _is_number(getattr(other, field))
-    }
-    if not _is_number(member) or not held:
-        return False
-    number = _read_number(member)
+def _is_gap(number: float, held: set[float]) -> bool:
+    """Whether the set holds no member one below this one, which it must above its lowest."""
     return number > min(held) and number - 1 not in held
 
 
-def _read_number(member: str | None) -> float:
-    """The member as the number that the model file reads it as."""
-    return float(member) if member is not None else 0.0
-
-
-def _report_shared_slots(
-    usable: list[RepresentativePeriodExtension],
-    timeslices: tuple[Timeslice, ...],
-    recorder: ScopedRecorder,
-) -> None:
+def _report_shared_slots(calendar: Calendar, recorder: ScopedRecorder) -> None:
     """Say so where two timeslices share one season, day type and daily time bracket.
 
     `SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` bound the sum over every
     timeslice of one slot, so two timeslices of one slot share one rate between them.
     """
+    faulted = _list_shared_members(calendar)
+    for member in faulted:
+        recorder.append(build_not_mapped([_build_member_source(member)], _SHARED_SLOT_NOTE))
+    _warn_about_members(faulted, _SHARED_SLOT_WARNING)
+
+
+def _list_shared_members(calendar: Calendar) -> list[_Member]:
+    """The season of each record that holds a timeslice of a slot another timeslice holds."""
+    shared: dict[str, _Member] = {}
+    for timeslice in _list_repeated_timeslices(calendar):
+        if timeslice.record is not None and timeslice.season is not None:
+            shared.setdefault(
+                timeslice.record, _Member(timeslice.record, _SEASON_FIELD, timeslice.season)
+            )
+    return list(shared.values())
+
+
+def _list_repeated_timeslices(calendar: Calendar) -> list[Timeslice]:
+    """Each timeslice whose slot an earlier timeslice of the calendar already holds.
+
+    A timeslice that sits in no slot shares none, so it reaches no report here.
+    """
     held: set[tuple[str | None, str | None, str | None]] = set()
-    shared = set()
-    for timeslice in timeslices:
+    repeated = []
+    for timeslice in calendar.timeslices:
+        if not timeslice.is_slotted:
+            continue
         slot = (timeslice.season, timeslice.day_type, timeslice.bracket)
         if slot in held:
-            shared.add(timeslice.record)
+            repeated.append(timeslice)
         held.add(slot)
-    faulted = [record for record in usable if record.name in shared]
-    for record in faulted:
-        recorder.append(
-            build_not_mapped([_build_record_source(record, _SEASON_FIELD)], _SHARED_SLOT_NOTE)
-        )
-    _warn_about_records(faulted, _SHARED_SLOT_WARNING)
+    return repeated
 
 
-def _build_record_source(record: RepresentativePeriodExtension, field: str) -> SourceField:
+def _build_member_source(member: _Member) -> SourceField:
     """The field of the record that an event names."""
-    return build_sienna_source(_RECORD_KIND, record.name, field, getattr(record, field, None))
+    return build_sienna_source(_RECORD_KIND, member.record, member.field, member.value)
 
 
-def _warn_about_records(faulted: list[RepresentativePeriodExtension], warning: str) -> None:
+def _warn_about_members(faulted: Sequence[_Member], warning: str) -> None:
     """One warning naming a few of the records, where the list holds any."""
-    if not faulted:
+    names = list(dict.fromkeys(member.record for member in faulted))
+    if not names:
         return
-    log.warning(
-        warning,
-        SIENNA_TO_OSEMOSYS_PIPELINE,
-        len(faulted),
-        name_a_few([record.name for record in faulted]),
-    )
+    log.warning(warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: ScopedRecorder) -> None:
