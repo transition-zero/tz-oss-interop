@@ -583,32 +583,37 @@ PyPSA dispatch of the same Sienna system.
 A written model of a full month of hours is too large for one machine, so the test cuts this model
 to its first 168 timeslices, 2026-09-01 to 2026-09-07, and makes that week the whole year.
 [Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
-states the cut, and the four repairs that a solve needs. GNU
-MathProg generated the cut model with the fast OSeMOSYS formulation, which holds 947,332 rows and
-939,402 columns, and HiGHS 1.14.0 solved it. The same model with a season for each day, one day
-type and a daily time bracket for each hour holds 3,447,802 rows and 970,272 columns.
+states the cut, and the three repairs that a solve needs. GNU MathProg generated the cut model with
+the fast OSeMOSYS formulation, which holds 3,447,802 rows and 970,272 columns, and HiGHS 1.14.0
+solved it.
 
-| What we measured | Unit | As the leg writes it | With a day structure | The PyPSA dispatch |
+This system states no representative period and it holds 245 storages, so the leg writes the day
+structure of its own series: 30 seasons, 1 day type and 24 daily time brackets. The cut keeps 7 of
+those seasons, and each kept date stands for 52.1 real dates.
+
+| What we measured | Unit | The written model | The PyPSA dispatch | Difference |
 | --- | --- | --- | --- | --- |
-| Installed capacity | GW | 126.9 | 126.9 | 125.2 |
-| Demand | TWh | 324.1 | 324.1 | 324.1 |
-| Production of the generators | TWh | 215.3 | 310.8 | 324.7 |
-| Production of the storages | TWh | 155.3 | 0.0 | 13.1 |
-| Energy that the storages take in | TWh | 0.0 | 0.0 | 0.0 |
-| Unserved energy | GWh | 774.0 | 15,849.2 | 0.0 |
+| Installed capacity | GW | 126.9 | 125.2 | +1.4% |
+| Demand | TWh | 324.1 | 324.1 | -0.0% |
+| Production of the generators | TWh | 336.6 | 324.7 | +3.7% |
+| Production of the storages | TWh | 21.5 | 13.1 | +64.2% |
+| Energy that the storages take in | TWh | 23.5 | 13.7 | +70.8% |
+| Unserved energy | GWh | 4,484.0 | 0.0 | no reference |
 
-Three differences stand out:
+Two differences stand out:
 
-- **The storages supply 155.3 TWh and take in nothing.** The written model states `SEASON`,
-  `DAYTYPE` and `DAILYTIMEBRACKET` with no member, so GNU MathProg generates no storage
-  constraint. The generators then supply 33.7% less than the PyPSA dispatch, and the storages
-  supply most of that difference as free energy.
-- **A day structure holds the storages at zero.** The leg writes no `StorageMaxChargeRate` row and
-  no `StorageMaxDischargeRate` row, and the default of both is 0. With the three sets filled, the
-  storages supply nothing.
-- **CAISO needs its storages.** The storage fleet of this model is 18.1 GW of the 125.2 GW. With
-  the storages at zero, the generators supply 4.3% less than the PyPSA dispatch, and the solve
-  leaves 15,849.2 GWh of the 324.1 TWh unserved.
+- **The storages run 64.2% more than they run in PyPSA.** The storage fleet of this model is 18.1
+  GW of the 125.2 GW, the largest share of the four PLEXOS case studies. The written model holds no
+  reserve and no minimum output, so its storages take every spread that the demand profile offers.
+  They take in 23.5 TWh and put out 21.5 TWh, which is that energy times the round trip efficiency
+  of the fleet.
+- **The solve leaves 4,484.0 GWh of the 324.1 TWh unserved.** The fleet of this model does not
+  cover every hour of the week, and the test prices the shortfall on one technology for each fuel
+  that holds a demand.
+
+Before the leg wrote the day structure and the two rate parameters, the same cut gave a model of
+947,332 rows and 939,402 columns, whose storages supplied 155.3 TWh and took in nothing. The
+generators then supplied 33.7% less than the PyPSA dispatch.
 
 This model states no emission rate, so neither side reports an emission. We did this test on
 2026-12-03.

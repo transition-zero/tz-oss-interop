@@ -368,9 +368,9 @@ This page states no solve of the written model, because the model is too large f
 cuts each model to one week of timeslices before it solves it. A cut of this model still holds 241
 regions, 2,281 technologies and 168 timeslices. The CAISO model measures the cost of one region,
 one technology and one timeslice: it holds 6 regions, 906 technologies and 168 timeslices, and GNU
-MathProg generated 947,332 rows from it with the fast OSeMOSYS formulation, in 1.5 GB of memory. At
-the same cost, a one week cut of this model holds about 95.8 million rows and needs about 145 GB.
-The machine of this test holds 36 GB.
+MathProg generated 3,447,802 rows from it with the fast OSeMOSYS formulation, in 4.0 GB of memory.
+At the same cost, a one week cut of this model holds about 348.7 million rows and needs about 402
+GB. The machine of this test holds 36 GB.
 
 This model holds 241 regions because each Sienna bus becomes one OSeMOSYS region.
 [What reaches no row](#what-reaches-no-row) states that rule. A leg that wrote one region for the

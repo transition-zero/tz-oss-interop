@@ -1076,12 +1076,28 @@ A run that forbids every build is infeasible, and so is a run that allows a buil
 model states no capacity. The fleet that the written model states therefore does not meet the
 demand that it states on its own.
 
-**The storages of the written model supply nothing.** This model states 4 seasons, 1 day type and
-24 daily time brackets, so GNU MathProg generates every storage constraint of OSeMOSYS v1.0.1. The
-leg writes no `StorageMaxChargeRate` row and no `StorageMaxDischargeRate` row, and the default of
-both is 0, so `SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` hold each of the 26
-storages at zero. A run over the whole 96 timeslices measures it. The charging technologies take in
-0.0 TWh, and the discharging technologies put out 0.0 TWh.
+**The storages of the written model charge and discharge.** This model states 4 seasons, 1 day
+type and 24 daily time brackets of its own, so GNU MathProg generates every storage constraint of
+OSeMOSYS v1.0.1. `SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` bound the charge and
+the discharge of each storage by `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose
+default is 0.
+
+We measured both, on the same 2021 cut, the same configuration and the same solver. The run with
+the two parameters is the model that the leg writes today. The run without them removes the two
+files from that same model and changes nothing else:
+
+| What we measured | Unit | The written model | The same model with no rate |
+| --- | --- | --- | --- |
+| Energy that the 26 storages take in | TWh | 44.6 | 0.0 |
+| Energy that the 26 storages put out | TWh | 37.0 | 0.0 |
+| Production of the generators | TWh | 4,153.7 | 4,144.4 |
+| Emissions | Mt | 897.7 | 903.2 |
+
+The storages put out the energy that they take in, times the round trip efficiency of the fleet.
+The generators supply 9.3 TWh more and the model emits 5.5 Mt less, because a storage that runs
+moves energy from an hour of a cheap plant to an hour of a costly one. The production of the
+generators above counts the technologies whose names the Sienna generators and storages hold, which
+is not the basis of the 4,224.8 TWh in the table above, so the two numbers do not compare.
 
 **A run that pins the fleet does not suit this model.** The test of the four PLEXOS case studies
 writes one `TotalAnnualMaxCapacity` row for each technology, equal to its `ResidualCapacity`, so
