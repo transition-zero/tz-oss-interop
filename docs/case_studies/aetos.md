@@ -1099,8 +1099,8 @@ moves energy from an hour of a cheap plant to an hour of a costly one. The produ
 generators above counts the technologies whose names the Sienna generators and storages hold, which
 is not the basis of the 4,224.8 TWh in the table above, so the two numbers do not compare.
 
-**A run that pins the fleet does not suit this model.** The test of the four PLEXOS case studies
-writes one `TotalAnnualMaxCapacity` row for each technology, equal to its `ResidualCapacity`, so
+**A run that pins the fleet does not suit this model.** The test of the three PLEXOS case
+studies that solve writes one `TotalAnnualMaxCapacity` row for each technology, equal to its `ResidualCapacity`, so
 that the solve holds the fleet of the source model.
 [Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
 states that repair. The fuel supply technologies of AETOS carry no residual capacity, because the

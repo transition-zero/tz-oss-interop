@@ -552,7 +552,7 @@ This is the one reading of a series that keeps the order of the hours.
 `S9_and_S10_StorageLevelSeasonStart` carries the level of a storage from season `ls-1` to
 season `ls`, so a season that is one date carries it from one date to the next. `SC1` bounds the
 level at the start of each bracket of a day, so a bracket that is one step bounds it at each
-step. A member of `SEASON` and of `DAYTYPE` must be a number, because the model file writes
+step. A member of `SEASON` and of `DAYTYPE` must be a finite number, because the model file writes
 `ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. A record of
 the sidecar can state a member that is no number, and the leg writes it as the record states it
 and reports it: one event against the member that it writes, and one warning that names a few of
@@ -566,13 +566,31 @@ that it holds, so `YearSplit` is `DaySplit` times `DaysInDayType` times the week
 An invented season holds one day of one week, so `DaysInDayType` is 1 and `DaySplit` is the
 `YearSplit` of the timeslice.
 
-A record states its own season, and the leg reports two faults of such a calendar that stop a
-model that holds a storage. A member of `SEASON` or of `DAYTYPE` that is no number is the first,
-and a season or a day type that the set holds no member one below is the second, because
-`S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`. The leg also reports two records that
-state one season, one day type and one daily time bracket between them, because
+**The leg writes this day structure only where no record states one.** A representative period
+states its own season and its own day type, so a set of records that states either keeps what it
+states and the leg replaces none of it. A model that reaches Sienna from OSeMOSYS with no season
+gives records that state neither, and such a calendar takes the day structure of the series as an
+invented calendar does. `decisions.md` then records each member as a translator default, because
+no record states it. A calendar whose timeslices cover two shares of the year keeps no day
+structure either way, because `DaySplit` states one share for each daily time bracket and this
+structure makes one bracket of each timeslice.
+
+**The leg reports each timeslice that reaches the written model in no slot.** `TIMESLICEofSDB` is
+the intersection of the three memberships, so a timeslice that states fewer than three sits in no
+slot of a storage equation and the dispatch of a storage over those hours moves no level. The leg
+records a translator default against each record that holds such a timeslice, and writes one
+warning that counts them and names a few. A calendar that states no member at all and one where
+one record states a season and another states none both reach this report.
+
+**The leg reports three faults of the calendar that it writes.** Each check reads that calendar
+and not the records, because the day structure of the series replaces what a record states, and a
+structure that the leg invents holds none of the three. A member of `SEASON` or of `DAYTYPE` that
+is no number is the first, and a season or a day type that the set holds no member one below is
+the second, because `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`. Two records that
+state one season, one day type and one daily time bracket between them are the third, because
 `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such slot and the two then
-share one rate.
+share one rate. All four reports run where the system holds a storage, because every equation
+that they name is a storage equation.
 
 **A system that holds no storage keeps the smaller calendar.** The three sets index every
 storage equation that carries a level through the year, and each one multiplies the rows of the
