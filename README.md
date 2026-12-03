@@ -163,9 +163,9 @@ gives the command, the date of the run and the cause of each difference.
 | PLEXOS to Sienna | CEN | nothing published | not measured | not measured | not measured |
 | OSeMOSYS to Sienna | AETOS | the published run | +1.8% | -9.0% | -42.1% |
 | Sienna to PyPSA | AETOS | the published run | +1.8% | +0.9% | +16.7% |
-| Sienna to OSeMOSYS | SEM | a PyPSA dispatch of the same system | +0.4% | -14.6% | no emission rate |
-| Sienna to OSeMOSYS | CAISO | a PyPSA dispatch of the same system | +1.4% | -33.7% | no emission rate |
-| Sienna to OSeMOSYS | AEMO | a PyPSA dispatch of the same system | +0.5% | -20.2% | no emission rate |
+| Sienna to OSeMOSYS | SEM | a PyPSA dispatch of the same system | +0.4% | +0.4% | no emission rate |
+| Sienna to OSeMOSYS | CAISO | a PyPSA dispatch of the same system | +1.4% | +3.7% | no emission rate |
+| Sienna to OSeMOSYS | AEMO | a PyPSA dispatch of the same system | +0.5% | -0.1% | no emission rate |
 | Sienna to OSeMOSYS | AETOS | the published run | the solve builds its own | +3.0% | not measured |
 | Sienna to OSeMOSYS | CEN | nothing, because the model is too large | not measured | not measured | not measured |
 
@@ -181,15 +181,14 @@ Six facts explain the table:
 - **The two AETOS dispatch rows state one capacity measurement, not two.** The PyPSA network
   holds 1,422.5 GW, which is the capacity of the Sienna system that it came from, so the
   `Sienna to PyPSA` leg changes no rating.
-- **A `Sienna to OSeMOSYS` row of a PLEXOS model is low in production, because the storage
-  supplies free energy.** The written model states `SEASON`, `DAYTYPE` and `DAILYTIMEBRACKET` with
-  no member, so the OSeMOSYS solve generates no storage constraint, and the storages supply what
-  the generators do not. With those three sets filled by hand, the production of SEM and AEMO
-  comes within 0.2% of the PyPSA dispatch, and CAISO within 4.3%.
+- **The production column holds the generators alone.** The storages of each `Sienna to OSeMOSYS`
+  row of a PLEXOS model run more than they run in PyPSA: 8.3% more for SEM, 64.2% more for CAISO
+  and 24.9% more for AEMO. The written model holds no reserve and no minimum output, so a storage
+  there takes every spread that the demand profile offers.
 - **An emission figure needs an emission rate on both sides.** The four PLEXOS models carry no
   emission rate through the translation, so no run of one reports an emission.
-- **The CEN model is too large to solve on one machine.** A one week cut of it holds about 95.8
-  million rows and needs about 145 GB, because each of its 241 Sienna buses becomes one OSeMOSYS
+- **The CEN model is too large to solve on one machine.** A one week cut of it holds about 348.7
+  million rows and needs about 402 GB, because each of its 241 Sienna buses becomes one OSeMOSYS
   region.
 
 Four facts about a translation are known and measured:
@@ -200,11 +199,13 @@ Four facts about a translation are known and measured:
   [Running the written model in OSeMOSYS](docs/translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
   states each rule of the toolchain that the leg obeys. One rule is still open: a round trip
   loses every parameter table that the canonical schema does not name.
-- **A written OSeMOSYS model dispatches its storage wrongly.** Two rules cause it, and
+- **A written OSeMOSYS model dispatches its storage.** OSeMOSYS tracks the level of a storage by
+  the season, the day type and the daily time bracket, and it bounds the charge of a storage by
+  `StorageMaxChargeRate`, whose default is 0. The leg writes all five where the system holds a
+  storage, and
   [Solving the written model](docs/translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
-  measures both. A model with no season holds no storage constraint. A model with a season holds
-  every storage at zero, because the leg writes no `StorageMaxChargeRate` row and the default of
-  that parameter is 0.
+  measures the result. The energy that the storages of each model take in, times the round trip
+  efficiency of the fleet, gives the energy that they put out.
 - **A line between two regions reaches no OSeMOSYS row.** Each Sienna bus is one OSeMOSYS
   region, so the written model holds no trade.
 - **The hydro of the AEMO model does not translate.** The model measures its reservoirs in

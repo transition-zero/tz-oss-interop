@@ -261,13 +261,22 @@ one week. The AEMO test keeps 192. The cut changes three tables:
 - `SpecifiedDemandProfile` of each kept timeslice becomes its share of the kept steps.
 - `SpecifiedAnnualDemand` rises by 8,760 divided by the number of kept timeslices, so each kept step
   keeps the power of the source model.
+- `DaysInDayType` becomes 365 divided by the number of kept dates, because each kept date now
+  stands for the dates that the cut dropped.
+- `DaySplit` becomes 24 hours divided by the brackets of one kept date, divided by 8,760, because
+  a kept date holds 24 real hours.
+
+The last two rules keep the storage of the cut model honest. OSeMOSYS reads `YearSplit` for the
+level of a storage at the start of a season and `DaySplit` times `DaysInDayType` for its level at
+the start of a day type, so the two must agree. A day type of one day would let a storage cycle one
+time for each kept date and not one time for each real date.
 
 The PyPSA side solves the same steps of the same Sienna system, and it multiplies each result by the
 same number. The demand of the written model and the demand of the PyPSA network agree to the first
 decimal place in each of the three models, so the two sides state the same problem.
 
-Four rules below stop a solve, or make it answer a different question. The test repairs each one by
-hand, and this section says how.
+Three rules below stop a solve, or make it answer a different question. This section says what each
+one is and what the test does about it.
 
 ### OSeMOSYS holds capacity as a decision variable
 
@@ -286,29 +295,10 @@ Every storage constraint of OSeMOSYS v1.0.1, S1 to S15 and SC1 to SC6, takes `SE
 `DAILYTIMEBRACKET` as its index. A model whose three sets hold no member generates none of those
 constraints. Its storage then supplies energy that it never took in.
 
-A Sienna calendar that states a representative period gives the leg a season, a day type and a daily
-time bracket. A Sienna calendar that states a full year of hours states no representative period, so
-the leg writes the three sets with a header and no member. The written AETOS model holds 4 seasons,
-1 day type and 24 daily time brackets. The written SEM, CAISO and AEMO models hold none.
-
-The SEM solve measures the result. The charging technologies take in 0.000 TWh, and the discharging
-technologies put out 10.984 TWh.
-
-### A storage with no charge rate holds no charge
-
-`SC5_MaxChargeConstraint` limits the charge of a storage in one daily time bracket to
-`StorageMaxChargeRate`, and `SC6_MaxDischargeConstraint` limits its discharge to
-`StorageMaxDischargeRate`. The default of both parameters is 0.
-
-The leg writes a header and no row for both parameters. A model whose three calendar sets hold no
-member generates neither constraint, so the default does nothing there. A model whose three sets
-hold a member holds every storage at zero.
-
-Each test added a season for each day, one day type, and a daily time bracket for each hour of a
-day, to measure that second case. The storage of each of the three models then supplied 0.0 TWh.
-
-The written AETOS model needs no such repair, because it states 4 seasons, 1 day type and 24 daily
-time brackets of its own. Its 26 storages supply 0.0 TWh, and they take in 0.0 TWh.
+The leg wrote the three sets with a header and no member for a system that states no
+representative period, which is every system that reaches OSeMOSYS from PLEXOS or from PyPSA. It
+now writes the day structure of the series where such a system holds a storage, so these tests
+need no repair of their own. "An invented calendar" below states the rule.
 
 ### OSeMOSYS states no unserved energy
 
@@ -322,40 +312,46 @@ where the load shedding generator of a PyPSA network stands.
 ### What the solve gives
 
 Each row is one dispatch of a written model, beside a PyPSA dispatch of the same Sienna system over
-the same hours. Each percentage is the difference against the PyPSA dispatch. "As the leg writes it"
-holds the three calendar sets with no member. "With a day structure" adds the season, the day type
-and the daily time bracket by hand.
+the same hours. Each percentage is the difference against the PyPSA dispatch.
 
-| Model | Variant | Installed capacity | Production of the generators | Production of the storages | Unserved energy |
+| Model | Installed capacity | Generators | Storages out | Storages in | Unserved energy |
 | --- | --- | --- | --- | --- | --- |
-| SEM | As the leg writes it | +0.4% | -14.6% | +1,176.5% | 0.0 GWh |
-| SEM | With a day structure | +0.4% | -0.2% | -100.0% | 0.0 GWh |
-| CAISO | As the leg writes it | +1.4% | -33.7% | +1,087.2% | 774.0 GWh |
-| CAISO | With a day structure | +1.4% | -4.3% | -100.0% | 15,849.2 GWh |
-| AEMO | As the leg writes it | +0.5% | -20.2% | +1,753.8% | 242.5 GWh |
-| AEMO | With a day structure | +0.5% | -0.2% | -100.0% | 343.8 GWh |
+| SEM | +0.4% | +0.4% | +8.3% | -1.8% | 0.0 GWh |
+| CAISO | +1.4% | +3.7% | +64.2% | +70.8% | 4,484.0 GWh |
+| AEMO | +0.5% | -0.1% | +24.9% | +21.6% | 292.3 GWh |
 
-Four facts explain the table:
+Five facts explain the table:
 
 - **The installed capacity is a little above the PyPSA capacity in each model.** A discharging
   technology must cover the loss of its discharge, so its capacity is above the rating of its
   storage. "How faithful the written model is" of each case study page states that rule.
-- **The free storage energy hides the shortfall of the generators.** As the leg writes it, the
-  storages of each model supply more than ten times what they supply in PyPSA, and the generators
-  supply that much less.
-- **A day structure holds the storage at zero, and the generators then agree with PyPSA.** The
-  production of the generators comes within 0.2% for SEM and AEMO. CAISO is 4.3% low, and it leaves
-  15,849.2 GWh unserved, because its storage fleet is 18.1 GW of its 125.2 GW.
+- **The generators agree with PyPSA.** The production of the generators comes within 0.4% for SEM
+  and AEMO, and CAISO is 3.7% high.
+- **The storages charge and discharge.** The energy that each model's storages take in, times the
+  round trip efficiency of its fleet, gives the energy that they put out. That balance is the
+  measurement that says the level equations run.
+- **The storages run more than they run in PyPSA.** CAISO runs its storages 64.2% more and AEMO
+  24.9% more. The written model holds no reserve and no minimum output, so a storage there is free
+  to take every spread that the demand profile offers.
 - **The test measures no emission.** Neither side states an emission rate for these three models, so
   both report 0 t.
 
+What the same test gave before the leg wrote the day structure and the two rates, on the same cut
+and the same PyPSA dispatch:
+
+| Model | Generators | Storages out |
+| --- | --- | --- |
+| SEM | -14.6% | +1,176.5% |
+| CAISO | -33.7% | +1,087.2% |
+| AEMO | -20.2% | +1,753.8% |
+
 ### What this test does not cover
 
-- **A year.** Each test covers one week, which it treats as the whole year.
+- **A year.** Each test covers one week, which it treats as the whole year. Each kept date stands
+  for 52.1 real dates, and a storage of the cut model cycles one time for each real date.
 - **A reserve.** Neither side holds back capacity for a reserve.
-- **A correct storage.** Both variants above are wrong. The first lets a storage supply free energy,
-  and the second stops it. A right answer needs a calendar decision and a charge rate decision, and
-  the owner makes both.
+- **A storage that ends where it starts.** OSeMOSYS asks no storage to hold the level at the end of
+  the year that it held at the start, so a written model can empty a storage over its horizon.
 
 ## From a Sienna system
 
@@ -463,11 +459,41 @@ model declares no file and no set for it.
 `extensions.json` is an optional input. A system that states no `representative_period` record
 gets one timeslice for each step of the series, named for the step and counting from 1. Each
 one covers an equal share of the year, so `YearSplit` is 1 / the steps of the series and the
-shares still sum to 1. Such a calendar states no season, no day type and no daily time bracket,
-so `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` each get no
-row and the `SEASON`, `DAYTYPE` and `DAILYTIMEBRACKET` sets each get no member.
-`decisions.md` records the whole calendar as a translator default, and one warning names the
-snapshots.
+shares still sum to 1. `decisions.md` records the whole calendar as a translator default, and
+one warning names the snapshots.
+
+**An invented calendar states a day structure where the system holds a storage.** OSeMOSYS
+tracks the level of a storage by the season, the day type and the daily time bracket, so a
+calendar that states none of the three generates no level equation at all and lets a storage
+discharge energy that nothing charged. The timestamp of each snapshot states all three:
+
+| Parameter | Value |
+| --- | --- |
+| `Conversionls` (`timeslice_in_season`) | 1 for each timeslice and the position of the date of its snapshot among the dates of the series, counting from 1 |
+| `Conversionld` (`timeslice_in_day_type`) | 1 for each timeslice and the day type `1`, because a series states one kind of day and no other |
+| `Conversionlh` (`timeslice_in_daily_time_bracket`) | 1 for each timeslice and the position of its snapshot in its own date, counting from 1 |
+| `DaysInDayType` (`days_in_day_type`) | 1 for each season, because each date of the series occurs one time |
+| `DaySplit` (`day_split`) | The `YearSplit` of one timeslice, for each daily time bracket and each year |
+
+A series of 8,760 hourly snapshots gives 365 seasons, 1 day type and 24 daily time brackets. A
+series of 17,520 half hourly snapshots gives 365 seasons, 1 day type and 48 brackets.
+
+This is the one reading of a series that keeps the order of the hours.
+`S9_and_S10_StorageLevelSeasonStart` carries the level of a storage from season `ls-1` to
+season `ls`, so a season that is one date carries it from one date to the next. `SC1` bounds the
+level at the start of each bracket of a day, so a bracket that is one step bounds it at each
+step. A member of `SEASON` and of `DAYTYPE` must be a number, because the model file writes
+`ls-1` and `ls+1`, and each member above is a number.
+
+`DaySplit` takes the `YearSplit` of a timeslice because OSeMOSYS reads `YearSplit` for the
+level at the start of a season and `DaySplit` times `DaysInDayType` for the level at the start
+of a day type, so the two must agree.
+
+**A system that holds no storage keeps the smaller calendar.** The three sets index every
+storage equation, and each one multiplies the rows of the written model, so a model that holds
+no storage gains nothing from them. There `DaySplit`, `DaysInDayType`, `Conversionls`,
+`Conversionld` and `Conversionlh` each get no row and the `SEASON`, `DAYTYPE` and
+`DAILYTIMEBRACKET` sets each get no member.
 
 **An invented calendar states the window of the series as a whole year.** A series of 8,760
 hourly snapshots covers the year, so each timeslice is one hour, which is exact. A series that
@@ -813,6 +839,8 @@ run over the written model therefore gives the two efficiencies of the input sys
 | `OutputActivityRatio` (`output_activity_ratio`) | `efficiency.out`, for the electricity fuel of its bus at mode 1 | `efficiency.out` |
 | `ResidualCapacity` (`residual_capacity`) | The fleet of the charging technology, in MW of the energy of the storage, for each year | `input_active_power_limits.max` x `base_power` x `efficiency.in` |
 | `ResidualCapacity` | The fleet of the discharging technology, in the same unit, for each year | `output_active_power_limits.max` x `base_power` / `efficiency.out` |
+| `StorageMaxChargeRate` (`storage_max_charge_rate`) | The fleet of the charging technology x `CapacityToActivityUnit`, in MWh of a year | The fleet above x 8760 |
+| `StorageMaxDischargeRate` (`storage_max_discharge_rate`) | The fleet of the discharging technology x `CapacityToActivityUnit`, in MWh of a year | The fleet above x 8760 |
 | `CapitalCostStorage` (`energy_capital_cost`) | What one MWh of new energy costs to build, for each year | `storage.energy_overnight_cost` |
 | `OperationalLifeStorage` (`storage_lifetime`) | How many years new energy operates | `storage.lifetime_years` |
 
@@ -820,6 +848,13 @@ Each power limit of a Sienna storage is a share of its base power, so the megawa
 are the share times the base power. The fleet of a technology is in the unit of its activity,
 which is a megawatt hour of the energy of the storage, so the megawatts of the charge limit
 multiply by `efficiency.in` and those of the discharge limit divide by `efficiency.out`.
+
+**The two rate parameters are in the energy of a year and not in megawatts.**
+`SC5_MaxChargeConstraint` bounds a sum of `RateOfActivity`, and
+`CAa4_Constraint_Capacity` bounds `RateOfActivity` by the capacity of a technology times its
+`CapacityToActivityUnit`. So a rate of P megawatts is P x 8760 there. The default of both
+parameters is 0, so a model that states neither holds every storage of a model that holds a
+season at zero.
 
 `STORAGE` and `TECHNOLOGY` both take their members from the parameter tables, so the storage
 and its two technologies reach their set files with no writer of their own. The `MinStorageCharge`
