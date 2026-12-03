@@ -6,6 +6,7 @@ no season declares no `Conversionls` file and no `SEASON` set.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
@@ -57,13 +58,12 @@ _INVENTED_YEAR_SPLIT_NOTE = (
 )
 _DAYS_DERIVATION = "the days_in_day_type of the representative period, as it stands"
 _INVENTED_DAYS_NOTE = (
-    "no representative period states the day structure of the calendar, so each date of the "
-    "series is a season of one day and no Sienna field states the days of that day type"
+    "no representative period states the day structure of the calendar, so each season of it "
+    "holds one day and no Sienna field states the days of that day type"
 )
 _INVENTED_MEMBERSHIP_NOTE = (
-    "no representative period states the day structure of the calendar, so the leg invented "
-    "the season, the day type and the daily time bracket of each timeslice from the snapshots "
-    "of the series"
+    "no representative period states the season, the day type or the daily time bracket of "
+    "this timeslice, so the leg wrote all three"
 )
 
 
@@ -157,8 +157,15 @@ def _set_memberships(state: State, calendar: Calendar, recorder: ScopedRecorder)
         append_parameter_rows(
             state, membership.parameter, _list_membership_rows(calendar, membership)
         )
-        for member, record in _list_member_records(calendar, membership).items():
-            recorder.append(_build_membership_event(calendar, membership, member, record))
+        for member, origin in _build_member_origins(calendar, membership).items():
+            recorder.append(_build_membership_event(calendar, membership, member, origin))
+
+
+class _MemberOrigin(NamedTuple):
+    """The record that states one member, and the hours of the calendar that the record holds."""
+
+    record: str | None
+    hours: int
 
 
 class _Membership(NamedTuple):
@@ -170,6 +177,17 @@ class _Membership(NamedTuple):
     read_member: Callable[[Timeslice], str | None]
     field: str
     derivation: str
+    read_source_value: Callable[[str, _MemberOrigin], object]
+
+
+def _read_member_value(member: str, origin: _MemberOrigin) -> object:
+    """A season and a day type are the member that the record states."""
+    return member
+
+
+def _read_hours_value(member: str, origin: _MemberOrigin) -> object:
+    """A daily time bracket is one hour of the span that the `hours` of the record states."""
+    return origin.hours
 
 
 _MEMBERSHIPS = (
@@ -179,6 +197,7 @@ _MEMBERSHIPS = (
         lambda timeslice: timeslice.season,
         "season",
         "the season of the representative period that holds the hour",
+        _read_member_value,
     ),
     _Membership(
         TIMESLICE_IN_DAY_TYPE,
@@ -186,6 +205,7 @@ _MEMBERSHIPS = (
         lambda timeslice: timeslice.day_type,
         "day_type",
         "the day type of the representative period that holds the hour",
+        _read_member_value,
     ),
     _Membership(
         TIMESLICE_IN_DAILY_TIME_BRACKET,
@@ -193,6 +213,7 @@ _MEMBERSHIPS = (
         lambda timeslice: timeslice.bracket,
         "hours",
         "the hour of the representative period, as one timeslice covers one hour",
+        _read_hours_value,
     ),
 )
 
@@ -209,23 +230,26 @@ def _list_membership_rows(calendar: Calendar, membership: _Membership) -> Parame
     ]
 
 
-def _list_member_records(calendar: Calendar, membership: _Membership) -> dict[str, str | None]:
+def _build_member_origins(calendar: Calendar, membership: _Membership) -> dict[str, _MemberOrigin]:
     """The first record that states each member of one set, in the order of the members."""
-    found: dict[str, str | None] = {}
+    hours = Counter(timeslice.record for timeslice in calendar.timeslices)
+    found: dict[str, _MemberOrigin] = {}
     for timeslice in calendar.timeslices:
         member = membership.read_member(timeslice)
         if member is not None:
-            found.setdefault(member, timeslice.record)
+            found.setdefault(member, _MemberOrigin(timeslice.record, hours[timeslice.record]))
     return dict(sorted(found.items()))
 
 
 def _build_membership_event(
-    calendar: Calendar, membership: _Membership, member: str, record: str | None
+    calendar: Calendar, membership: _Membership, member: str, origin: _MemberOrigin
 ) -> TranslationEvent:
     """One event for each member, because a model of 8760 hours holds few members and many
     rows."""
     destination = build_osemosys_parameter(membership.parameter, member, MEMBERSHIP_FLAG)
-    if calendar.is_day_structure_invented or record is None:
-        return build_defaulted([destination], _INVENTED_MEMBERSHIP_NOTE)
-    source = build_sienna_source(_RECORD_KIND, record, membership.field, member)
+    note = calendar.day_structure_note
+    if note is not None or origin.record is None:
+        return build_defaulted([destination], note or _INVENTED_MEMBERSHIP_NOTE)
+    value = membership.read_source_value(member, origin)
+    source = build_sienna_source(_RECORD_KIND, origin.record, membership.field, value)
     return build_derived([source], [destination], membership.derivation)

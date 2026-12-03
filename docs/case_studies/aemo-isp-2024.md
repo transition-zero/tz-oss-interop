@@ -383,7 +383,7 @@ PyPSA dispatch of the same Sienna system.
 The whole written model is too large for one machine, so the test cuts it to the first 192 steps
 of its series, 2025-01-01 to 2025-01-04, and makes those steps the whole year.
 [Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
-states the cut, and the three repairs that a solve needs. GNU MathProg generated the cut model with
+states the cut, and the two repairs that a solve needs. GNU MathProg generated the cut model with
 the fast OSeMOSYS formulation, which holds 5,071,277 rows and 1,969,224 columns, and HiGHS 1.14.0
 solved it.
 
@@ -402,7 +402,9 @@ real dates.
 | Unserved energy | GWh | 292.3 | 0.0 | no reference |
 
 The storages take in 2.7 TWh and put out 2.6 TWh, which is that energy times the efficiency of
-their discharge. That balance says the storage level equations run. The charge is the energy that arrives in the storages and the production is what they put on the bus, so the electricity that they draw off the bus is above the charge by the loss of the charge.
+their discharge. That balance says the storage level equations run. The charge is the energy that
+arrives in the storages and the production is what they put on the bus, so the electricity that
+they draw off the bus is above the charge by the loss of the charge.
 
 The two sides do not hold the same storage fleet. This system states 134 `EnergyReservoirStorage`
 and 55 `HydroTurbine`. The written model holds the 134, and the PyPSA network holds all 189, so the

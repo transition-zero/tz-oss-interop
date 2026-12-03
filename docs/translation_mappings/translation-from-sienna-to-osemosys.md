@@ -552,8 +552,10 @@ This is the one reading of a series that keeps the order of the hours.
 `S9_and_S10_StorageLevelSeasonStart` carries the level of a storage from season `ls-1` to
 season `ls`, so a season that is one date carries it from one date to the next. `SC1` bounds the
 level at the start of each bracket of a day, so a bracket that is one step bounds it at each
-step. A member of `SEASON` and of `DAYTYPE` must hold digits alone, because the model file writes
-`ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. "A name holds
+step. A member of `SEASON` and of `DAYTYPE` must hold nine digits or fewer, with no leading zero,
+because the model file writes `ls-1` and `ls+1` and takes the lowest day type, and each member
+above is a number. GNU MathProg reads `01` and `1` as one member, so a set that holds both states
+one season twice. "A name holds
 letters, digits and underscores alone" above states the rename that the leg runs over every
 member of the written model, so a season of `1.0` reaches GNU MathProg as `1_0` and a decimal
 point is no number there either. A record of the sidecar can state such a member, and the leg
@@ -601,6 +603,14 @@ records a `NOT_MAPPED` against the empty field of each record that holds such a 
 writes one warning that counts the timeslices and names a few. A calendar that states no member
 at all and one where one record states a season and another states none both reach this report.
 
+**The leg reports a YEAR set that leaves a gap.** `S5_and_S6_StorageLevelYearStart` reads year
+`y-1` for every year above the lowest, and `S7_and_S8_StorageLevelYearFinish` reads `y+1` for
+every year below the highest, so a set of 2030 and 2035 puts the level of a storage outside its
+own domain. The leg writes the years that the sidecar names and changes none of them, so it
+records a translator default against each year that the set holds no year below, and writes one
+warning that names a few. This check reads the years and not the calendar, so it runs for every
+system that holds a storage.
+
 **The leg reports three more faults of the calendar that it writes.** Each check reads that
 calendar and not the records, because the day structure of the series replaces what a record
 states, and a structure that the leg writes holds none of the three. A member of `SEASON` or of
@@ -608,8 +618,10 @@ states, and a structure that the leg writes holds none of the three. A member of
 member one below is the second, because `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`.
 Two records that state one season, one day type and one daily time bracket between them are the
 third, because `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such slot and
-the two then share one rate. All four reports run where the system holds a storage, because every
-equation that they name is a storage equation.
+the two then share one rate. Each of the three is a `VALUE_DERIVED` against the member that the
+leg writes, because every such member does reach the written model. Every report of this group
+runs where the system holds a storage, because every equation that they name is a storage
+equation.
 
 **A system that holds no storage takes no day structure of its own.** The three sets index
 every storage equation that carries a level through the year, and each one multiplies the rows

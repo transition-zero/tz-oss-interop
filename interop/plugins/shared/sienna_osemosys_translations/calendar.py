@@ -28,7 +28,7 @@ from typing import NamedTuple
 from interop.core.extensions import RepresentativePeriodExtension
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import ALL_COMPONENTS, HOURS_PER_YEAR
-from interop.plugins.shared.osemosys_canonical.constants import DAY_TYPE, SEASON, TIMESLICE
+from interop.plugins.shared.osemosys_canonical.constants import DAY_TYPE, SEASON, TIMESLICE, YEAR
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     MEMBER_NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
@@ -54,10 +54,10 @@ _DAYS_FIELD = "days_in_day_type"
 _SEASON_FIELD = "season"
 _DAY_TYPE_FIELD = "day_type"
 # A member of SEASON or of DAYTYPE must reach the written model as a number, because the model
-# file writes `ls-1` and takes the lowest day type. `normalise_member_name` puts an underscore in
-# place of every character but a letter, a digit and an underscore, so a member of `1.0` reaches
-# the written model as `1_0` and GNU MathProg refuses it.
-_WHOLE_NUMBER = re.compile(r"[0-9]+")
+# file writes `ls-1` and takes the lowest day type. GNU MathProg reads `01` and `1` as one
+# member, and `int` refuses a string of more than 4300 digits, so the pattern holds a plain
+# count of nine digits or fewer.
+_WHOLE_NUMBER = re.compile(r"0|[1-9][0-9]{0,8}")
 
 _UNUSABLE_REASON = (
     "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
@@ -109,10 +109,22 @@ _WINDOW_WARNING = (
 # nothing more: a window of 8759 hours is one hour short of the year and not rounding.
 _WINDOW_TOLERANCE_HOURS = 1e-6
 _UNREADABLE_MEMBER_NOTE = (
-    "the {field} of the representative period is {value}, which is no whole number. The written "
-    "model holds a member of letters, digits and underscores alone, so a decimal point reaches "
-    "it as an underscore. The OSeMOSYS model file subtracts 1 from a season and takes the "
-    "lowest day type, so a model that holds a storage and this member does not generate"
+    "the {field} of the representative period is {value}, which is no whole number. A member of "
+    "this set holds nine digits or fewer and no leading zero, because GNU MathProg reads it as "
+    "a number and reads 01 and 1 as one member. The written model holds a member of letters, "
+    "digits and underscores alone, so a decimal point reaches it as an underscore. The OSeMOSYS "
+    "model file subtracts 1 from a season and takes the lowest day type, so a model that holds "
+    "a storage and this member does not generate"
+)
+_BROKEN_YEAR_NOTE = (
+    "the YEAR set of the written model holds no year {missing}. "
+    "S5_and_S6_StorageLevelYearStart reads year y-1 for every year above the lowest, and "
+    "S7_and_S8_StorageLevelYearFinish reads y+1 for every year below the highest, so a model "
+    "that holds a storage and this gap does not generate"
+)
+_BROKEN_YEAR_WARNING = (
+    "%s: the YEAR set of the written model leaves %d gap(s), so a model that holds a storage "
+    "does not generate. The year(s) that the set holds no year below: %s"
 )
 _UNREADABLE_MEMBER_WARNING = (
     "%s: %d representative period record(s) state a season or a day type that is no whole "
@@ -226,16 +238,21 @@ HOUR_BRACKET = BracketLength(
 class Calendar(NamedTuple):
     """Every hour of the model, and the days of each day type that a record states.
 
-    `is_day_structure_invented` says that the leg wrote the season, the day type and the daily
-    time bracket of every timeslice from the snapshots of the series, which it does where no
-    record states them. A record can state the weight of a timeslice whose day structure the
-    leg invented, so the audit trail reads this field and not the record of a timeslice.
+    `day_structure_note` says why the leg wrote the season, the day type and the daily time
+    bracket of every timeslice itself, and None says that a record states them. A record can
+    state the weight of a timeslice whose day structure the leg wrote, so the audit trail
+    reads this field and not the record of a timeslice.
     """
 
     timeslices: tuple[Timeslice, ...]
     day_type_days: tuple[DayTypeDays, ...]
     bracket: BracketLength = HOUR_BRACKET
-    is_day_structure_invented: bool = False
+    day_structure_note: str | None = None
+
+    @property
+    def is_day_structure_invented(self) -> bool:
+        """Whether the leg wrote the day structure of every timeslice itself."""
+        return self.day_structure_note is not None
 
 
 class _MemberField(NamedTuple):
@@ -279,19 +296,50 @@ def build_calendar(
     return Calendar(timeslices, _list_day_type_days(usable, recorder))
 
 
-def report_calendar_faults(calendar: Calendar, recorder: ScopedRecorder) -> None:
-    """Say so where the members of the calendar stop a model that holds a storage.
+def report_calendar_faults(
+    calendar: Calendar, years: Sequence[int], recorder: ScopedRecorder
+) -> None:
+    """Say so where the calendar or the years stop a model that holds a storage.
 
-    Every check reads the calendar that the leg writes, and not the records, because the day
-    structure of the series replaces what a record states. A day structure that the leg
-    invents holds no fault of these three kinds, so such a calendar needs no check.
+    Every check of the calendar reads the one that the leg writes, and not the records,
+    because the day structure of the series replaces what a record states. A day structure
+    that the leg writes holds no fault of those four kinds, so such a calendar needs no check
+    of them. The years come from the sidecar either way, so that check always runs.
     """
+    _report_broken_years(years, recorder)
     if calendar.is_day_structure_invented:
         return
     _report_slotless_timeslices(calendar, recorder)
     _report_unreadable_members(calendar, recorder)
     _report_broken_sequence(calendar, recorder)
     _report_shared_slots(calendar, recorder)
+
+
+def _report_broken_years(years: Sequence[int], recorder: ScopedRecorder) -> None:
+    """Say so where the YEAR set holds no year one below a year that it holds.
+
+    `S5_and_S6_StorageLevelYearStart` reads year `y-1` for every year above the lowest, and
+    `S7_and_S8_StorageLevelYearFinish` reads `y+1` for every year below the highest, so a set
+    that leaves a gap puts a storage level of the model outside its own domain.
+    """
+    held = set(years)
+    if not held:
+        return
+    broken = [year for year in sorted(held) if year > min(held) and year - 1 not in held]
+    for year in broken:
+        note = _BROKEN_YEAR_NOTE.format(missing=year - 1)
+        recorder.append(build_defaulted([build_osemosys_member(YEAR, str(year))], note))
+    _warn_about_years(broken)
+
+
+def _warn_about_years(
+    broken: Sequence[int],
+) -> None:
+    """One warning naming a few of the years, where the list holds any."""
+    if not broken:
+        return
+    names = [str(year) for year in broken]
+    log.warning(_BROKEN_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _report_slotless_timeslices(calendar: Calendar, recorder: ScopedRecorder) -> None:
@@ -302,20 +350,24 @@ def _report_slotless_timeslices(calendar: Calendar, recorder: ScopedRecorder) ->
     level.
     """
     slotless = [timeslice for timeslice in calendar.timeslices if not timeslice.is_slotted]
-    if not slotless:
-        return
     empty = _list_empty_fields(slotless)
+    _record_empty_fields(empty, recorder)
+    _warn_about_empty_fields(empty, len(slotless))
+
+
+def _record_empty_fields(empty: Sequence[tuple[str, str]], recorder: ScopedRecorder) -> None:
+    """One event for each record and field that the calendar leaves empty."""
     for record, field in empty:
         source = build_sienna_source(_RECORD_KIND, record, field, None)
         recorder.append(build_not_mapped([source], _NO_SLOT_NOTE))
+
+
+def _warn_about_empty_fields(empty: Sequence[tuple[str, str]], hours: int) -> None:
+    """One warning naming a few of the records, where the list holds any."""
     names = list(dict.fromkeys(record for record, _ in empty))
-    log.warning(
-        _NO_SLOT_WARNING,
-        SIENNA_TO_OSEMOSYS_PIPELINE,
-        len(names),
-        len(slotless),
-        name_a_few(names),
-    )
+    if not names:
+        return
+    log.warning(_NO_SLOT_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), hours, name_a_few(names))
 
 
 def _list_empty_fields(slotless: Sequence[Timeslice]) -> list[tuple[str, str]]:
@@ -426,7 +478,7 @@ def _report_shared_slots(calendar: Calendar, recorder: ScopedRecorder) -> None:
     """
     faulted = _list_shared_members(calendar)
     for member in faulted:
-        recorder.append(build_not_mapped([_build_member_source(member)], _SHARED_SLOT_NOTE))
+        _record_member_fault(member, _SHARED_SLOT_NOTE, recorder)
     _warn_about_members(faulted, _SHARED_SLOT_WARNING)
 
 

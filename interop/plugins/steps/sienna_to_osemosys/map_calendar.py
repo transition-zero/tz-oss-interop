@@ -53,7 +53,7 @@ def map_calendar(
     )
     window = find_series_window(state)
     years = build_model_years(extensions, records, window, recorder)
-    calendar = _build_dispatch_calendar(state, records, window, recorder)
+    calendar = _build_dispatch_calendar(state, records, window, years, recorder)
     set_calendar_tables(state, calendar, years, recorder)
     return MappedCalendar(calendar, years)
 
@@ -62,6 +62,7 @@ def _build_dispatch_calendar(
     state: State,
     records: list[RepresentativePeriodExtension],
     window: SeriesWindow | None,
+    years: list[int],
     recorder: ScopedRecorder,
 ) -> Calendar:
     """The calendar, under the day structure of the series where a storage needs one.
@@ -74,5 +75,5 @@ def _build_dispatch_calendar(
     if not is_storage_held(state):
         return calendar
     dispatched = build_day_calendar(calendar, list_series_snapshots(state))
-    report_calendar_faults(dispatched, recorder)
+    report_calendar_faults(dispatched, years, recorder)
     return dispatched
