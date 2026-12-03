@@ -138,14 +138,14 @@ def _set_days_in_day_type(
     ]
     append_parameter_rows(state, DAYS_IN_DAY_TYPE, rows)
     for days in calendar.day_type_days:
-        recorder.append(_build_days_event(calendar, days))
+        recorder.append(_build_days_event(days))
 
 
-def _build_days_event(calendar: Calendar, days: DayTypeDays) -> TranslationEvent:
+def _build_days_event(days: DayTypeDays) -> TranslationEvent:
     """The event names the record that states the count, and an invented day type states none."""
     name = f"{days.season}{NAME_SEPARATOR}{days.day_type}"
     destination = build_osemosys_parameter(DAYS_IN_DAY_TYPE, name, days.days)
-    if calendar.is_day_structure_invented or days.record is None:
+    if days.record is None:
         return build_defaulted([destination], _INVENTED_DAYS_NOTE)
     source = build_sienna_source(_RECORD_KIND, days.record, _DAYS_FIELD, days.days)
     return build_derived([source], [destination], _DAYS_DERIVATION)

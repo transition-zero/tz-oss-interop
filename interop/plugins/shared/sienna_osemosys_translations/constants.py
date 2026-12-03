@@ -27,9 +27,8 @@ MEMBERSHIP_FLAG = 1.0
 # The one year of a model whose sidecar names no year and whose series states no timestamp.
 UNDATED_YEAR = 1
 
-# The activity of one unit of capacity over one year, which the written model states as
-# `CapacityToActivityUnit`. A rate parameter bounds an activity, so a rate in megawatts must
-# pass through this number.
+# The activity of one unit of capacity over one year, which a rate in megawatts passes through
+# because every rate parameter of OSeMOSYS bounds an activity.
 CAPACITY_TO_ACTIVITY = HOURS_PER_YEAR
 
 # The megawatts of new capacity that a technology the leg invents may build. OSeMOSYS reads

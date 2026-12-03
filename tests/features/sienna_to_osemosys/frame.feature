@@ -390,6 +390,8 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
+    And the log does not contain "the YEAR set of the written model leaves"
+    And the log does not contain "state no season or no day type"
     And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
       | VALUE |
       | 9     |

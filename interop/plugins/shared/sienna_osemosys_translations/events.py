@@ -71,14 +71,21 @@ def build_osemosys_metadata(table: str, name: str, value: Any = None) -> Destina
 
 
 def build_derived(
-    sources: list[SourceField], destinations: list[DestinationField], derivation: str
+    sources: list[SourceField],
+    destinations: list[DestinationField],
+    derivation: str,
+    note: str = "",
 ) -> TranslationEvent:
-    """An OSeMOSYS value that the translation computes from the Sienna values."""
+    """An OSeMOSYS value that the translation computes from the Sienna values.
+
+    `note` says what a reader of the value must know beyond the derivation of it.
+    """
     return TranslationEvent(
         kind=EventKind.VALUE_DERIVED,
         sources=sources,
         destinations=destinations,
         derivation=derivation,
+        note=note,
     )
 
 
