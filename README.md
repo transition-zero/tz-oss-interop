@@ -184,8 +184,8 @@ Six facts explain the table:
 - **The production column of the SEM, CAISO and AEMO rows holds the generators alone**, and the
   AETOS rows count the generators and the storages together. The storages of the three PLEXOS
   rows run more than they run in PyPSA: 8.3% more for SEM, 64.2% more for CAISO and 24.9% more
-  for AEMO. CAISO leans on its storages because its regions cannot trade, and the week long cut
-  is the most likely cause for the other two.
+  for AEMO. CAISO leans on its storages because its regions cannot trade, and the cut is the most
+  likely cause for the other two.
 - **An emission figure needs an emission rate on both sides.** The four PLEXOS models carry no
   emission rate through the translation, so no run of one reports an emission.
 - **The CEN model is too large to solve on one machine.** A one week cut of it holds about 348.7
@@ -234,9 +234,10 @@ Three limits apply to the figures above.
   and it gives no quantity for the energy that the network did not serve. The AETOS runs use the
   answer `penalised` at the `Unserved energy?` prompt, and each `Sienna to OSeMOSYS` solve adds
   one technology for each fuel that holds a demand, so both report the unserved energy.
-- **A `Sienna to OSeMOSYS` row covers one week or less.** A written model of a full year is too
-  large for one machine, so each solve of it keeps the first 168 steps of the series and makes
-  them the whole year. A step of the AEMO series is half an hour, so its 192 steps are 96 hours.
+- **The SEM, CAISO and AEMO rows cover one week or less.** A written model of a full year is too
+  large for one machine, so each solve of it keeps the first steps of the series and makes them
+  the whole year: 168 hours for SEM and for CAISO, and 96 hours for AEMO, whose step is half an
+  hour. The AETOS row solves its whole 2021 operations year.
 
 ## Extending
 

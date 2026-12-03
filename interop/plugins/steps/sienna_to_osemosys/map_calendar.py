@@ -5,11 +5,13 @@ leg invents one timeslice for each hour of the series, which is what gives a sys
 or from PyPSA a calendar.
 
 A calendar that states no season gives no storage level equation, so a system that holds a
-storage and states no representative period takes the day structure of its own series: the
-season is the date of each snapshot, the day type is 1 and the daily time bracket is the step
-of that date. A record states all three of its own, so a calendar that the records give keeps
-what they state. A system that holds no storage keeps the smaller calendar, because the three
-sets multiply the rows of the written model and nothing else reads them.
+storage takes the day structure of its own series: the season is the date of each snapshot,
+the day type is 1 and the daily time bracket is the step of that date. A record that states a
+season of its own keeps it. A system that holds no storage keeps the smaller calendar, because
+the three sets multiply the rows of the written model and nothing else reads them.
+
+A storage of a calendar that still states no season reaches the written model with no level
+equation, so the leg reports it.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     is_storage_held,
     list_series_snapshots,
     list_usable_records,
+    report_calendar_with_no_season,
     set_calendar_tables,
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
@@ -62,11 +65,13 @@ def _build_dispatch_calendar(
 ) -> Calendar:
     """The calendar, under the day structure of the series where a storage needs one.
 
-    A record states its own season, day type and daily time bracket, so a calendar that the
-    records give keeps them and the day structure of the series reaches an invented calendar
-    alone.
+    `build_day_calendar` keeps a calendar whose timeslices already state a season, which a
+    representative period gives them, so a record that states no season reaches the day
+    structure of the series as an invented calendar does.
     """
     calendar = build_calendar(records, window, recorder)
-    if records or not is_storage_held(state):
+    if not is_storage_held(state):
         return calendar
-    return build_day_calendar(calendar, list_series_snapshots(state))
+    dispatched = build_day_calendar(calendar, list_series_snapshots(state))
+    report_calendar_with_no_season(dispatched, recorder)
+    return dispatched

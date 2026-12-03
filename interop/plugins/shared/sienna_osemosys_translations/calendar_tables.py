@@ -52,6 +52,14 @@ _INVENTED_YEAR_SPLIT_NOTE = (
     "share of the year and no Sienna field states it"
 )
 _DAYS_DERIVATION = "the days_in_day_type of the representative period, as it stands"
+_INVENTED_DAYS_NOTE = (
+    "the sidecar states no representative period, so each date of the series is a season of "
+    "one day and no Sienna field states the days of that day type"
+)
+_INVENTED_MEMBERSHIP_NOTE = (
+    "the sidecar states no representative period, so the leg invented the season, the day type "
+    "and the daily time bracket of each timeslice from the snapshots of the series"
+)
 
 
 def set_calendar_tables(
@@ -126,8 +134,11 @@ def _set_days_in_day_type(
     append_parameter_rows(state, DAYS_IN_DAY_TYPE, rows)
     for days in calendar.day_type_days:
         name = f"{days.season}{NAME_SEPARATOR}{days.day_type}"
-        source = build_sienna_source(_RECORD_KIND, name, _DAYS_FIELD, days.days)
         destination = build_osemosys_parameter(DAYS_IN_DAY_TYPE, name, days.days)
+        if calendar.is_invented:
+            recorder.append(build_defaulted([destination], _INVENTED_DAYS_NOTE))
+            continue
+        source = build_sienna_source(_RECORD_KIND, name, _DAYS_FIELD, days.days)
         recorder.append(build_derived([source], [destination], _DAYS_DERIVATION))
 
 
@@ -136,7 +147,8 @@ def _set_memberships(state: State, calendar: Calendar, recorder: ScopedRecorder)
     for membership in _MEMBERSHIPS:
         rows = _list_membership_rows(calendar, membership)
         append_parameter_rows(state, membership.parameter, rows)
-        _record_membership(membership, _list_members(rows, membership.column), recorder)
+        members = _list_members(rows, membership.column)
+        _record_membership(membership, members, calendar.is_invented, recorder)
 
 
 class _Membership(NamedTuple):
@@ -192,11 +204,14 @@ def _list_members(rows: ParameterRows, column: str) -> list[str]:
 
 
 def _record_membership(
-    membership: _Membership, members: list[str], recorder: ScopedRecorder
+    membership: _Membership, members: list[str], is_invented: bool, recorder: ScopedRecorder
 ) -> None:
     """One event for each member, because a model of 8760 hours holds few members and many
     rows."""
     for member in members:
-        source = build_sienna_source(_RECORD_KIND, member, membership.field, member)
         destination = build_osemosys_parameter(membership.parameter, member, MEMBERSHIP_FLAG)
+        if is_invented:
+            recorder.append(build_defaulted([destination], _INVENTED_MEMBERSHIP_NOTE))
+            continue
+        source = build_sienna_source(_RECORD_KIND, member, membership.field, member)
         recorder.append(build_derived([source], [destination], membership.derivation))
