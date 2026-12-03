@@ -9,6 +9,10 @@ one kind of day that a series holds, and the daily time bracket is the step of t
 This is the one reading of a series that keeps the order of the hours, because OSeMOSYS
 carries the level of a storage from one season to the next and from one bracket of a day to
 the next.
+
+A system that states no series holds one timeslice and no snapshot, so it takes one season of
+one day whose brackets are its timeslices. The level equations then balance the storage over
+the whole year, which is the one span that such a calendar holds.
 """
 
 from __future__ import annotations
@@ -26,11 +30,13 @@ from interop.plugins.shared.sienna_osemosys_translations.calendar import (
 
 # A series states one kind of day and no other, so every date of it is the same day type.
 ONE_DAY_TYPE = "1"
+# A calendar that no snapshot dates holds one season, because a storage needs a season.
+_ONE_SEASON = "1"
 # Each date of the series occurs one time, so its day type holds one day.
 _DAYS_IN_ONE_DATE = 1.0
 _BRACKET_NOTE = (
-    "one timeslice covers one step of one date of the series, so a daily time bracket covers "
-    "the share of the year that its timeslice covers and no Sienna field states its length"
+    "one timeslice covers one step of the calendar, so a daily time bracket covers the share "
+    "of the year that its timeslice covers and no Sienna field states its length"
 )
 
 
@@ -44,17 +50,37 @@ class _DayMember(NamedTuple):
 def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Calendar:
     """The calendar again, with the day structure that the snapshots of the series state.
 
-    The calendar comes back unchanged where the snapshots do not pair with its timeslices,
-    which is the case for a system that states no series at all.
+    A calendar whose timeslices already state a season comes back unchanged, because a
+    representative period states its own day structure. A calendar that the snapshots do not
+    pair with takes one season of one day, because a storage needs a season either way.
     """
-    if not calendar.timeslices or len(snapshots) != len(calendar.timeslices):
+    if not calendar.timeslices or _is_day_structure_held(calendar):
         return calendar
-    members = _build_day_members(snapshots)
+    members = _list_day_members(calendar.timeslices, snapshots)
     timeslices = tuple(
-        _build_dated_timeslice(timeslice, members[snapshot])
-        for timeslice, snapshot in zip(calendar.timeslices, snapshots, strict=True)
+        _build_dated_timeslice(timeslice, member)
+        for timeslice, member in zip(calendar.timeslices, members, strict=True)
     )
     return Calendar(timeslices, _list_day_type_days(timeslices), _build_bracket(timeslices))
+
+
+def _is_day_structure_held(calendar: Calendar) -> bool:
+    """Whether a timeslice already states a season, which a representative period gives it."""
+    return any(timeslice.season is not None for timeslice in calendar.timeslices)
+
+
+def _list_day_members(
+    timeslices: Sequence[Timeslice], snapshots: Sequence[datetime]
+) -> list[_DayMember]:
+    """The season and the bracket of each timeslice, in the order of the calendar.
+
+    A system that states no series, and one whose snapshots the leg cannot pair with the
+    timeslices, take one season whose brackets are the timeslices themselves.
+    """
+    if len(snapshots) != len(timeslices):
+        return [_DayMember(_ONE_SEASON, str(step)) for step in range(1, len(timeslices) + 1)]
+    dated = _build_day_members(snapshots)
+    return [dated[snapshot] for snapshot in snapshots]
 
 
 def _build_day_members(snapshots: Sequence[datetime]) -> dict[datetime, _DayMember]:

@@ -1093,7 +1093,7 @@ files from that same model and changes nothing else:
 | Production of the generators | TWh | 4,153.7 | 4,144.4 |
 | Emissions | Mt | 897.7 | 903.2 |
 
-The storages put out the energy that they take in, times the round trip efficiency of the fleet.
+The storages put out the energy that they take in, times the efficiency of their discharge. The charge is the energy that arrives in the storages and the production is what they put on the bus, so the electricity that they draw off the bus is above the charge by the loss of the charge.
 The generators supply 9.3 TWh more and the model emits 5.5 Mt less, because a storage that runs
 moves energy from an hour of a cheap plant to an hour of a costly one. The production of the
 generators above counts the technologies whose names the Sienna generators and storages hold, which

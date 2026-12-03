@@ -255,12 +255,13 @@ states its size.
 A written model holds one timeslice for each step of its series, and GNU MathProg needs more memory
 for that model than one machine holds. Each test therefore keeps the first steps of the series, and
 it makes those steps the whole year. The SEM test and the CAISO test keep 168 timeslices, which is
-one week. The AEMO test keeps 192. The cut changes three tables:
+one week. The AEMO test keeps 192 steps of half an hour, which is 96 hours. The cut changes five
+tables:
 
 - `YearSplit` of each kept timeslice becomes 1 divided by the number of kept timeslices.
 - `SpecifiedDemandProfile` of each kept timeslice becomes its share of the kept steps.
-- `SpecifiedAnnualDemand` rises by 8,760 divided by the number of kept timeslices, so each kept step
-  keeps the power of the source model.
+- `SpecifiedAnnualDemand` becomes the demand of the kept steps, times the steps of the whole series
+  divided by the kept steps, so each kept step keeps the power of the source model.
 - `DaysInDayType` becomes 365 divided by the number of kept dates, because each kept date now
   stands for the dates that the cut dropped.
 - `DaySplit` becomes 24 hours divided by the brackets of one kept date, divided by 8,760, because
@@ -291,9 +292,13 @@ the source model.
 
 ### A model with no season holds no storage constraint
 
-Every storage constraint of OSeMOSYS v1.0.1, S1 to S15 and SC1 to SC6, takes `SEASON`, `DAYTYPE` and
-`DAILYTIMEBRACKET` as its index. A model whose three sets hold no member generates none of those
-constraints. Its storage then supplies energy that it never took in.
+`S9_and_S10_StorageLevelSeasonStart` and every constraint above it, and all six of `SC1` to `SC6`,
+take `SEASON` as an index, and most take `DAYTYPE` and `DAILYTIMEBRACKET` too. A model whose three
+sets hold no member generates no instance of any of them. Two constraints do survive,
+`S5_and_S6_StorageLevelYearStart` and `S7_and_S8_StorageLevelYearFinish`, because they are keyed by
+the region, the storage and the year alone. Each one sums the charge and the discharge over the
+three empty sets, so the sum is 0 and the level of the storage never moves. The storage then
+supplies energy that it never took in.
 
 The leg wrote the three sets with a header and no member for a system that states no
 representative period, which is every system that reaches OSeMOSYS from PLEXOS or from PyPSA. It
@@ -365,9 +370,13 @@ Five facts explain the table:
   storage. "How faithful the written model is" of each case study page states that rule.
 - **The generators agree with PyPSA.** The production of the generators comes within 0.4% for SEM
   and AEMO. CAISO is 3.7% high because its regions cannot trade, which the section above measures.
-- **The storages charge and discharge.** The energy that each model's storages take in, times the
-  round trip efficiency of its fleet, gives the energy that they put out. That balance is the
-  measurement that says the level equations run.
+- **The storages charge and discharge.** The energy that reaches each model's storages, times the
+  efficiency of their discharge, gives the energy that they put out. That balance is the
+  measurement that says the level equations run. The two numbers sit on opposite sides of the
+  charge loss: the charge is the activity of the charging technology, which is the energy that
+  arrives in the storage, and the production is what the discharging technology puts on the bus.
+  So the electricity that the storages draw off the bus is above the charge by the loss of the
+  charge.
 - **The storages run more than they run in PyPSA.** CAISO runs its storages 64.2% more and AEMO
   24.9% more. For CAISO the cause is the region rule above: a region that cannot import leans on
   its own storage instead. For SEM and AEMO the most likely cause is the cut, which "What this
@@ -516,6 +525,10 @@ one covers an equal share of the year, so `YearSplit` is 1 / the steps of the se
 shares still sum to 1. `decisions.md` records the whole calendar as a translator default, and
 one warning names the snapshots.
 
+A reservoir is a member of the `STORAGE` set too, so a system that holds a reservoir and no
+battery takes the same day structure, and "The reservoirs" below states the two rates that it
+writes for one.
+
 **An invented calendar states a day structure where the system holds a storage.** OSeMOSYS
 tracks the level of a storage by the season, the day type and the daily time bracket, so a
 calendar that states none of the three generates no level equation at all and lets a storage
@@ -537,11 +550,16 @@ This is the one reading of a series that keeps the order of the hours.
 season `ls`, so a season that is one date carries it from one date to the next. `SC1` bounds the
 level at the start of each bracket of a day, so a bracket that is one step bounds it at each
 step. A member of `SEASON` and of `DAYTYPE` must be a number, because the model file writes
-`ls-1` and `ls+1`, and each member above is a number.
+`ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. A record of
+the sidecar can state a member that is no number, and the leg writes it as the record states it
+and reports it: one `NOT_MAPPED` event for each record, and one warning that names a few of them.
 
 `DaySplit` takes the `YearSplit` of a timeslice because OSeMOSYS reads `YearSplit` for the
 level at the start of a season and `DaySplit` times `DaysInDayType` for the level at the start
-of a day type, so the two must agree.
+of a day type, so the two must agree. A daily time bracket of a record calendar is one hour of
+the year, so the two agree there only where the weight of the record equals the days of its day
+type. The leg writes both as the record states them and reports a record where they disagree, in
+the same way.
 
 **A system that holds no storage keeps the smaller calendar.** The three sets index every
 storage equation, and each one multiplies the rows of the written model, so a model that holds
@@ -563,7 +581,11 @@ hours from 1 September 2026, and
 [the CEN round trip](../case_studies/cen-po12meses-2026-09.md#write-the-model) reports 9,408
 hours, because its step is two hours.
 
-A system that states no series at all gets one timeslice.
+**A system that states no series at all gets one timeslice**, and, where it holds a storage,
+one season of one day whose one daily time bracket is that timeslice. `DaySplit` is then 1 and
+`DaysInDayType` is 1, which agree with a `YearSplit` of 1. The level equations then balance the
+storage over the whole year, which is the one span that such a calendar holds. The leg takes the
+same structure for a system whose snapshots it cannot pair with its timeslices one for one.
 
 #### The units, and the two parameters that the units fix
 
@@ -987,6 +1009,8 @@ OSeMOSYS keys a storage by one region.
 | `TechnologyFromStorage` (`technology_from_storage`) | 1, for each turbine of the reservoir at the mode that the generator group read | `downstream_turbines` |
 | `TechnologyToStorage` (`technology_to_storage`) | 1, for the inflow technology at mode 1 | `inflow` |
 | `ResidualCapacity` (`residual_capacity`) | The fleet of the inflow technology, in MW, for each year | `inflow` |
+| `StorageMaxDischargeRate` (`storage_max_discharge_rate`) | The fleet of every turbine of the reservoir x `CapacityToActivityUnit`, in MWh of a year | `downstream_turbines`, each turbine's fleet x 8760 |
+| `StorageMaxChargeRate` (`storage_max_charge_rate`) | The inflow x `CapacityToActivityUnit`, in MWh of a year, where an inflow refills the reservoir | `inflow` x 8760 |
 
 A reservoir states its levels in megawatt hours and its inflow in megawatts only where its
 `level_data_type` is `ENERGY`. `STORAGE` and `TECHNOLOGY` both take their members from the
@@ -1006,6 +1030,12 @@ one, and one warning names three of them.
 | A reservoir of no `storage_level_limits.max` | OSeMOSYS states the lowest level of a storage as a share of the energy that it holds, so a reservoir of no energy gives a share that divides by zero |
 | A reservoir that feeds no `HydroTurbine` that reached a technology | The bus of such a turbine is what states the region of the storage, so the reservoir has no region and nothing that spends its energy |
 | A reservoir whose turbines name more than one region | OSeMOSYS keys a storage by one region |
+
+`SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` bound every member of the `STORAGE`
+set, and both rate parameters default to 0, so a reservoir that states no rate would stop its own
+turbines as soon as the model holds a season. OSeMOSYS bounds an activity of a whole year there,
+so each rate is a fleet in MW times the `CapacityToActivityUnit` of the written model, which is
+8760.
 
 ### The lines
 

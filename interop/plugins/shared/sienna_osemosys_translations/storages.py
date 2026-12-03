@@ -23,7 +23,6 @@ from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import (
     EXTENSIONS_PREFIX,
-    HOURS_PER_YEAR,
     UNIT_DOLLARS_PER_MWH,
     UNIT_HOURS,
     UNIT_MW,
@@ -60,6 +59,7 @@ from interop.plugins.shared.sienna_osemosys_translations.buses import (
     find_bus_members,
 )
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    CAPACITY_TO_ACTIVITY,
     NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
@@ -208,9 +208,18 @@ class StorageRow(NamedTuple):
         )
 
 
+# A reservoir is an OSeMOSYS storage too, and every storage of a model shares its calendar.
+_STORAGE_TABLES = (SiennaTable.STORAGE, SiennaTable.RESERVOIRS)
+
+
 def is_storage_held(state: State) -> bool:
     """Whether the system states a storage, which the written model needs a calendar for."""
-    staged = state.source_topology.get(SiennaTable.STORAGE)
+    return any(_is_table_held(state, table) for table in _STORAGE_TABLES)
+
+
+def _is_table_held(state: State, table: str) -> bool:
+    """Whether a staged table of the system holds a row."""
+    staged = state.source_topology.get(table)
     return staged is not None and staged.limit(1).collect().height > 0
 
 
@@ -371,7 +380,7 @@ def _build_charge_rate_value(storage: StorageRow) -> WrittenValue:
     return WrittenValue(
         StorageParameter.MAX_CHARGE_RATE,
         storage.storage_keys,
-        storage.charge_capacity_mw * HOURS_PER_YEAR,
+        storage.charge_capacity_mw * CAPACITY_TO_ACTIVITY,
         UNIT_MWH_PER_YEAR,
         storage.build_source(stated),
         _CHARGE_RATE_DERIVATION,
@@ -417,7 +426,7 @@ def _build_discharge_rate_value(storage: StorageRow) -> WrittenValue:
     return WrittenValue(
         StorageParameter.MAX_DISCHARGE_RATE,
         storage.storage_keys,
-        storage.discharge_capacity_mw * HOURS_PER_YEAR,
+        storage.discharge_capacity_mw * CAPACITY_TO_ACTIVITY,
         UNIT_MWH_PER_YEAR,
         storage.build_source(stated),
         _DISCHARGE_RATE_DERIVATION,

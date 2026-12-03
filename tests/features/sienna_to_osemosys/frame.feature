@@ -382,22 +382,62 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     A representative period states the season, the day type and the daily time bracket, so
     the day structure of the series reaches an invented calendar alone and a calendar that
     the records give keeps what they state.
-    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
-    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
-    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
-    And the system has a representative_period extension record "S1/D1" with "days_in_day_type" set to 7
+    Given the system has a representative period "9/2" from "2030-01-01T00:00:00" of 2 hours with weight 7
+    And the system has a representative_period extension record "9/2" with "season" set to "9"
+    And the system has a representative_period extension record "9/2" with "day_type" set to "2"
+    And the system has a representative_period extension record "9/2" with "days_in_day_type" set to 7
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
       | VALUE |
-      | S1    |
+      | 9     |
     And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
       | VALUE |
-      | D1    |
+      | 2     |
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
       | SEASON | DAYTYPE | YEAR | VALUE |
-      | S1     | D1      | 2030 | 7     |
+      | 9      | 2       | 2030 | 7     |
+
+  Scenario: a system with a storage and no series still holds one season
+    A model with no season generates no storage level equation, so a system that holds one
+    annual timeslice takes one season of one day whose bracket is that timeslice.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 1      | 1       | 2020 | 1     |
+
+  Scenario: a record that names a season GNU MathProg cannot read is reported
+    The OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, so a
+    member that is no number stops a model that holds a storage from generating.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a season or a day type that is no number"
+    And the file "decisions.md" contains "which is no number"
+
+  Scenario: a record whose weight its day count does not match is reported
+    OSeMOSYS weighs the level of a storage by YearSplit at the start of a season and by
+    DaySplit times DaysInDayType at the start of a day type, and one bracket of this leg is
+    one hour of the year, so the two agree only where the weight equals the day count.
+    Given the system has a representative period "9/2" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "9/2" with "season" set to "9"
+    And the system has a representative_period extension record "9/2" with "day_type" set to "2"
+    And the system has a representative_period extension record "9/2" with "days_in_day_type" set to 7
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a weight that their days_in_day_type does not match"
+    And the file "decisions.md" contains "weigh this timeslice two ways"
     And the otoole CSV file "outputs/model/csv/DaySplit.csv" has the rows:
       | DAILYTIMEBRACKET | YEAR | VALUE                  |
       | 1                | 2030 | 0.00011415525114155251 |

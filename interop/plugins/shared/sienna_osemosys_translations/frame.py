@@ -20,7 +20,7 @@ import polars as pl
 from interop.core.extensions import ExtensionReader, RepresentativePeriodExtension
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import ALL_COMPONENTS, HOURS_PER_YEAR
+from interop.plugins.shared.constants import ALL_COMPONENTS
 from interop.plugins.shared.osemosys_canonical.constants import (
     YEAR,
     MetadataColumn,
@@ -30,6 +30,7 @@ from interop.plugins.shared.osemosys_canonical.constants import (
 from interop.plugins.shared.osemosys_canonical.metadata import DEFAULTS_SCHEMA, UNITS_SCHEMA
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    CAPACITY_TO_ACTIVITY,
     CAPACITY_UNIT,
     CURRENCY_UNIT,
     EMISSIONS_UNIT,
@@ -146,7 +147,7 @@ def set_frame_parameters(state: State, recorder: ScopedRecorder) -> None:
     for parameter in (DISCOUNT_RATE, CAPACITY_TO_ACTIVITY_UNIT):
         set_parameter_table(state, parameter, [])
     destination = build_osemosys_parameter(
-        CAPACITY_TO_ACTIVITY_UNIT, ALL_COMPONENTS, HOURS_PER_YEAR, ENERGY_UNIT
+        CAPACITY_TO_ACTIVITY_UNIT, ALL_COMPONENTS, CAPACITY_TO_ACTIVITY, ENERGY_UNIT
     )
     recorder.append(build_defaulted([destination], _ACTIVITY_NOTE))
 
@@ -186,7 +187,7 @@ def _build_default_row(parameter: str) -> dict[str, object]:
 def _choose_default(parameter: str, stated: float | None) -> float | None:
     """The units of the model fix the activity of one unit of capacity; the schema fixes the
     rest."""
-    return HOURS_PER_YEAR if parameter == CAPACITY_TO_ACTIVITY_UNIT else stated
+    return CAPACITY_TO_ACTIVITY if parameter == CAPACITY_TO_ACTIVITY_UNIT else stated
 
 
 def _record_schema_defaults(written: Sequence[str], recorder: ScopedRecorder) -> None:

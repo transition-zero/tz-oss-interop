@@ -166,7 +166,7 @@ gives the command, the date of the run and the cause of each difference.
 | Sienna to OSeMOSYS | SEM | a PyPSA dispatch of the same system | +0.4% | +0.4% | no emission rate |
 | Sienna to OSeMOSYS | CAISO | a PyPSA dispatch of the same system | +1.4% | +3.7% | no emission rate |
 | Sienna to OSeMOSYS | AEMO | a PyPSA dispatch of the same system | +0.5% | -0.1% | no emission rate |
-| Sienna to OSeMOSYS | AETOS | the published run | the solve builds its own | +3.0% | not measured |
+| Sienna to OSeMOSYS | AETOS | the published run, after we repaired the written model by hand | the solve builds its own | +3.0% | not measured |
 | Sienna to OSeMOSYS | CEN | nothing, because the model is too large | not measured | not measured | not measured |
 
 Six facts explain the table:
@@ -181,10 +181,11 @@ Six facts explain the table:
 - **The two AETOS dispatch rows state one capacity measurement, not two.** The PyPSA network
   holds 1,422.5 GW, which is the capacity of the Sienna system that it came from, so the
   `Sienna to PyPSA` leg changes no rating.
-- **The production column holds the generators alone.** The storages of each `Sienna to OSeMOSYS`
-  row of a PLEXOS model run more than they run in PyPSA: 8.3% more for SEM, 64.2% more for CAISO
-  and 24.9% more for AEMO. The written model holds no reserve and no minimum output, so a storage
-  there takes every spread that the demand profile offers.
+- **The production column of the SEM, CAISO and AEMO rows holds the generators alone**, and the
+  AETOS rows count the generators and the storages together. The storages of the three PLEXOS
+  rows run more than they run in PyPSA: 8.3% more for SEM, 64.2% more for CAISO and 24.9% more
+  for AEMO. CAISO leans on its storages because its regions cannot trade, and the week long cut
+  is the most likely cause for the other two.
 - **An emission figure needs an emission rate on both sides.** The four PLEXOS models carry no
   emission rate through the translation, so no run of one reports an emission.
 - **The CEN model is too large to solve on one machine.** A one week cut of it holds about 348.7
@@ -200,12 +201,12 @@ Four facts about a translation are known and measured:
   states each rule of the toolchain that the leg obeys. One rule is still open: a round trip
   loses every parameter table that the canonical schema does not name.
 - **A written OSeMOSYS model dispatches its storage.** OSeMOSYS tracks the level of a storage by
-  the season, the day type and the daily time bracket, and it bounds the charge of a storage by
-  `StorageMaxChargeRate`, whose default is 0. The leg writes all five where the system holds a
-  storage, and
+  the season, the day type and the daily time bracket, and it bounds the flow of a storage by
+  `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose defaults are both 0. The leg writes
+  all five where the system holds a storage, and
   [Solving the written model](docs/translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
-  measures the result. The energy that the storages of each model take in, times the round trip
-  efficiency of the fleet, gives the energy that they put out.
+  measures the result. The energy that reaches the storages of each model, times the efficiency
+  of their discharge, gives the energy that they put out.
 - **A line between two regions reaches no OSeMOSYS row.** Each Sienna bus is one OSeMOSYS
   region, so the written model holds no trade. OSeMOSYS v1.0.1 bounds a trade route by no rating
   and takes no loss off it, so the project leaves the line out rather than give it an unlimited
@@ -228,13 +229,14 @@ Three limits apply to the figures above.
   generator that fails. The translator writes those reserve requirements to a sidecar file
   beside the network, and nothing applies them. Thus our dispatch is freer than the dispatch
   of the source model.
-- **No network can report a shortage.** None holds a generator that supplies an hour the
-  other generators cannot cover. Thus such an hour makes the solve fail, and it gives no
-  quantity for the energy that the network did not serve. The AETOS runs use the answer
-  `penalised` at the `Unserved energy?` prompt, which reports the unserved energy.
-- **A `Sienna to OSeMOSYS` row covers one week.** A written model of a full year is too large
-  for one machine, so each solve of it cuts the model to one week and makes that week the whole
-  year.
+- **A `PLEXOS to Sienna` network cannot report a shortage.** None holds a generator that
+  supplies an hour the other generators cannot cover. Thus such an hour makes the solve fail,
+  and it gives no quantity for the energy that the network did not serve. The AETOS runs use the
+  answer `penalised` at the `Unserved energy?` prompt, and each `Sienna to OSeMOSYS` solve adds
+  one technology for each fuel that holds a demand, so both report the unserved energy.
+- **A `Sienna to OSeMOSYS` row covers one week or less.** A written model of a full year is too
+  large for one machine, so each solve of it keeps the first 168 steps of the series and makes
+  them the whole year. A step of the AEMO series is half an hour, so its 192 steps are 96 hours.
 
 ## Extending
 

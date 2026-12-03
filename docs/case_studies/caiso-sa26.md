@@ -625,7 +625,8 @@ same week. The written model moves none of it, so each region must meet its own 
 - **The storages run 64.2% more than they run in PyPSA.** The storage fleet of this model is 18.1
   GW of the 125.2 GW, the largest share of the four PLEXOS case studies, and a region that cannot
   import leans on it. The storages take in 23.5 TWh and put out 21.5 TWh, which is that energy
-  times the round trip efficiency of the fleet.
+  times the efficiency of their discharge. The charge is the energy that arrives in the storages and the production is what they put on the bus, so the electricity that they draw off the bus is above the charge by the loss of the charge. The region table above counts that
+  electricity, so the two numbers differ by the charge loss and not by a fault.
 
 Before the leg wrote the day structure and the two rate parameters, the same cut gave a model of
 947,332 rows and 939,402 columns, whose storages supplied 155.3 TWh and took in nothing. The
