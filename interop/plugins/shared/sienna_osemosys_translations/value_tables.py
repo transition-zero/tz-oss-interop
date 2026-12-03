@@ -79,7 +79,8 @@ def set_value_tables(
     state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
-    written = _drop_unwritable(sources.values, recorder)
+    _report_unwritable(sources.values, recorder)
+    written = [value for value in sources.values if math.isfinite(value.value)]
     for parameter in _list_parameters(written):
         stated = [value for value in written if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
@@ -88,10 +89,8 @@ def set_value_tables(
     _report_absent(sources, recorder)
 
 
-def _drop_unwritable(
-    values: Sequence[WrittenValue], recorder: ScopedRecorder
-) -> list[WrittenValue]:
-    """Each value that states a finite number, which is every value a datafile can hold.
+def _report_unwritable(values: Sequence[WrittenValue], recorder: ScopedRecorder) -> None:
+    """Say so where a value comes to no finite number, which no datafile holds.
 
     A Sienna field can state a number whose own units reach the written model as a number that
     no datafile holds, so the leg leaves that one value out and keeps every other value of its
@@ -100,9 +99,8 @@ def _drop_unwritable(
     unwritable = [value for value in values if not math.isfinite(value.value)]
     for value in unwritable:
         note = _UNWRITABLE_NOTE.format(parameter=value.parameter, value=value.value)
-        recorder.append(build_not_mapped([value.source], note))
+        recorder.append(build_not_mapped(value.sources, note))
     _warn_unwritable(unwritable)
-    return [value for value in values if math.isfinite(value.value)]
 
 
 def _warn_unwritable(unwritable: Sequence[WrittenValue]) -> None:
