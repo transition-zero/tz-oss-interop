@@ -150,17 +150,19 @@ fixed, because each one hid behind an earlier one.
 GNU MathProg ends a symbolic name at any other character, so a name that holds a `/` reads as the
 part before it and the data group that follows it is incomplete.
 
-The leg names the charging technology of a storage `<storage>_charge`, and its discharging
-technology `<storage>_discharge`. It names an invented timeslice
-`<season>_<daytype>_<bracket>`. A round trip holds a third such name: the
-`osemosys-csv-to-sienna` leg names a mode that travels as a record of its own
-`<name>_mode<mode>`, and this leg writes that name back.
+The leg invents two kinds of name, and both hold an underscore. It names the charging technology
+of a storage `<storage>_charge` and its discharging technology `<storage>_discharge`, and it
+names an invented timeslice `<season>_<daytype>_<bracket>`.
 
 A name of a source component can hold any character, so one step of the leg renames every member
 that GNU MathProg cannot read, over the sets, the parameter tables and the extension tables. It
 records one event for each rename and writes one warning. A member that GNU MathProg can already
 read keeps its name, and a renamed member that takes a name another member holds gets a number
 at its end.
+
+A round trip meets that rule often: the `osemosys-csv-to-sienna` leg names a Sienna component for
+a mode that travels as a record of its own, `<name>/mode<mode>`, and the rename step writes it
+to the model as `<name>_mode<mode>`.
 
 ### The configuration names every parameter of the asked set
 

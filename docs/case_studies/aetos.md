@@ -967,7 +967,7 @@ holds one entry for each cause.
 | `AvailabilityFactor` | 46,025 | 0 | No row. The forward leg folded the factor of the year into the rating of the component, and the written model states the share of each hour as `CapacityFactor`. |
 | `CapacityFactor` | 269,920 | 2,594,830 | 773 technologies over 96 timeslices, against 482 technologies over 16. The output states the hourly share where the input states the share of a timeslice. |
 | `CapacityToActivityUnit` | 2,204 | 0 | No row. The written configuration states the default 8760, which is the activity of one MW in a year. |
-| `CapitalCost` | 85,050 | 35,560 | 1,016 technologies in all 35 years. 950 rows of 2021 share a key with the input, of which 934 match it exactly and 16 carry the quotient of the rating ratio. The other 66 rows name a mode that travels as a record of its own, `<name>/mode<mode>`, and each one repeats the cost of its base technology. |
+| `CapitalCost` | 85,050 | 35,560 | 1,016 technologies in all 35 years. 950 rows of 2021 share a key with the input, of which 934 match it exactly and 16 carry the quotient of the rating ratio. The other 66 rows name a mode that travels as a record of its own, `<name>_mode<mode>`, and each one repeats the cost of its base technology. |
 | `CapitalCostStorage` | 4,340 | 910 | The 26 storages that reach the system, in all 35 years. |
 | `Conversionld` | 16 | 96 | One row for each of the 96 timeslices. |
 | `Conversionlh` | 16 | 96 | One row for each of the 96 timeslices, each at its own hour bracket. |
@@ -995,7 +995,7 @@ holds one entry for each cause.
 | `TotalAnnualMinCapacity` | 350 | 0 | No row. Each of the 350 rows states 0, which is the default of the parameter. |
 | `TotalAnnualMinCapacityInvestment` | 26,040 | 0 | No row. The leg reads no `p_nom_min`. |
 | `TotalTechnologyAnnualActivityLowerLimit` | 840 | 48 | The 24 technologies whose record states an annual lower bound, in 2021 and 2022, which are the years that the record names. Each row matches the input. The input states the limit in all 35 years. |
-| `TotalTechnologyAnnualActivityUpperLimit` | 1,365 | 137 | Every row is in 2021. 39 of them match the upper limit of the input. The other 98 hold a by-mode limit of the input, of which 33 sit on a technology named `<name>/mode<mode>`, which is a mode that travels as a record of its own. 16 rows carry the quotient of the rating ratio. |
+| `TotalTechnologyAnnualActivityUpperLimit` | 1,365 | 137 | Every row is in 2021. 39 of them match the upper limit of the input. The other 98 hold a by-mode limit of the input, of which 33 sit on a technology named `<name>_mode<mode>`, which is a mode that travels as a record of its own. 16 rows carry the quotient of the rating ratio. |
 | `TotalTechnologyModelPeriodActivityUpperLimit` | 12 | 0 | No row. The leg reads no horizon bound of a record. |
 | `VariableCost` | 99,005 | 50,260 | 1,436 technology modes in all 35 years. 1,349 rows of 2021 share a key with the input: 204 of them carry the emission penalty of their pollutants and 16 carry the quotient of the rating ratio. The other 87 rows are 21 import generators and 66 modes. |
 | `YearSplit` | 560 | 3,360 | 96 timeslices in all 35 years. The weights add up to 1.0000623 of the year, against 0.999999999 in the input. |
@@ -1027,26 +1027,31 @@ coal two times.
 
 The sections above compare the written model with the AETOS input, value by value. This section
 runs the written model in the OSeMOSYS toolchain. We used otoole 1.1.5, the OSeMOSYS GNU
-MathProg implementation v1.0.1 and GLPK 5.0, on 2026-12-02.
+MathProg implementation v1.0.1 and GLPK 5.0, on 2026-12-02 and 2026-12-03.
 
-**The written model does not run as the leg writes it.** Three rules stop it before the solver.
-The configuration states no `short_name` for the two parameter names that hold more than 31
-characters, so otoole refuses it. 139 technology names and all 96 timeslice names hold a `/`,
-which GNU MathProg reads as the end of a name. `CapacityFactor` holds 70 rows fewer than the
-773 technologies times the 96 timeslices, so one data group is short.
+**otoole reads the written model and writes a GNU MathProg data file from it.** The
+configuration declares the 53 core OSeMOSYS parameters that the canonical schema holds and the
+11 sets that they key by, with a short name for each of the 6 names that hold more than 31
+characters. No technology name and no timeslice name holds a character that GNU MathProg cannot
+read. `CapacityFactor` holds 2,597,280 rows, which is one for each of the 96 timeslices of each
+of its 27,055 region, technology and year groups, so no data group is short.
+
+This model states 35 years, 1,753 technologies and 96 timeslices, so the GNU MathProg model of
+it needs more memory than the machine of this test holds. We cut it to its operations year,
+2021, for the solve below.
 [Running the written model in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
-gives each rule and the size of each fix.
+states each rule of the toolchain that the leg obeys.
 
-We repaired all three by hand. We wrote the OSeMOSYS default of each of the 23 parameters that
-the configuration does not name, and we cut the model to its operations year, 2021. GLPK then
-built the model, which holds 268,570 rows and 184,522 columns. HiGHS 1.14.0 reported it
-infeasible.
+**The round trip loses the reserve tags of the model, so the solve is infeasible.** The AETOS
+model keys `ReserveMarginTagTechnology` by country, in 78 files that the canonical schema names
+no table for. `extensions.json` carries component records alone, so nothing carries those tables
+back to this leg. The written model tags no technology, every technology keeps the OSeMOSYS
+default tag of 0, and no technology can hold the reserve that `ReserveMarginTagFuel` asks for.
 
-The reserve margin is the cause. The leg writes `ReserveMarginTagFuel`, which states that a
-reserve margin covers each electricity fuel. It writes no `ReserveMarginTagTechnology`, so every
-technology keeps the OSeMOSYS default tag of 0, and no technology can hold that reserve. The
-model becomes optimal when `ReserveMarginTagFuel` holds no row. It stays infeasible when only
-`AnnualEmissionLimit` holds no row, and when only the two annual activity limits hold no row.
+We repaired that by hand for the solve below. GLPK built the model of 2021, which holds 268,570
+rows and 184,522 columns, and HiGHS 1.14.0 reported it infeasible until `ReserveMarginTagFuel`
+held no row. It stays infeasible when only `AnnualEmissionLimit` holds no row, and when only the
+two annual activity limits hold no row.
 
 That solve is the first OSeMOSYS dispatch of a model that this leg wrote:
 
@@ -1060,8 +1065,8 @@ more than the published run, and 2.0% more than the PyPSA dispatch. Two facts li
 comparison:
 
 - **The solve builds.** It adds 200.6 GW of generator capacity in 2021. The AETOS input bounds
-  investment with 78,400 rows of `TotalAnnualMaxCapacityInvestment`, and the written model
-  states none, so nothing bounds the build. The published run also builds in 2021, because 2021
+  investment with 78,400 rows of `TotalAnnualMaxCapacityInvestment`, and the model of that solve
+  stated none, so nothing bounded the build. The published run also builds in 2021, because 2021
   is the first year of its horizon.
 - **The run holds one year.** The written model states 35 years, and we cut it to 2021 so that
   GLPK could build it in the memory of one machine.
