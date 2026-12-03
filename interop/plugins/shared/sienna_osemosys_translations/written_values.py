@@ -7,14 +7,26 @@ writer serves every parameter of every group. `value_tables.py` holds that write
 
 from __future__ import annotations
 
+import math
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from interop.plugins.shared.sienna_osemosys_translations.constants import CAPACITY_TO_ACTIVITY
 from interop.ports.outbound.reporting import SourceField
 
 # The name of the first operating mode of a model, which OSeMOSYS numbers from 1.
 FIRST_MODE = "1"
+
+# The largest value that the written model holds. `CAa4_Constraint_Capacity` multiplies a
+# capacity by `CapacityToActivityUnit`, so a product above the largest double stops the model.
+LARGEST_VALUE = sys.float_info.max / CAPACITY_TO_ACTIVITY
+
+
+def is_writable_number(number: float) -> bool:
+    """Whether the written model holds this number, which the model file must still multiply."""
+    return math.isfinite(number) and abs(number) <= LARGEST_VALUE
 
 
 class StatedField(NamedTuple):

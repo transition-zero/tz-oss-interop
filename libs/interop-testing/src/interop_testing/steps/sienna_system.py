@@ -835,6 +835,29 @@ def given_generator_curve_bends(
     sienna_system_builder.set_generator_quadratic_term(name, term)
 
 
+@given(parsers.parse('the {sienna_type} "{name}" prices its activity on a curve of fuel'))
+def given_generator_curve_is_fuel(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str
+) -> None:
+    """A curve whose proportional term is fuel for each MWh, and not dollars."""
+    sienna_system_builder.set_generator_cost_curve_field(name, "variable_cost_type", "FUEL")
+
+
+@given(parsers.parse('the {sienna_type} "{name}" prices its activity on its own base power'))
+def given_generator_curve_is_per_unit(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str
+) -> None:
+    """A curve whose proportional term is dollars for each per unit hour of the base power."""
+    sienna_system_builder.set_generator_cost_curve_field(name, "power_units", "COMPONENT_BASE")
+
+
+@given(parsers.parse('the {sienna_type} "{name}" states a vom_cost of {cost:g}'))
+def given_generator_own_cost(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str, cost: float
+) -> None:
+    sienna_system_builder.set_generator_own_cost(name, cost)
+
+
 @given(parsers.parse('the {sienna_type} "{name}" has ext carrier "{carrier}"'))
 def given_component_has_ext_carrier(
     sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str, carrier: str

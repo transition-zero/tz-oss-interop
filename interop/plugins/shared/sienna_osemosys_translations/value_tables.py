@@ -21,16 +21,14 @@ only a later value that states a different number.
 from __future__ import annotations
 
 import logging
-import math
-import sys
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.osemosys_canonical.constants import YEAR, FlowParameter
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
-    CAPACITY_TO_ACTIVITY,
     NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
@@ -45,9 +43,11 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    LARGEST_VALUE,
     AbsentValue,
     WrittenValue,
     WrittenValues,
+    is_writable_number,
 )
 from interop.plugins.shared.warning_text import name_a_few
 
@@ -72,9 +72,6 @@ _UNWRITABLE_WARNING = (
     "%s: %d value(s) of the group come to a number that the written model cannot hold, so it "
     "holds no row for each: %s"
 )
-# The largest value that the written model holds. `CAa4_Constraint_Capacity` multiplies a
-# capacity by `CapacityToActivityUnit`, so a product above the largest double stops the model.
-_LARGEST_VALUE = sys.float_info.max / CAPACITY_TO_ACTIVITY
 _REPEATED_WARNING = (
     "%s: %d value(s) state another number for a key of a parameter that a value of the group "
     "already states, so the written model keeps the first of each: %s"
@@ -90,8 +87,8 @@ def set_value_tables(
     for parameter in _list_parameters(written):
         stated = [value for value in written if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
-        append_parameter_rows(state, parameter, _list_rows(single, years))
-        _record_values(stated, recorder)
+        append_parameter_rows(state, parameter, _list_rows(single.written, years))
+        _record_values(single.recorded, recorder)
     _report_absent(sources, recorder)
 
 
@@ -105,15 +102,14 @@ def _report_unwritable(values: Sequence[WrittenValue], recorder: ScopedRecorder)
     unwritable = [value for value in values if not _is_writable(value)]
     for value in unwritable:
         note = _UNWRITABLE_NOTE.format(
-            parameter=value.parameter, value=value.value, largest=_LARGEST_VALUE
+            parameter=value.parameter, value=value.value, largest=LARGEST_VALUE
         )
         recorder.append(build_not_mapped(value.sources, note))
     _warn_unwritable(unwritable)
 
 
 def _is_writable(value: WrittenValue) -> bool:
-    """Whether the written model holds this number, which the model file must still multiply."""
-    return math.isfinite(value.value) and abs(value.value) <= _LARGEST_VALUE
+    return is_writable_number(value.value)
 
 
 def _warn_unwritable(unwritable: Sequence[WrittenValue]) -> None:
@@ -129,15 +125,26 @@ def _list_parameters(values: Sequence[WrittenValue]) -> list[str]:
     return list(dict.fromkeys(value.parameter for value in values))
 
 
-def _list_single_values(
-    values: Sequence[WrittenValue], recorder: ScopedRecorder
-) -> list[WrittenValue]:
+class _SingleValues(NamedTuple):
+    """The value that each key writes, and each value whose own field reached a written row.
+
+    A second value of one key that states the same number reached that row, so it keeps its
+    event. A second value that states another number reached nothing, so it takes the report
+    of `_report_repeated` and no event of its own.
+    """
+
+    written: list[WrittenValue]
+    recorded: list[WrittenValue]
+
+
+def _list_single_values(values: Sequence[WrittenValue], recorder: ScopedRecorder) -> _SingleValues:
     """The first value of each key, and a report of every later one of another number.
 
     The values that reach here state a number that the default of their parameter does not
     hold, so each one writes a row and two of one key would write two rows of it.
     """
     kept: dict[tuple[str, tuple[tuple[str, str], ...], int | None], WrittenValue] = {}
+    agreed: list[WrittenValue] = []
     repeated = []
     for value in values:
         key = _build_key(value)
@@ -145,11 +152,17 @@ def _list_single_values(
         if held is None:
             kept[key] = value
         elif value.parameter in _SUMMED_PARAMETERS:
-            kept[key] = held._replace(value=held.value + value.value)
-        elif held.value != value.value:
+            kept[key] = held._replace(
+                value=held.value + value.value,
+                other_sources=(*held.other_sources, *value.sources),
+            )
+        elif held.value == value.value:
+            agreed.append(value)
+        else:
             repeated.append((value, held))
     _report_repeated(repeated, recorder)
-    return list(kept.values())
+    written = list(kept.values())
+    return _SingleValues(written, [*written, *agreed])
 
 
 def _build_key(value: WrittenValue) -> tuple[str, tuple[tuple[str, str], ...], int | None]:
@@ -194,8 +207,9 @@ def _list_years(value: WrittenValue, years: Sequence[int]) -> Sequence[int]:
 def _record_values(stated: Sequence[WrittenValue], recorder: ScopedRecorder) -> None:
     """One event for each value, and not one for each year that the value holds in.
 
-    Every value gets its event, and not only the one that writes the row, so the field of a
-    second component that states the same number for one key keeps its place in the trail.
+    A value that states another number for a key that an earlier value wrote reaches no row
+    of the written model, so `_list_single_values` leaves it out and it takes the report of
+    `_report_repeated` instead.
     """
     for value in stated:
         destination = build_osemosys_parameter(

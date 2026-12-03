@@ -4,7 +4,9 @@ A symbolic name in a GNU MathProg datafile holds letters, digits and underscores
 at any other character. A Sienna name holds whatever its own model gave it, so a technology
 called `AD3/charge` reaches `glpsol` as `AD3` and the datafile stops there. Each such name
 takes an underscore in place of each character that a name cannot hold, and a name that another
-member already holds takes a number after it.
+member already holds takes a number after it. GNU MathProg reads a name of digits alone as a
+double, so `001` and `1` are one member of the written model and one of the two takes a number
+too.
 
 The rename runs over the sets and the parameter tables together, after every component group
 has written its rows, so one member keeps one name everywhere in the written model.
@@ -43,6 +45,9 @@ log = logging.getLogger(__name__)
 
 # What a name of the written model can hold, which is what a GNU MathProg symbolic name holds.
 _ILLEGAL_CHARACTERS = re.compile(r"[^A-Za-z0-9_]")
+# A name that GNU MathProg reads as a number and not as a symbolic name. A name that a point
+# or a sign holds is not one, because the normaliser writes an underscore in place of each.
+_MATHPROG_NUMBER = re.compile(r"[0-9]+([eE][+-]?[0-9]+)?")
 _RECORD_KIND = "name"
 _FIELD = "name"
 _DERIVATION = "the name that GNU MathProg can read, which holds letters, digits and underscores"
@@ -52,6 +57,11 @@ _UNIQUE_DERIVATION = (
 _WARNING = (
     "%s: %d member name(s) hold a character that GNU MathProg cannot read, so each one is "
     "renamed. Members: %s"
+)
+_NUMBER_WARNING = (
+    "%s: %d member name(s) state a number that another member of the same set states too, and "
+    "GNU MathProg reads a number and not the name, so each one takes a number after it. "
+    "Members: %s"
 )
 
 
@@ -68,28 +78,45 @@ def normalise_member_name(name: str) -> str:
     return _ILLEGAL_CHARACTERS.sub(MEMBER_NAME_SEPARATOR, name)
 
 
+def build_read_name(name: str) -> str:
+    """One name as GNU MathProg reads it, which reads a name of digits alone as a double.
+
+    `001` and `1` are two names and one member of the written model, so a member whose name
+    is a number takes the name of every other member that states the same number.
+    """
+    if _MATHPROG_NUMBER.fullmatch(name) is None:
+        return name
+    return repr(float(name))
+
+
 def build_legal_names(members: Sequence[str]) -> dict[str, str]:
     """The name of each member in the written model, where no two members share one name.
 
     A member that GNU MathProg can already read keeps its name, so a renamed member never
-    takes the name of a member that another Sienna component states.
+    takes the name of a member that another Sienna component states. A member whose name
+    another member already states as GNU MathProg reads it takes a number, legal or not.
     """
-    legal_names = {member: member for member in members if normalise_member_name(member) == member}
-    taken = set(legal_names.values())
-    for member in members:
-        if member in legal_names:
-            continue
-        legal_names[member] = _choose_free_name(normalise_member_name(member), taken)
-        taken.add(legal_names[member])
+    legal_names: dict[str, str] = {}
+    taken: set[str] = set()
+    for member in _list_legal_first(members):
+        chosen = _choose_free_name(normalise_member_name(member), taken)
+        legal_names[member] = chosen
+        taken.add(build_read_name(chosen))
     return legal_names
+
+
+def _list_legal_first(members: Sequence[str]) -> list[str]:
+    """Each member once, with the members that GNU MathProg can already read at the front."""
+    held = list(dict.fromkeys(members))
+    return [*(m for m in held if _is_legal(m)), *(m for m in held if not _is_legal(m))]
 
 
 def _choose_free_name(wanted: str, taken: set[str]) -> str:
     """The wanted name, or that name and the lowest number that no other member holds."""
-    if wanted not in taken:
+    if build_read_name(wanted) not in taken:
         return wanted
     number = 2
-    while f"{wanted}{MEMBER_NAME_SEPARATOR}{number}" in taken:
+    while build_read_name(f"{wanted}{MEMBER_NAME_SEPARATOR}{number}") in taken:
         number += 1
     return f"{wanted}{MEMBER_NAME_SEPARATOR}{number}"
 
@@ -177,8 +204,22 @@ def _report_renames(renames: Sequence[_Rename], recorder: ScopedRecorder) -> Non
         source = build_sienna_source(_RECORD_KIND, rename.source, _FIELD, rename.source)
         destination = build_osemosys_member(rename.set_name, rename.legal)
         recorder.append(build_derived([source], [destination], _build_derivation(rename)))
+    _warn_about_renames([r for r in renames if not _is_legal(r.source)], _WARNING)
+    _warn_about_renames([r for r in renames if _is_legal(r.source)], _NUMBER_WARNING)
+
+
+def _warn_about_renames(renames: Sequence[_Rename], warning: str) -> None:
+    """One warning naming a few of the members, where any member took that name for that
+    reason."""
+    if not renames:
+        return
     names = [rename.source for rename in renames]
-    log.warning(_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    log.warning(warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+
+
+def _is_legal(name: str) -> bool:
+    """Whether GNU MathProg reads this name as it stands, as a symbolic name or a number."""
+    return normalise_member_name(name) == name
 
 
 def _build_derivation(rename: _Rename) -> str:

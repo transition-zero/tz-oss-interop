@@ -39,3 +39,28 @@ Feature: sienna-to-osemosys-csv writes a name that GNU MathProg can read
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | GAS_1      | 2020 | 100   |
       | R1     | GAS_1_2    | 2020 | 50    |
+
+  Scenario: a renamed technology keeps its new name in every table that names it
+    The rename runs over the sets and the parameter tables together, so the flows of a
+    technology name it as the set names it.
+    Given the system contains a ThermalStandard "GAS/1" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
+      | REGION | TECHNOLOGY | FUEL        | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS_1      | electricity | 1                 | 2020 | 1     |
+
+  Scenario: two numeric names that one double holds keep two technologies
+    GNU MathProg reads a name of digits alone as a double, so `001` and `1` are two Sienna
+    names and one member of the written model. One of the two takes a number after it, even
+    though GNU MathProg can read both names as they stand.
+    Given the system contains a ThermalStandard "1" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system contains a ThermalStandard "001" on bus "R1/electricity" with base_power 50 rating 50 active_power_min 0 active_power_max 50 marginal_cost 30 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 2 rows
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | 001        | 2020 | 50    |
+      | R1     | 1_2        | 2020 | 100   |
+    And the log contains "member name(s) state a number that another member of the same set states too"

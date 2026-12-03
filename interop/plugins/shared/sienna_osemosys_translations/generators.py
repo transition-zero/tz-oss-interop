@@ -34,6 +34,7 @@ from interop.plugins.shared.sienna_constants import (
     SiennaStructField,
     SiennaTable,
     SiennaUnitSystem,
+    SiennaVariableCostType,
 )
 from interop.plugins.shared.sienna_osemosys_translations.buses import (
     BUS_ID,
@@ -84,6 +85,8 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_records impor
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
 from interop.plugins.shared.warning_text import name_a_few
 
+log = logging.getLogger(__name__)
+
 _SERIES_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     StagedTimeSeriesCol.SNAPSHOT: pl.Datetime("us"),
     StagedTimeSeriesCol.COMPONENT: pl.Utf8,
@@ -114,11 +117,10 @@ def build_generator_sources(
     relayed = build_record_generators(records, _list_staged_names(state), members, recorder)
     table = pl.concat([held, relayed])
     _report_bent_curves(state, table, recorder)
+    _report_unpriced_curves(state, table, recorder)
     placed = build_bus_members_by_name(members)
     return GeneratorSources(table, _build_series(state, table), records, placed)
 
-
-log = logging.getLogger(__name__)
 
 _QUADRATIC_ATTRIBUTE = (
     f"{SiennaGeneratorCol.OPERATION_COST}.{SiennaStructField.VARIABLE_OPERATION_COST}"
@@ -136,6 +138,23 @@ _NO_BUS_NOTE = (
 _BENT_CURVE_NOTE = (
     "OSeMOSYS prices one unit of the activity of a mode with one number, so a cost curve "
     "that bends has no home and the written model holds its proportional term alone"
+)
+# The variable operation cost of a curve that states none.
+_NO_OWN_COST = 0.0
+_CURVE_ATTRIBUTE = (
+    f"{SiennaGeneratorCol.OPERATION_COST}.{SiennaStructField.VARIABLE_OPERATION_COST}"
+)
+_FUEL_CURVE_NOTE = (
+    "the curve of this generator states how much fuel one MWh of its activity burns, and "
+    "VariableCost holds what one MWh costs, so the written model holds no cost of it"
+)
+_PER_UNIT_CURVE_NOTE = (
+    "the curve of this generator states dollars for each per unit hour of its base power, and "
+    "VariableCost holds dollars for each MWh, so the written model holds no cost of it"
+)
+_UNPRICED_CURVE_WARNING = (
+    "%s: the cost curve of %d generator(s) states something other than dollars for each MWh, "
+    "so the written model holds no cost of each: %s"
 )
 _BENT_CURVE_WARNING = (
     "%s: the cost curve of %d generator(s) bends, and OSeMOSYS prices one unit of activity "
@@ -284,18 +303,80 @@ def _build_curve_costs(table: pl.DataFrame) -> pl.Series:
 
 
 def _find_curve_cost(row: dict[str, Any]) -> float | None:
-    """The proportional term of the cost curve, which a `RenewableNonDispatch` has none of."""
+    """What one MWh of the activity of one generator costs, in dollars.
+
+    A `FUEL` curve states how much fuel one MWh burns and not what it costs, and a curve on
+    the base power of the component states dollars for each per unit hour, so neither states
+    the one number that `VariableCost` holds. `_report_unpriced_curves` names both, and the
+    cost of such a generator is absent.
+    """
+    if _is_unpriced(row):
+        return None
     data = _build_curve_data(row)
     term = data.get(SiennaStructField.PROPORTIONAL_TERM)
-    return None if term is None else float(term)
+    if term is None:
+        return None
+    return float(term) + _build_own_cost(row)
+
+
+def _is_unpriced(row: dict[str, Any]) -> bool:
+    """Whether the curve of the generator states something other than dollars for each MWh."""
+    curve = _build_variable_cost(row)
+    kind = curve.get(SiennaStructField.VARIABLE_COST_TYPE)
+    basis = curve.get(SiennaStructField.POWER_UNITS)
+    return kind == SiennaVariableCostType.FUEL or basis == SiennaUnitSystem.COMPONENT_BASE
+
+
+def _build_own_cost(row: dict[str, Any]) -> float:
+    """The variable operation and maintenance cost of the curve, which is dollars for each
+    MWh."""
+    vom = _build_variable_cost(row).get(SiennaStructField.VOM_COST) or {}
+    data = vom.get(SiennaStructField.FUNCTION_DATA) or {}
+    stated = data.get(SiennaStructField.PROPORTIONAL_TERM)
+    return _NO_OWN_COST if stated is None else float(stated)
+
+
+def _build_variable_cost(row: dict[str, Any]) -> dict[str, Any]:
+    """The variable cost curve of one generator, empty where it has none."""
+    cost = row.get(SiennaGeneratorCol.OPERATION_COST) or {}
+    return dict(cost.get(SiennaStructField.VARIABLE_OPERATION_COST) or {})
 
 
 def _build_curve_data(row: dict[str, Any]) -> dict[str, Any]:
     """The function data of the variable cost curve of one generator, empty where it has none."""
-    cost = row.get(SiennaGeneratorCol.OPERATION_COST) or {}
-    variable = cost.get(SiennaStructField.VARIABLE_OPERATION_COST) or {}
-    curve = variable.get(SiennaStructField.VALUE_CURVE) or {}
+    curve = _build_variable_cost(row).get(SiennaStructField.VALUE_CURVE) or {}
     return dict(curve.get(SiennaStructField.FUNCTION_DATA) or {})
+
+
+def _report_unpriced_curves(state: State, table: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """Each generator whose curve states something other than dollars for each MWh."""
+    staged = state.source_topology.get(SiennaTable.GENERATORS)
+    if staged is None or table.height == 0:
+        return
+    held = set(table[TECHNOLOGY].to_list())
+    unpriced = [
+        (str(row[SiennaGeneratorCol.NAME]), str(row[SiennaGeneratorCol.SIENNA_TYPE]), note)
+        for row in staged.collect().iter_rows(named=True)
+        if str(row[SiennaGeneratorCol.NAME]) in held and (note := _find_unpriced_note(row))
+    ]
+    for name, sienna_type, note in sorted(unpriced):
+        source = build_sienna_source(sienna_type, name, _CURVE_ATTRIBUTE)
+        recorder.append(build_not_mapped([source], note))
+    if unpriced:
+        names = [name for name, _, _ in sorted(unpriced)]
+        log.warning(
+            _UNPRICED_CURVE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
+        )
+
+
+def _find_unpriced_note(row: dict[str, Any]) -> str:
+    """Why the curve of this generator states no dollars for each MWh, or an empty string."""
+    curve = _build_variable_cost(row)
+    if curve.get(SiennaStructField.VARIABLE_COST_TYPE) == SiennaVariableCostType.FUEL:
+        return _FUEL_CURVE_NOTE
+    if curve.get(SiennaStructField.POWER_UNITS) == SiennaUnitSystem.COMPONENT_BASE:
+        return _PER_UNIT_CURVE_NOTE
+    return ""
 
 
 def _report_bent_curves(state: State, table: pl.DataFrame, recorder: ScopedRecorder) -> None:

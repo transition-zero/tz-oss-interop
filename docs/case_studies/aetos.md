@@ -991,7 +991,7 @@ holds one entry for each cause.
 | `TechnologyActivityDecreaseByModeLimit` | 7,840 | 0 | No row. The parameter limits the fall of the activity of a mode from one year to the next, and a model of one year of values cannot hold it. |
 | `TechnologyFromStorage` | 125 | 26 | One row for each of the 26 storages, with the value 1 as the input states it. |
 | `TechnologyToStorage` | 125 | 26 | As `TechnologyFromStorage`. |
-| `TotalAnnualMaxCapacityInvestment` | 78,400 | 0 | No row. The leg reads no `p_nom_max`, so a relayed producer builds with no limit. |
+| `TotalAnnualMaxCapacityInvestment` | 78,400 | 0 | No row in the run that this page measures. The leg now writes a limit of 0 for each technology of a fleet, and no row for the 481 relayed producers, which build. The counts on this page come from a run that predates that change. |
 | `TotalAnnualMinCapacity` | 350 | 0 | No row. Each of the 350 rows states 0, which is the default of the parameter. |
 | `TotalAnnualMinCapacityInvestment` | 26,040 | 0 | No row. The leg reads no `p_nom_min`. |
 | `TotalTechnologyAnnualActivityLowerLimit` | 840 | 48 | The 24 technologies whose record states an annual lower bound, in 2021 and 2022, which are the years that the record names. Each row matches the input. The input states the limit in all 35 years. |
@@ -1072,7 +1072,9 @@ comparison:
 - **The solve builds.** It adds 200.6 GW of generator capacity in 2021. The AETOS input bounds
   investment with 78,400 rows of `TotalAnnualMaxCapacityInvestment`, and the model of that solve
   stated none, so nothing bounded the build. The published run also builds in 2021, because 2021
-  is the first year of its horizon.
+  is the first year of its horizon. The leg now writes a limit of 0 for each technology of a
+  fleet, so a run of the model that it writes today builds only the relayed producers. We have
+  not re-run the solve under that change, so every number on this page is the free build run.
 - **The run holds one year.** The written model states 35 years, and we cut it to 2021 so that
   GLPK could build it in the memory of one machine.
 
@@ -1109,8 +1111,10 @@ generators above counts the technologies whose names the Sienna generators and s
 is not the basis of the 4,224.8 TWh in the table above, so the two numbers do not compare.
 
 **A run that pins the fleet does not suit this model.** The test of the three PLEXOS case
-studies that solve writes one `TotalAnnualMaxCapacity` row for each technology, equal to its `ResidualCapacity`, so
-that the solve holds the fleet of the source model.
+studies that solve wrote one `TotalAnnualMaxCapacity` row for each technology, equal to its
+`ResidualCapacity`, so that the solve held the fleet of the source model. The leg now writes
+`TotalAnnualMaxCapacityInvestment` of 0 instead, which holds the same fleet without the hand
+repair.
 [Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
 states that repair. The fuel supply technologies of AETOS carry no residual capacity, because the
 published model builds them. Such a run therefore takes 4,268.4 TWh of its 11,418.8 TWh from the

@@ -46,7 +46,6 @@ from interop.plugins.shared.sienna_constants import (
     SiennaGeneratorCol,
     SiennaLineCol,
     SiennaLoadCol,
-    SiennaStorageCol,
     SiennaTable,
 )
 from interop.plugins.shared.sienna_osemosys_translations.buses import build_bus_members
@@ -68,15 +67,16 @@ class _BusColumns(NamedTuple):
     columns: tuple[str, ...]
 
 
-# Each component that sits on one bus and puts energy into it.
+# Each component that sits on one bus and puts energy into it. A storage is no supply, because
+# it puts out no more energy over the year than it took in.
 _SUPPLIES: tuple[_BusColumns, ...] = (
     _BusColumns(SiennaTable.GENERATORS, (SiennaGeneratorCol.BUS,)),
-    _BusColumns(SiennaTable.STORAGE, (SiennaStorageCol.BUS,)),
 )
-# Each table of branches. Both ends of a branch take energy from the one region and put it
-# into the other, so each end is a supply of its own bus, where both ends balance in one
-# region.
-_BRANCHES: tuple[str, ...] = (SiennaTable.LINES, SiennaTable.TRANSFORMERS, SiennaTable.LINKS)
+# Each table of branches that the leg writes a technology for. Both ends of a branch take
+# energy from the one region and put it into the other, so each end is a supply of its own
+# bus, where both ends balance in one region. The leg writes no technology for a transformer,
+# so a transformer supplies nothing.
+_BRANCHES: tuple[str, ...] = (SiennaTable.LINES, SiennaTable.LINKS)
 _BRANCH_COLUMNS: tuple[str, ...] = (SiennaLineCol.BUS0, SiennaLineCol.BUS1)
 _DEMANDS = _BusColumns(SiennaTable.LOADS, (SiennaLoadCol.BUS,))
 # The columns that name each Sienna generator and the integer id of its bus.

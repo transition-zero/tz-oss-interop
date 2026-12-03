@@ -44,6 +44,24 @@ Feature: the sienna-to-osemosys-csv pipeline reports each fuel that nothing supp
     Then the file "validation-report.md" contains "| WARNING | fuel | R1/electricity |"
     And the log contains "Fuels: R1/electricity"
 
+  Scenario: a transformer supplies neither of its buses
+    The leg writes no technology for a transformer, so a transformer moves nothing in the
+    written model and the bus that it reaches still has no producer.
+    Given the system contains a bus "R1/transmission" in area "R1"
+    And the system contains a ThermalStandard "GAS" on bus "R1/transmission" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system contains a transformer "T1" from "R1/transmission" to "R1/electricity" with rating 50 r 0.01 x 0.1
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R1/electricity |"
+    And the log contains "Fuels: R1/electricity"
+
+  Scenario: a storage supplies no bus of its own
+    A storage puts out no more energy over a year than it took in, so a bus that holds a
+    demand and a storage alone still has no producer.
+    Given the system contains an EnergyReservoirStorage "BATT" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I validate the Sienna system against the pipeline "sienna-to-osemosys-csv"
+    Then the file "validation-report.md" contains "| WARNING | fuel | R1/electricity |"
+    And the log contains "Fuels: R1/electricity"
+
   Scenario: a line inside one region supplies the bus that it reaches
     A line between two fuels of one region is one OSeMOSYS technology, and it supplies the fuel
     at each of its two ends.
