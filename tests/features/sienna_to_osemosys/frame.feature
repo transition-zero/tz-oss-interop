@@ -377,3 +377,28 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the otoole config "outputs/model/config.yaml" declares the parameter "CapacityToActivityUnit" indexed by "REGION TECHNOLOGY" with default 8760
     And the otoole config "outputs/model/config.yaml" declares the parameter "DiscountRate" indexed by "REGION" with default 0.05
     And the file "decisions.md" contains "8760"
+
+  Scenario: a record keeps its own season where the system holds a storage
+    A representative period states the season, the day type and the daily time bracket, so
+    the day structure of the series reaches an invented calendar alone and a calendar that
+    the records give keeps what they state.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
+    And the system has a representative_period extension record "S1/D1" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | S1    |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | D1    |
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | S1     | D1      | 2030 | 7     |
+    And the otoole CSV file "outputs/model/csv/DaySplit.csv" has the rows:
+      | DAILYTIMEBRACKET | YEAR | VALUE                  |
+      | 1                | 2030 | 0.00011415525114155251 |
+      | 2                | 2030 | 0.00011415525114155251 |
