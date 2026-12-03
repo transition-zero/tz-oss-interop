@@ -1038,7 +1038,8 @@ of its 27,055 region, technology and year groups, so no data group is short.
 
 This model states 35 years, 1,753 technologies and 96 timeslices, so the GNU MathProg model of
 it needs more memory than the machine of this test holds. We cut it to its operations year,
-2021, for the solve below.
+2021. GNU MathProg read the whole data file of that cut with no error, and we stopped it while
+it generated the constraints, so this page does not state the size of that model.
 [Running the written model in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
 states each rule of the toolchain that the leg obeys.
 
