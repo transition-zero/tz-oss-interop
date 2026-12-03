@@ -36,7 +36,7 @@ from interop.plugins.shared.sienna_osemosys_translations.calendar import (
 )
 
 # A series states one kind of day and no other, so every date of it is the same day type.
-ONE_DAY_TYPE = "1"
+_ONE_DAY_TYPE = "1"
 # A calendar that no snapshot dates holds one season, because a storage needs a season.
 _ONE_SEASON = "1"
 # Each date of the series occurs one time, so its day type holds one day.
@@ -201,7 +201,7 @@ def _build_brackets(hours: Sequence[datetime]) -> dict[datetime, str]:
 
 def _build_dated_timeslice(timeslice: Timeslice, member: _DayMember) -> Timeslice:
     """The timeslice again, under the day structure of its own hour."""
-    return timeslice._replace(season=member.season, day_type=ONE_DAY_TYPE, bracket=member.bracket)
+    return timeslice._replace(season=member.season, day_type=_ONE_DAY_TYPE, bracket=member.bracket)
 
 
 def _build_day_type_days(timeslices: Sequence[Timeslice]) -> tuple[DayTypeDays, ...]:
@@ -209,7 +209,7 @@ def _build_day_type_days(timeslices: Sequence[Timeslice]) -> tuple[DayTypeDays, 
     seasons = dict.fromkeys(
         timeslice.season for timeslice in timeslices if timeslice.season is not None
     )
-    return tuple(DayTypeDays(season, ONE_DAY_TYPE, _DAYS_IN_ONE_DATE) for season in seasons)
+    return tuple(DayTypeDays(season, _ONE_DAY_TYPE, _DAYS_IN_ONE_DATE) for season in seasons)
 
 
 def _build_bracket(timeslices: Sequence[Timeslice]) -> BracketLength:

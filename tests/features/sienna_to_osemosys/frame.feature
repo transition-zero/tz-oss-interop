@@ -705,6 +705,30 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the log contains "another record already states as the same number"
 
+  Scenario: a record that states a day count and no season is reported
+    DaysInDayType keys a season and a day type, so a count that states neither reaches no row
+    of the written model.
+    Given the system has a representative period "W" from "2030-01-01T00:00:00" of 4 hours with weight 2190
+    And the system has a representative_period extension record "W" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a day count and no season or no day type"
+    And the file "decisions.md" contains "states 7.0 days in the day type and no season or no day type"
+
+  Scenario: two records of one season and no day type share no storage rate
+    A record that states no day type leaves its timeslice in no slot of a storage equation, so
+    the slotless report names it and the shared slot report does not.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state no season or no day type"
+    And the log does not contain "shares one storage rate"
+
   Scenario: a YEAR set that leaves a gap is reported where the system holds a storage
     `S5_and_S6_StorageLevelYearStart` reads year y-1 for every year above the lowest, so a
     YEAR set that holds 2030 and 2035 puts the level of a storage outside its own domain.

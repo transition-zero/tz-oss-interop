@@ -622,14 +622,16 @@ holds no row. So a record that states a season, a day type and a count that is n
 number above 0 would change the level of a storage with no word in the audit trail. The leg
 records a `NOT_MAPPED` against the `days_in_day_type` of each such record, names the default in
 the note, and writes one warning that names a few. A record whose season and day type another
-record states a count for reaches that count, so the leg reports no fault there. The leg reports
+record states a count for reaches that count, so the leg reports no fault there. A record that
+states a count and no season, or a count and no day type, reaches no `DaysInDayType` row at all,
+because the parameter keys both, and the leg reports that record under a rule of its own. The leg reports
 a record that states no count at all under the same rule, and only where the records state more
 than one day type between them, because `S11_and_S12_StorageLevelDayTypeStart` reads the count
 of each day type below the one that it holds.
 
 **The leg reports four more faults of the calendar that it writes.** Each check reads that
 calendar and not the records, because the day structure of the series replaces what a record
-states, and a structure that the leg writes holds none of the three. A member of `SEASON` or of
+states, and a structure that the leg writes holds none of the four. A member of `SEASON` or of
 `DAYTYPE` that is no whole number is the first. Two records that state one number between them,
 such as `01` and `1`, are the second, because GNU MathProg reads a member of these sets as a
 double and the set then holds one member for the two. The check reads each member as a double
@@ -652,12 +654,13 @@ datafile holds at all. So the writer of the values drops each value above that l
 `NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
 Every other value of the same component still reaches the written model.
 
-**The `DaySplit` of a day structure that the leg writes comes from the record that states the
-hour.** One timeslice of such a structure covers one daily time bracket, so the share of the
-bracket is the share of the timeslice, which is the weight of its record over the 8760 hours of a
-year. The event is a `VALUE_DERIVED` that names that weight. A calendar that keeps the structure
-of its records covers one hour for each timeslice, so its `DaySplit` is 1 over 8760 and no Sienna
-field states it. That event stays a translator default.
+**The `DaySplit` of a day structure that the leg writes over records comes from a record.** One
+timeslice of such a structure covers one daily time bracket, so the share of the bracket is the
+share of the timeslice, which is the weight of its record over the 8760 hours of a year. The
+event is a `VALUE_DERIVED` that names that weight. Two other calendars state no such weight, and
+their events stay translator defaults: a calendar that the leg invents states no record, and a
+calendar that keeps the structure of its records covers one hour for each timeslice, so its
+`DaySplit` is 1 over 8760.
 
 **A system that holds no storage takes no day structure of its own.** The three sets index
 every storage equation that carries a level through the year, and each one multiplies the rows

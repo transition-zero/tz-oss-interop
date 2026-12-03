@@ -35,6 +35,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
     CURRENCY_UNIT,
     EMISSIONS_UNIT,
     ENERGY_UNIT,
+    RECORD_KIND,
     UNDATED_YEAR,
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
@@ -55,7 +56,6 @@ from interop.plugins.shared.sienna_osemosys_translations.years import list_sidec
 DISCOUNT_RATE = "discount_rate"
 CAPACITY_TO_ACTIVITY_UNIT = "capacity_to_activity_unit"
 
-_RECORD_KIND = "representative_period"
 _SERIES_KIND = "time_series"
 _SNAPSHOT_FIELD = "snapshot"
 
@@ -69,7 +69,7 @@ class _YearSource(NamedTuple):
 
 
 _FROM_RECORD = _YearSource(
-    _RECORD_KIND,
+    RECORD_KIND,
     "first_timestamp",
     "the year of the first timestamp of the earliest representative period",
 )
