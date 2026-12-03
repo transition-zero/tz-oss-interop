@@ -579,6 +579,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the file "decisions.md" contains "sienna.representative_period.WINTER.season"
+    And the file "decisions.md" contains "sienna.representative_period.WINTER.day_type"
     And the file "decisions.md" contains "sienna.representative_period.WINTER.days_in_day_type"
     And the file "decisions.md" contains "sienna.representative_period.WINTER.hours` = 2"
     And the file "decisions.md" does not contain "sienna.representative_period.WINTER.hours` = 1"
@@ -610,7 +611,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log contains "the set does not hold the one below"
     And the file "decisions.md" contains "the day_type of the representative period is 3, and the set holds no day_type 2"
 
-  Scenario: a record whose season states a leading zero is reported
+  Scenario: two records whose seasons state one number between them are reported
     GNU MathProg reads 01 and 1 as one member, so a set that holds both states one season
     twice and the model does not generate.
     Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
@@ -622,23 +623,22 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log contains "state a season or a day type that is no whole number"
-    And the file "decisions.md" contains "reads 01 and 1 as one member"
+    And the log contains "another record already states as the same number"
+    And the file "decisions.md" contains "another record states 1, which is the same number"
 
-  Scenario: a record whose season holds more digits than GNU MathProg reads is reported
-    `S9_and_S10_StorageLevelSeasonStart` reads season ls-1, so the leg reads each season as a
-    number, and a count of more than nine digits is no number that the leg reads.
+  Scenario: a season of many digits reaches the written model as it stands
+    GNU MathProg reads a member of SEASON as a number of any length, so the leg reports no
+    fault over the length of a member.
     Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
-    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "season" set to "1234567890"
     And the system has a representative_period extension record "A" with "day_type" set to "1"
-    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
-    And the system has a representative_period extension record "B" with "season" set to "1234567890"
-    And the system has a representative_period extension record "B" with "day_type" set to "1"
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log contains "state a season or a day type that is no whole number"
-    And the file "decisions.md" contains "1234567890"
+    And the log does not contain "no whole number"
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE      |
+      | 1234567890 |
 
   Scenario: a day count that is no count of days is reported
     `S11_and_S12_StorageLevelDayTypeStart` reads DaysInDayType, and the written model takes
@@ -654,6 +654,25 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log contains "state a day count that is no count of days"
     And the file "decisions.md" contains "0 is no count of days"
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
+
+  Scenario: a day count that another record of the same day type states reaches no report
+    The leg keeps the first count that a record of one season and day type states, so a
+    second record of that key changes no row of the written model.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative_period extension record "A" with "days_in_day_type" set to 3
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system has a representative_period extension record "B" with "days_in_day_type" set to 0
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log does not contain "state a day count that is no count of days"
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" states the values:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 1      | 1       | 2030 | 3     |
 
   Scenario: a YEAR set that leaves a gap is reported where the system holds a storage
     `S5_and_S6_StorageLevelYearStart` reads year y-1 for every year above the lowest, so a

@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -55,10 +55,9 @@ _TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
 _SEASON_FIELD = "season"
 _DAY_TYPE_FIELD = "day_type"
-# A member of SEASON or of DAYTYPE holds nine digits or fewer and no leading zero, because the
-# model file writes `ls-1`, GNU MathProg reads `01` and `1` as one member, and `int` refuses a
-# string of more than 4300 digits.
-_WHOLE_NUMBER = re.compile(r"0|[1-9][0-9]{0,8}")
+# A member of SEASON or of DAYTYPE reaches the model file as a number, because the file writes
+# `ls-1`, and `int` refuses a string of more than 4300 digits.
+_WHOLE_NUMBER = re.compile(r"[0-9]{1,4300}")
 
 _UNUSABLE_REASON = (
     "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
@@ -112,11 +111,20 @@ _WINDOW_TOLERANCE_HOURS = 1e-6
 _MEMBER_DERIVATION = "the {field} of the representative period, as the record states it"
 _UNREADABLE_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, which is no whole number. A member of "
-    "this set holds nine digits or fewer and no leading zero, because GNU MathProg reads it as "
-    "a number and reads 01 and 1 as one member. The written model holds a member of letters, "
-    "digits and underscores alone, so a decimal point reaches it as an underscore. The OSeMOSYS "
-    "model file subtracts 1 from a season and takes the lowest day type, so a model that holds "
-    "a storage and this member does not generate"
+    "this set holds digits alone, because the written model holds a member of letters, digits "
+    "and underscores alone and a decimal point reaches it as an underscore. The OSeMOSYS model "
+    "file subtracts 1 from a season and takes the lowest day type, so a model that holds a "
+    "storage and this member does not generate"
+)
+_ALIASED_MEMBER_NOTE = (
+    "the {field} of the representative period is {value}, and another record states {held}, "
+    "which is the same number. GNU MathProg reads a member of this set as a number, because "
+    "the OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, so the "
+    "set holds one member for the two records and the written model states that {field} twice"
+)
+_ALIASED_MEMBER_WARNING = (
+    "%s: %d representative period record(s) state a season or a day type that another record "
+    "already states as the same number, so the set holds one member for the two: %s"
 )
 _BROKEN_YEAR_NOTE = (
     "the YEAR set of the written model holds no year {missing}. "
@@ -321,6 +329,7 @@ def report_calendar_faults(
         return
     _report_slotless_timeslices(calendar, recorder)
     _report_unreadable_members(calendar, recorder)
+    _report_aliased_members(calendar, recorder)
     _report_broken_sequence(calendar, recorder)
     _report_shared_slots(calendar, recorder)
 
@@ -413,6 +422,37 @@ def _report_unreadable_members(calendar: Calendar, recorder: ScopedRecorder) -> 
         note = _UNREADABLE_MEMBER_NOTE.format(field=member.field.name, value=member.value)
         _record_member_fault(member, note, recorder)
     _warn_about_members(faulted, _UNREADABLE_MEMBER_WARNING)
+
+
+def _report_aliased_members(calendar: Calendar, recorder: ScopedRecorder) -> None:
+    """Say so where two records state one member of a set between them.
+
+    GNU MathProg reads a member of `SEASON` and of `DAYTYPE` as a number, so `01` and `1` are
+    one member and the set holds that season one time for the two records.
+    """
+    faulted = [
+        (member, held)
+        for field in _MEMBER_FIELDS
+        for member, held in _list_aliased_members(calendar, field)
+    ]
+    for member, held in faulted:
+        note = _ALIASED_MEMBER_NOTE.format(field=member.field.name, value=member.value, held=held)
+        _record_member_fault(member, note, recorder)
+    _warn_about_members([member for member, _ in faulted], _ALIASED_MEMBER_WARNING)
+
+
+def _list_aliased_members(calendar: Calendar, field: _MemberField) -> list[tuple[_Member, str]]:
+    """Each member of one set that another member states as the same number, with that one."""
+    stated = [
+        member for member in _list_stated_members(calendar, field) if _is_number(member.value)
+    ]
+    first: dict[int, str] = {}
+    aliased = []
+    for member in stated:
+        held = first.setdefault(_parse_number(member.value), member.value)
+        if held != member.value:
+            aliased.append((member, held))
+    return aliased
 
 
 def _list_stated_members(calendar: Calendar, field: _MemberField) -> list[_Member]:
@@ -644,7 +684,6 @@ def _list_period_timeslices(record: RepresentativePeriodExtension) -> list[Times
 def _list_day_type_days(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> tuple[DayTypeDays, ...]:
-    _report_unusable_days(records, recorder)
     kept: dict[tuple[str, str], DayTypeDays] = {}
     disagreeing = []
     for record in records:
@@ -662,11 +701,14 @@ def _list_day_type_days(
             len(disagreeing),
             name_a_few(sorted(disagreeing)),
         )
+    _report_unusable_days(records, kept, recorder)
     return tuple(kept.values())
 
 
 def _report_unusable_days(
-    records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
+    records: list[RepresentativePeriodExtension],
+    kept: Mapping[tuple[str, str], DayTypeDays],
+    recorder: ScopedRecorder,
 ) -> None:
     """Say so where a record states a day count that the leg cannot write.
 
@@ -674,7 +716,7 @@ def _report_unusable_days(
     the default of the parameter where the leg writes no row, so a count that the leg cannot
     use changes the level of a storage with no word in the audit trail.
     """
-    faulted = [record for record in records if _is_day_count_unusable(record)]
+    faulted = [record for record in records if _is_day_count_unusable(record, kept)]
     for record in faulted:
         _record_unusable_days(record, recorder)
     if faulted:
@@ -684,14 +726,20 @@ def _report_unusable_days(
         )
 
 
-def _is_day_count_unusable(record: RepresentativePeriodExtension) -> bool:
+def _is_day_count_unusable(
+    record: RepresentativePeriodExtension, kept: Mapping[tuple[str, str], DayTypeDays]
+) -> bool:
     """Whether the record states a day count that the leg cannot write.
 
     A record that states no season or no day type reaches no `DaysInDayType` row either way,
-    and `report_calendar_faults` names that record, so its count is no fault of its own.
+    and `report_calendar_faults` names that record, so its count is no fault of its own. A
+    record of a season and a day type that another record states a count for reaches the row
+    of that count, so the written model takes no default there.
     """
     days = record.days_in_day_type
     if record.season is None or record.day_type is None or days is None:
+        return False
+    if (record.season, record.day_type) in kept:
         return False
     return not math.isfinite(days) or days <= 0
 
