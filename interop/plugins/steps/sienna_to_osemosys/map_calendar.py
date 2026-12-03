@@ -7,7 +7,8 @@ or from PyPSA a calendar.
 A calendar that states no season gives no storage level equation, so a system that holds a
 storage and states no representative period takes the day structure of its own series: the
 season is the date of each snapshot, the day type is 1 and the daily time bracket is the step
-of that date. A system that holds no storage keeps the smaller calendar, because the three
+of that date. A record states all three of its own, so a calendar that the records give keeps
+what they state. A system that holds no storage keeps the smaller calendar, because the three
 sets multiply the rows of the written model and nothing else reads them.
 """
 
@@ -59,8 +60,13 @@ def _build_dispatch_calendar(
     window: SeriesWindow | None,
     recorder: ScopedRecorder,
 ) -> Calendar:
-    """The calendar, under the day structure of the series where a storage needs one."""
+    """The calendar, under the day structure of the series where a storage needs one.
+
+    A record states its own season, day type and daily time bracket, so a calendar that the
+    records give keeps them and the day structure of the series reaches an invented calendar
+    alone.
+    """
     calendar = build_calendar(records, window, recorder)
-    if not is_storage_held(state):
+    if records or not is_storage_held(state):
         return calendar
     return build_day_calendar(calendar, list_series_snapshots(state))
