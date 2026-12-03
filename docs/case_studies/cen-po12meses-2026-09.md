@@ -360,6 +360,22 @@ holds. We generated the SEM model and the CAISO model in full instead. [Running 
 in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
 states every rule of the toolchain that the leg obeys. We did this test on 2026-12-03.
 
+### Solving the written model
+
+This page states no solve of the written model, because the model is too large for one machine.
+
+[Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
+cuts each model to one week of timeslices before it solves it. A cut of this model still holds 241
+regions, 2,281 technologies and 168 timeslices. The CAISO model measures the cost of one region,
+one technology and one timeslice: it holds 6 regions, 906 technologies and 168 timeslices, and GNU
+MathProg generated 947,332 rows from it with the fast OSeMOSYS formulation, in 1.5 GB of memory. At
+the same cost, a one week cut of this model holds about 95.8 million rows and needs about 145 GB.
+The machine of this test holds 36 GB.
+
+This model holds 241 regions because each Sienna bus becomes one OSeMOSYS region.
+[What reaches no row](#what-reaches-no-row) states that rule. A leg that wrote one region for the
+whole system would give a model of the size of the CAISO model. We did this test on 2026-12-03.
+
 ### Read the written model again
 
 tz-oss-interop reads the model that it writes. This run proves that, and
