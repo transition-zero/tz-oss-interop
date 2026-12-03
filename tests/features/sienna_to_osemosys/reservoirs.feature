@@ -156,6 +156,26 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
       | REGION | TECHNOLOGY | STORAGE | MODE_OF_OPERATION | VALUE |
       | R1     | DAM_G      | DAM     | 1                 | 1     |
       | R1     | DAM_H      | DAM     | 1                 | 1     |
+    And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE  |
+      | R1     | DAM     | 700800 |
+    And the file "decisions.md" contains "`sienna.HydroTurbine.DAM_G.base_power` = 50.0 MW<br>`sienna.HydroTurbine.DAM_H.base_power` = 30.0 MW"
+
+  Scenario: a rate that is no finite number reaches no row of the written model
+    A Sienna field can state a number whose rate over a year is no finite number, and GNU
+    MathProg reads no such number in a datafile, so the leg writes no row for it and keeps
+    every other value of the reservoir.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 1e308
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/StorageMaxChargeRate.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE  |
+      | R1     | DAM     | 438000 |
+    And the file "decisions.md" contains "which is no finite number"
+    And the log contains "1 value(s) of the group come to no finite number"
 
   Scenario: the outflow of the reservoir reaches no table, and is reported
     OSeMOSYS states no outflow that a storage must release, so the leg leaves the value out

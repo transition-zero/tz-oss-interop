@@ -33,7 +33,8 @@ class WrittenValue(NamedTuple):
     """One value of the written model, and the Sienna field behind it.
 
     `year` is the one year that the value holds in, where the Sienna field keys it by a year.
-    A value with no year of its own holds in every year of the model.
+    A value with no year of its own holds in every year of the model. `other_sources` names
+    each further field that the value reads, which a value that sums several components has.
     """
 
     parameter: str
@@ -43,6 +44,16 @@ class WrittenValue(NamedTuple):
     source: SourceField
     derivation: str
     year: int | None = None
+    other_sources: tuple[SourceField, ...] = ()
+
+    @property
+    def sources(self) -> list[SourceField]:
+        """Every Sienna field behind this value, the first of which names its component.
+
+        A value that sums the fields of several components names each one, so a reader of the
+        audit trail reaches every number that went into it.
+        """
+        return [self.source, *self.other_sources]
 
 
 class AbsentValue(NamedTuple):

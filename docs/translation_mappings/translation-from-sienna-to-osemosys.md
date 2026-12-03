@@ -607,9 +607,16 @@ at all and one where one record states a season and another states none both rea
 `y-1` for every year above the lowest, and `S7_and_S8_StorageLevelYearFinish` reads `y+1` for
 every year below the highest, so a set of 2030 and 2035 puts the level of a storage outside its
 own domain. The leg writes the years that the sidecar names and changes none of them, so it
-records a translator default against each year that the set holds no year below, and writes one
-warning that names a few. This check reads the years and not the calendar, so it runs for every
-system that holds a storage.
+records a `NOT_MAPPED` against each year that the set holds no year below, names the missing
+year in the note, and writes one warning that names a few. This check reads the years and not
+the calendar, so it runs for every system that holds a storage.
+
+**The leg reports a day count that it cannot write.** `S11_and_S12_StorageLevelDayTypeStart`
+reads `DaysInDayType`, and the written model takes the default of that parameter, 7, where it
+holds no row. So a record that states a season, a day type and a count that is not a finite
+number above 0 would change the level of a storage with no word in the audit trail. The leg
+records a `NOT_MAPPED` against the `days_in_day_type` of each such record, names the default in
+the note, and writes one warning that names a few.
 
 **The leg reports three more faults of the calendar that it writes.** Each check reads that
 calendar and not the records, because the day structure of the series replaces what a record
@@ -622,6 +629,14 @@ the two then share one rate. Each of the three is a `VALUE_DERIVED` against the 
 leg writes, because every such member does reach the written model. Every report of this group
 runs where the system holds a storage, because every equation that they name is a storage
 equation.
+
+**A value that is no finite number reaches no row of the written model.** A Sienna field can
+state a number whose rate over a year is no finite number: an inflow of 1e308 megawatts gives a
+`StorageMaxChargeRate` of infinity, because the rate is the inflow times the 8760 of
+`CapacityToActivityUnit`. GNU MathProg reads no such number in a datafile, so the writer of the
+values drops that one value, records a `NOT_MAPPED` against the Sienna field behind it, and
+writes one warning that names a few. Every other value of the same component still reaches the
+written model.
 
 **A system that holds no storage takes no day structure of its own.** The three sets index
 every storage equation that carries a level through the year, and each one multiplies the rows
