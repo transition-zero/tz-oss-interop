@@ -167,11 +167,12 @@ the cause of each difference.
 
 Three facts about a translation are known and measured:
 
-- **A written OSeMOSYS model does not run yet.** otoole reads every model that
-  `sienna-to-osemosys-csv` writes, and GNU MathProg then stops at the first technology name
-  that holds a `/`. Four more rules stop a model after that one.
+- **A written OSeMOSYS model runs in the OSeMOSYS toolchain.** otoole reads every model that
+  `sienna-to-osemosys-csv` writes, and GNU MathProg generates the SEM model and the CAISO model
+  from it with the stock OSeMOSYS v1.0.1 model file.
   [Running the written model in OSeMOSYS](docs/translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
-  gives each rule, its evidence and the size of its fix.
+  states each rule of the toolchain that the leg obeys. One rule is still open: a round trip
+  loses every parameter table that the canonical schema does not name.
 - **A line between two regions reaches no OSeMOSYS row.** Each Sienna bus is one OSeMOSYS
   region, so the written model holds no trade.
 - **The hydro of the AEMO model does not translate.** The model measures its reservoirs in

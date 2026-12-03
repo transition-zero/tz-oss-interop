@@ -543,7 +543,7 @@ Three rules explain each difference:
   the activity of a discharging technology on the storage side, so its capacity must cover the
   loss of the discharge, and the capacity of a charging technology is the rating times the charge
   efficiency. The storage `ALAMIT_2_AESBT2` has a rating of 82 MW and a discharge efficiency of
-  0.93986, so `ALAMIT_2_AESBT2/discharge` states 87.247 MW and `ALAMIT_2_AESBT2/charge` states
+  0.93986, so `ALAMIT_2_AESBT2_discharge` states 87.247 MW and `ALAMIT_2_AESBT2_charge` states
   77.068 MW.
 - **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
   that rule and the others.
@@ -556,23 +556,24 @@ spread over a whole year.
 
 ### What the OSeMOSYS toolchain does with the written model
 
-**The written model does not run.** otoole 1.1.5 converts it to a GNU MathProg data file, and then
-GLPK 5.0 stops at the first technology name that holds a `/`:
+**The written model runs through the whole toolchain.** otoole 1.1.5 converts it to a GNU
+MathProg data file, and GLPK 5.0 generates the model from that file and the OSeMOSYS GNU MathProg
+implementation v1.0.1:
 
 ```
 $ otoole convert csv datafile outputs/round_trip/model/csv caiso.txt outputs/round_trip/model/config.yaml
 $ glpsol -m osemosys.txt -d caiso.txt --check
-caiso.txt:157692: 4 items missing in data group beginning with CISC
-Context: ...m default 0.0 : InputActivityRatio := CISC ALAMIT_2_AESBT2 /
+Model has been successfully generated
+--- Problem Characteristics ---
+Number of rows               = 20601257
+Number of columns            = 24174852
+Number of non-zeros (matrix) = 60441598
 ```
 
-490 of the 901 technology names of this model hold a `/`, because the leg names the two
-technologies of a storage `<storage>/charge` and `<storage>/discharge`. A second rule stops the
-run after that one: the configuration names the 14 parameters that hold a row, and OSeMOSYS needs
-a value for 39 more. [Running the written model in
+The configuration declares the 53 core OSeMOSYS parameters that the canonical schema holds, and
+the 11 sets that they key by. [Running the written model in
 OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
-gives every rule that stops a written model, with the size of each fix. We did this test on
-2026-12-02.
+states every rule of the toolchain that the leg obeys. We did this test on 2026-12-03.
 
 ### Read the written model again
 

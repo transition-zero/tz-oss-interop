@@ -351,7 +351,7 @@ Three rules explain each difference:
   the activity of a discharging technology on the storage side, so its capacity must cover the
   loss of the discharge, and the capacity of a charging technology is the rating times the charge
   efficiency. The storage `ADPBA1G` has a rating of 6 MW and a discharge efficiency of 0.95735, so
-  `ADPBA1G/discharge` states 6.267 MW and `ADPBA1G/charge` states 5.744 MW.
+  `ADPBA1G_discharge` states 6.267 MW and `ADPBA1G_charge` states 5.744 MW.
 - **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
   that rule and the others.
 
@@ -362,23 +362,18 @@ states 178,122.7 GWh for the year, which is the demand of the window spread over
 
 ### What the OSeMOSYS toolchain does with the written model
 
-**The written model does not run.** otoole 1.1.5 converts it to a GNU MathProg data file, and then
-GLPK 5.0 stops at the first technology name that holds a `/`:
+**otoole reads the written model and writes a GNU MathProg data file from it.**
 
 ```
 $ otoole convert csv datafile outputs/round_trip/model/csv aemo.txt outputs/round_trip/model/config.yaml
-$ glpsol -m osemosys.txt -d aemo.txt --check
-aemo.txt:3562092: 4 items missing in data group beginning with CSA
-Context: ...ty ; param default 0.0 : InputActivityRatio := CSA ADPBA1G /
 ```
 
-268 of the 815 technology names of this model hold a `/`, because the leg names the two
-technologies of a storage `<storage>/charge` and `<storage>/discharge`. A second rule stops the
-run after that one: the configuration names the 14 parameters that hold a row, and OSeMOSYS needs
-a value for 39 more. [Running the written model in
-OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
-gives every rule that stops a written model, with the size of each fix. We did this test on
-2026-12-02.
+The configuration declares the 53 core OSeMOSYS parameters that the canonical schema holds, and
+the 11 sets that they key by. This model states 8,688 timeslices and 815
+technologies, so the GNU MathProg model of it needs more memory than the machine of this test
+holds. We generated the SEM model and the CAISO model in full instead. [Running the written model
+in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+states every rule of the toolchain that the leg obeys. We did this test on 2026-12-03.
 
 ### Read the written model again
 
