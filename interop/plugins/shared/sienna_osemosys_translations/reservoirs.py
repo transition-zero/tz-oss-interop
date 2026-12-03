@@ -330,7 +330,9 @@ def _list_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
 
 def _build_discharge_rate_value(reservoir: ReservoirRow) -> WrittenValue:
     """`SC6_MaxDischargeConstraint` stops every storage where the model states no rate."""
-    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
+    stated = StatedField(
+        SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, reservoir.turbine_capacity_mw, UNIT_MW
+    )
     return WrittenValue(
         StorageParameter.MAX_DISCHARGE_RATE,
         reservoir.storage_keys,
@@ -388,7 +390,9 @@ def _list_draw_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
 
 
 def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> WrittenValue:
-    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
+    stated = StatedField(
+        SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, reservoir.turbine_capacity_mw, UNIT_MW
+    )
     keys = {
         REGION: turbine.region,
         TECHNOLOGY: turbine.technology,

@@ -583,7 +583,7 @@ PyPSA dispatch of the same Sienna system.
 A written model of a full month of hours is too large for one machine, so the test cuts this model
 to its first 168 timeslices, 2026-09-01 to 2026-09-07, and makes that week the whole year.
 [Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
-states the cut, and the three repairs that a solve needs. GNU MathProg generated the cut model with
+states the cut, and the two repairs that a solve needs. GNU MathProg generated the cut model with
 the fast OSeMOSYS formulation, which holds 3,447,802 rows and 970,272 columns, and HiGHS 1.14.0
 solved it.
 
@@ -625,7 +625,9 @@ same week. The written model moves none of it, so each region must meet its own 
 - **The storages run 64.2% more than they run in PyPSA.** The storage fleet of this model is 18.1
   GW of the 125.2 GW, the largest share of the four PLEXOS case studies, and a region that cannot
   import leans on it. The storages take in 23.5 TWh and put out 21.5 TWh, which is that energy
-  times the efficiency of their discharge. The charge is the energy that arrives in the storages and the production is what they put on the bus, so the electricity that they draw off the bus is above the charge by the loss of the charge. The region table above counts that
+  times the efficiency of their discharge. The charge is the energy that arrives in the storages
+  and the production is what they put on the bus, so the electricity that they draw off the bus is
+  above the charge by the loss of the charge. The region table above counts that
   electricity, so the two numbers differ by the charge loss and not by a fault.
 
 Before the leg wrote the day structure and the two rate parameters, the same cut gave a model of

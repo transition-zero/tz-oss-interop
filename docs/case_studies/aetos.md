@@ -1082,9 +1082,12 @@ OSeMOSYS v1.0.1. `SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` boun
 the discharge of each storage by `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose
 default is 0.
 
-We measured both, on the same 2021 cut, the same configuration and the same solver. The run with
-the two parameters is the model that the leg writes today. The run without them removes the two
-files from that same model and changes nothing else:
+We measured both, on the same 2021 cut, the same configuration and the same solver. Both runs
+hold the one repair that "What the OSeMOSYS toolchain does with the written model" above states:
+`ReserveMarginTagFuel` holds no row, because the written model tags no technology and the solver
+reports the model infeasible while that parameter holds its rows. The run with the two rate
+parameters is the model that the leg writes today, under that repair. The run without them
+removes the two rate files from that same model and changes nothing else:
 
 | What we measured | Unit | The written model | The same model with no rate |
 | --- | --- | --- | --- |
@@ -1093,7 +1096,9 @@ files from that same model and changes nothing else:
 | Production of the generators | TWh | 4,153.7 | 4,144.4 |
 | Emissions | Mt | 897.7 | 903.2 |
 
-The storages put out the energy that they take in, times the efficiency of their discharge. The charge is the energy that arrives in the storages and the production is what they put on the bus, so the electricity that they draw off the bus is above the charge by the loss of the charge.
+The storages put out the energy that they take in, times the efficiency of their discharge. The
+charge is the energy that arrives in the storages and the production is what they put on the bus,
+so the electricity that they draw off the bus is above the charge by the loss of the charge.
 The generators supply 9.3 TWh more and the model emits 5.5 Mt less, because a storage that runs
 moves energy from an hour of a cheap plant to an hour of a costly one. The production of the
 generators above counts the technologies whose names the Sienna generators and storages hold, which
