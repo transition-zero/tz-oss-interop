@@ -274,9 +274,12 @@ date. `DaysInDayType` enters no constraint of these models, because each one hol
 and `S11_and_S12_StorageLevelDayTypeStart` reads it only above the lowest day type. The rule keeps
 the two weights of OSeMOSYS in step for a model that holds more than one day type.
 
-The PyPSA side solves the same steps of the same Sienna system, and it multiplies each result by the
-same number. The demand of the written model and the demand of the PyPSA network agree to the first
-decimal place in each of the three models, so the two sides state the same problem.
+The PyPSA side solves the same steps of the same Sienna system, and it multiplies each result by
+the same number. The demand of the written model and the demand of the PyPSA network agree to the
+first decimal place in each of the three models, so the two sides state the same demand. They do
+not state the same problem: the written model holds one region for each bus and no flow between
+two regions, so a PyPSA network whose buses trade solves against a fleet that the written model
+does not hold.
 
 Four rules below stop a solve, or make it answer a different question. This section says what each
 one is and what the test does about it.
@@ -552,10 +555,10 @@ This is the one reading of a series that keeps the order of the hours.
 `S9_and_S10_StorageLevelSeasonStart` carries the level of a storage from season `ls-1` to
 season `ls`, so a season that is one date carries it from one date to the next. `SC1` bounds the
 level at the start of each bracket of a day, so a bracket that is one step bounds it at each
-step. A member of `SEASON` and of `DAYTYPE` must hold nine digits or fewer, with no leading zero,
-because the model file writes `ls-1` and `ls+1` and takes the lowest day type, and each member
-above is a number. GNU MathProg reads `01` and `1` as one member, so a set that holds both states
-one season twice. "A name holds
+step. A member of `SEASON` and of `DAYTYPE` must hold digits alone, because the model file writes
+`ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. The length of
+a member stops nothing, because GNU MathProg reads a number of any length. GNU MathProg reads
+`01` and `1` as one member, so a set that holds both states one season twice. "A name holds
 letters, digits and underscores alone" above states the rename that the leg runs over every
 member of the written model, so a season of `1.0` reaches GNU MathProg as `1_0` and a decimal
 point is no number there either. A record of the sidecar can state such a member, and the leg
@@ -618,17 +621,21 @@ reads `DaysInDayType`, and the written model takes the default of that parameter
 holds no row. So a record that states a season, a day type and a count that is not a finite
 number above 0 would change the level of a storage with no word in the audit trail. The leg
 records a `NOT_MAPPED` against the `days_in_day_type` of each such record, names the default in
-the note, and writes one warning that names a few.
+the note, and writes one warning that names a few. A record whose season and day type another
+record states a count for reaches that count, so the leg reports no fault there.
 
-**The leg reports three more faults of the calendar that it writes.** Each check reads that
+**The leg reports four more faults of the calendar that it writes.** Each check reads that
 calendar and not the records, because the day structure of the series replaces what a record
 states, and a structure that the leg writes holds none of the three. A member of `SEASON` or of
-`DAYTYPE` that is no whole number is the first, and a season or a day type that the set holds no
-member one below is the second, because `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`.
-Two records that state one season, one day type and one daily time bracket between them are the
-third, because `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such slot and
-the two then share one rate. Each of the three is a `VALUE_DERIVED` against the member that the
-leg writes, because every such member does reach the written model. Every report of this group
+`DAYTYPE` that is no whole number is the first. Two records that state one number between them,
+such as `01` and `1`, are the second, because GNU MathProg reads a member of these sets as a
+number and the set then holds one member for the two. A season or a day type that the set holds
+no member one below is the third, because `S9_and_S10_StorageLevelSeasonStart` reads season
+`ls-1`. Two records that state one season, one day type and one daily time bracket between them
+are the fourth, because `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such
+slot and the two then share one rate. Each of the four is a `VALUE_DERIVED` against the member
+that the leg writes, because every such member does reach the written model, and each one states
+its fault in the note of the event. Every report of this group
 runs where the system holds a storage, because every equation that they name is a storage
 equation.
 
