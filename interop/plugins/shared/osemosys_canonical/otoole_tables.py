@@ -131,8 +131,8 @@ def _list_written_parameters(schema: CanonicalSchema, origins: frozenset[str]) -
     A parameter whose default the OSeMOSYS model file states is not one of them in a run that
     asks for the core parameter set alone. otoole writes one default into the datafile for
     every parameter that it writes, and GNU MathProg refuses a datafile that states a second
-    default for such a parameter. The model file states the same default anyway, so a reader
-    of the written model reads what the canonical table holds.
+    default for such a parameter. The model file states the same default anyway, and the sink
+    reports each row that the written model leaves out with the parameter.
     """
     return [
         name
@@ -144,7 +144,11 @@ def _list_written_parameters(schema: CanonicalSchema, origins: frozenset[str]) -
 def _build_inherited_default_rows(
     schema: CanonicalSchema, parameters: dict[str, pl.LazyFrame], origins: frozenset[str]
 ) -> dict[str, int]:
-    """The rows that a parameter of an inherited default leaves out, by the name of it."""
+    """The rows that a parameter of an inherited default leaves out, by the name of it.
+
+    A parameter that this model states no row of loses nothing, because the OSeMOSYS model file
+    declares it with the same default, so it reaches no report.
+    """
     if origins != CORE_ORIGINS:
         return {}
     counted = {}
@@ -152,7 +156,9 @@ def _build_inherited_default_rows(
         entry = schema.parameters[name]
         if entry.origin not in origins or entry.default_from is None:
             continue
-        counted[entry.osemosys_name] = table.select(pl.len()).collect().item()
+        height = table.select(pl.len()).collect().item()
+        if height:
+            counted[entry.osemosys_name] = height
     return counted
 
 
