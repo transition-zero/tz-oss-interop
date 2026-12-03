@@ -600,8 +600,10 @@ weeks of a season, and no Sienna field states either, so the leg writes no such 
 the intersection of the three memberships, so a timeslice that states fewer than three sits in no
 slot of a storage equation and the dispatch of a storage over those hours moves no level. The leg
 records a `NOT_MAPPED` against the empty field of each record that holds such a timeslice, and
-writes one warning that counts the timeslices and names a few. A calendar that states no member
-at all and one where one record states a season and another states none both reach this report.
+writes one warning that counts the timeslices and names a few. A calendar where one record
+states a season and another states none reaches this report. A calendar that states no member at
+all reaches it only where the leg writes no day structure of its own, which is where the records
+state shares that differ or two of them cover one hour.
 
 **The leg reports a YEAR set that leaves a gap.** `S5_and_S6_StorageLevelYearStart` reads year
 `y-1` for every year above the lowest, and `S7_and_S8_StorageLevelYearFinish` reads `y+1` for

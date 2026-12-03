@@ -55,10 +55,9 @@ _TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
 _SEASON_FIELD = "season"
 _DAY_TYPE_FIELD = "day_type"
-# A member of SEASON or of DAYTYPE must reach the written model as a number, because the model
-# file writes `ls-1` and takes the lowest day type. GNU MathProg reads `01` and `1` as one
-# member, and `int` refuses a string of more than 4300 digits, so the pattern holds a plain
-# count of nine digits or fewer.
+# A member of SEASON or of DAYTYPE holds nine digits or fewer and no leading zero, because the
+# model file writes `ls-1`, GNU MathProg reads `01` and `1` as one member, and `int` refuses a
+# string of more than 4300 digits.
 _WHOLE_NUMBER = re.compile(r"0|[1-9][0-9]{0,8}")
 
 _UNUSABLE_REASON = (
@@ -110,6 +109,7 @@ _WINDOW_WARNING = (
 # A window of whole hours sums its own step, so the check allows the rounding of that sum and
 # nothing more: a window of 8759 hours is one hour short of the year and not rounding.
 _WINDOW_TOLERANCE_HOURS = 1e-6
+_MEMBER_DERIVATION = "the {field} of the representative period, as the record states it"
 _UNREADABLE_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, which is no whole number. A member of "
     "this set holds nine digits or fewer and no leading zero, because GNU MathProg reads it as "
@@ -432,7 +432,9 @@ def _list_stated_members(calendar: Calendar, field: _MemberField) -> list[_Membe
 def _record_member_fault(member: _Member, note: str, recorder: ScopedRecorder) -> None:
     """One event against the member that the leg writes, which the record states as it is."""
     destination = build_osemosys_member(member.field.set_name, member.value)
-    recorder.append(build_derived([_build_member_source(member)], [destination], note))
+    derivation = _MEMBER_DERIVATION.format(field=member.field.name)
+    source = _build_member_source(member)
+    recorder.append(build_derived([source], [destination], derivation, note))
 
 
 def _is_number(member: str) -> bool:
