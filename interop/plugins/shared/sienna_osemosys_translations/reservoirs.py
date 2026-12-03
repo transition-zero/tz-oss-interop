@@ -59,6 +59,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
 from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
+    CAPACITY_ATTRIBUTE,
     CAPACITY_MW,
     HELD_MODE,
 )
@@ -163,6 +164,7 @@ class TurbineDraw(NamedTuple):
     region: str
     mode: str
     capacity_mw: float
+    capacity_attribute: str
 
 
 class ReservoirRow(NamedTuple):
@@ -199,6 +201,19 @@ class ReservoirRow(NamedTuple):
             stated.attribute,
             value=stated.value,
             unit=stated.unit or None,
+        )
+
+    def build_turbine_sources(self) -> tuple[SourceField, ...]:
+        """The fleet of each turbine that draws on the reservoir, as the Sienna field of it."""
+        return tuple(
+            build_sienna_source(
+                SiennaComponent.HYDRO_TURBINE.value,
+                turbine.technology,
+                turbine.capacity_attribute,
+                value=turbine.capacity_mw,
+                unit=UNIT_MW,
+            )
+            for turbine in self.turbines
         )
 
 
@@ -256,7 +271,9 @@ def _build_turbine_draws(
     """One row for each reservoir and turbine pair, with the region and the mode of its
     turbine."""
     turbines = _build_turbine_ids(state).join(
-        generators.select(TECHNOLOGY, REGION, HELD_MODE, CAPACITY_MW), on=TECHNOLOGY, how="inner"
+        generators.select(TECHNOLOGY, REGION, HELD_MODE, CAPACITY_MW, CAPACITY_ATTRIBUTE),
+        on=TECHNOLOGY,
+        how="inner",
     )
     named = reservoirs.select(
         SiennaHydroReservoirCol.NAME,
@@ -310,7 +327,13 @@ def _list_turbine_draws(name: str, draws: pl.DataFrame) -> tuple[TurbineDraw, ..
     """Each turbine of one reservoir, in the order that the reservoir names them."""
     rows = draws.filter(pl.col(SiennaHydroReservoirCol.NAME) == name)
     return tuple(
-        TurbineDraw(row[TECHNOLOGY], row[REGION], row[HELD_MODE], float(row[CAPACITY_MW]))
+        TurbineDraw(
+            row[TECHNOLOGY],
+            row[REGION],
+            row[HELD_MODE],
+            float(row[CAPACITY_MW]),
+            row[CAPACITY_ATTRIBUTE],
+        )
         for row in rows.iter_rows(named=True)
     )
 
@@ -330,9 +353,7 @@ def _list_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
 
 def _build_discharge_rate_value(reservoir: ReservoirRow) -> WrittenValue:
     """`SC6_MaxDischargeConstraint` stops every storage where the model states no rate."""
-    stated = StatedField(
-        SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, reservoir.turbine_capacity_mw, UNIT_MW
-    )
+    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
     return WrittenValue(
         StorageParameter.MAX_DISCHARGE_RATE,
         reservoir.storage_keys,
@@ -340,6 +361,7 @@ def _build_discharge_rate_value(reservoir: ReservoirRow) -> WrittenValue:
         UNIT_MWH_PER_YEAR,
         reservoir.build_source(stated),
         _DISCHARGE_RATE_DERIVATION,
+        other_sources=reservoir.build_turbine_sources(),
     )
 
 
@@ -390,9 +412,7 @@ def _list_draw_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
 
 
 def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> WrittenValue:
-    stated = StatedField(
-        SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, reservoir.turbine_capacity_mw, UNIT_MW
-    )
+    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
     keys = {
         REGION: turbine.region,
         TECHNOLOGY: turbine.technology,

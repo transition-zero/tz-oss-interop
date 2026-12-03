@@ -1062,8 +1062,12 @@ That solve is the first OSeMOSYS dispatch of a model that this leg wrote:
 
 The first three columns come from
 [The dispatch of 2021](aetos-comparison.md#the-dispatch-of-2021). The written model makes 3.0%
-more than the published run, and 2.0% more than the PyPSA dispatch. Two facts limit that
+more than the published run, and 2.0% more than the PyPSA dispatch. Three facts limit that
 comparison:
+
+- **The run holds no reserve.** `ReserveMarginTagFuel` holds no row in it, as the paragraph
+  above states, so no constraint of the solve keeps a reserve. The published run and the Sienna
+  run both keep one.
 
 - **The solve builds.** It adds 200.6 GW of generator capacity in 2021. The AETOS input bounds
   investment with 78,400 rows of `TotalAnnualMaxCapacityInvestment`, and the model of that solve

@@ -21,6 +21,7 @@ only a later value that states a different number.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Sequence
 
 from interop.core.pipeline import State
@@ -60,6 +61,14 @@ _SUMMED_PARAMETERS: frozenset[str] = frozenset(
     {FlowParameter.INPUT_ACTIVITY_RATIO, FlowParameter.OUTPUT_ACTIVITY_RATIO}
 )
 _ABSENT_WARNING = "%s: %d value(s) reach no row of the written model: %s. Each one: %s"
+_UNWRITABLE_NOTE = (
+    "the value of {parameter} comes to {value}, which is no finite number, and GNU MathProg "
+    "reads no such number in a datafile, so the written model holds no row for this key"
+)
+_UNWRITABLE_WARNING = (
+    "%s: %d value(s) of the group come to no finite number, so the written model holds no row "
+    "for each: %s"
+)
 _REPEATED_WARNING = (
     "%s: %d value(s) state another number for a key of a parameter that a value of the group "
     "already states, so the written model keeps the first of each: %s"
@@ -70,12 +79,38 @@ def set_value_tables(
     state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
-    for parameter in _list_parameters(sources.values):
-        stated = [value for value in sources.values if _is_stated(value, parameter)]
+    written = _drop_unwritable(sources.values, recorder)
+    for parameter in _list_parameters(written):
+        stated = [value for value in written if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
         append_parameter_rows(state, parameter, _list_rows(single, years))
         _record_values(stated, recorder)
     _report_absent(sources, recorder)
+
+
+def _drop_unwritable(
+    values: Sequence[WrittenValue], recorder: ScopedRecorder
+) -> list[WrittenValue]:
+    """Each value that states a finite number, which is every value a datafile can hold.
+
+    A Sienna field can state a number whose own units reach the written model as a number that
+    no datafile holds, so the leg leaves that one value out and keeps every other value of its
+    component.
+    """
+    unwritable = [value for value in values if not math.isfinite(value.value)]
+    for value in unwritable:
+        note = _UNWRITABLE_NOTE.format(parameter=value.parameter, value=value.value)
+        recorder.append(build_not_mapped([value.source], note))
+    _warn_unwritable(unwritable)
+    return [value for value in values if math.isfinite(value.value)]
+
+
+def _warn_unwritable(unwritable: Sequence[WrittenValue]) -> None:
+    """One warning naming a few of the values, where the list holds any."""
+    if not unwritable:
+        return
+    names = [f"{value.parameter} {_build_name(value)}" for value in unwritable]
+    log.warning(_UNWRITABLE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _list_parameters(values: Sequence[WrittenValue]) -> list[str]:
@@ -155,7 +190,7 @@ def _record_values(stated: Sequence[WrittenValue], recorder: ScopedRecorder) -> 
         destination = build_osemosys_parameter(
             value.parameter, _build_name(value), value.value, value.unit
         )
-        recorder.append(build_derived([value.source], [destination], value.derivation))
+        recorder.append(build_derived(value.sources, [destination], value.derivation))
 
 
 def _build_name(value: WrittenValue) -> str:

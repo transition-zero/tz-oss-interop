@@ -29,6 +29,8 @@ from interop.core.extensions import RepresentativePeriodExtension
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import ALL_COMPONENTS, HOURS_PER_YEAR
 from interop.plugins.shared.osemosys_canonical.constants import DAY_TYPE, SEASON, TIMESLICE, YEAR
+from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
+from interop.plugins.shared.osemosys_sienna_constants import DAYS_IN_DAY_TYPE
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     MEMBER_NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
@@ -166,6 +168,14 @@ _DISAGREEING_DAYS_WARNING = (
 _DISAGREEING_DAYS_NOTE = (
     "another representative period of the same season and day type states {kept} days in the "
     "day type, so the leg leaves this value out"
+)
+_UNUSABLE_DAYS_WARNING = (
+    "%s: %d representative period record(s) state a day count that is no count of days, so "
+    "the written model takes the default of DaysInDayType for each: %s"
+)
+_UNUSABLE_DAYS_NOTE = (
+    "{days} is no count of days, so the leg writes no DaysInDayType row for this season and "
+    "day type, and the written model takes the default of {default}"
 )
 
 
@@ -328,7 +338,8 @@ def _report_broken_years(years: Sequence[int], recorder: ScopedRecorder) -> None
     broken = [year for year in sorted(held) if year > min(held) and year - 1 not in held]
     for year in broken:
         note = _BROKEN_YEAR_NOTE.format(missing=year - 1)
-        recorder.append(build_defaulted([build_osemosys_member(YEAR, str(year))], note))
+        destination = build_osemosys_member(YEAR, str(year))
+        recorder.append(build_not_mapped([], note, [destination]))
     _warn_about_years(broken)
 
 
@@ -631,6 +642,7 @@ def _list_period_timeslices(record: RepresentativePeriodExtension) -> list[Times
 def _list_day_type_days(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> tuple[DayTypeDays, ...]:
+    _report_unusable_days(records, recorder)
     kept: dict[tuple[str, str], DayTypeDays] = {}
     disagreeing = []
     for record in records:
@@ -649,6 +661,48 @@ def _list_day_type_days(
             name_a_few(sorted(disagreeing)),
         )
     return tuple(kept.values())
+
+
+def _report_unusable_days(
+    records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
+) -> None:
+    """Say so where a record states a day count that the leg cannot write.
+
+    `S11_and_S12_StorageLevelDayTypeStart` reads `DaysInDayType`, and the written model takes
+    the default of the parameter where the leg writes no row, so a count that the leg cannot
+    use changes the level of a storage with no word in the audit trail.
+    """
+    faulted = [record for record in records if _is_day_count_unusable(record)]
+    for record in faulted:
+        _record_unusable_days(record, recorder)
+    if faulted:
+        names = sorted(record.name for record in faulted)
+        log.warning(
+            _UNUSABLE_DAYS_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
+        )
+
+
+def _is_day_count_unusable(record: RepresentativePeriodExtension) -> bool:
+    """Whether the record states a day count that the leg cannot write.
+
+    A record that states no season or no day type reaches no `DaysInDayType` row either way,
+    and `report_calendar_faults` names that record, so its count is no fault of its own.
+    """
+    days = record.days_in_day_type
+    if record.season is None or record.day_type is None or days is None:
+        return False
+    return not math.isfinite(days) or days <= 0
+
+
+def _record_unusable_days(record: RepresentativePeriodExtension, recorder: ScopedRecorder) -> None:
+    source = build_sienna_source(_RECORD_KIND, record.name, _DAYS_FIELD, record.days_in_day_type)
+    note = _UNUSABLE_DAYS_NOTE.format(days=record.days_in_day_type, default=_read_days_default())
+    recorder.append(build_not_mapped([source], note))
+
+
+def _read_days_default() -> float | None:
+    """The default that the written model takes where it holds no `DaysInDayType` row."""
+    return load_canonical_schema().parameters[DAYS_IN_DAY_TYPE].default
 
 
 def _find_record_days(record: RepresentativePeriodExtension) -> DayTypeDays | None:

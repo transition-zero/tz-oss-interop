@@ -623,6 +623,36 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log contains "state a season or a day type that is no whole number"
     And the file "decisions.md" contains "reads 01 and 1 as one member"
 
+  Scenario: a record whose season holds more digits than GNU MathProg reads is reported
+    `S9_and_S10_StorageLevelSeasonStart` reads season ls-1, so the leg reads each season as a
+    number, and a count of more than nine digits is no number that the leg reads.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1234567890"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a season or a day type that is no whole number"
+    And the file "decisions.md" contains "1234567890"
+
+  Scenario: a day count that is no count of days is reported
+    `S11_and_S12_StorageLevelDayTypeStart` reads DaysInDayType, and the written model takes
+    the default of 7 where it holds no row, so a count that the leg cannot write changes the
+    level of a storage.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 8760
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative_period extension record "A" with "days_in_day_type" set to 0
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a day count that is no count of days"
+    And the file "decisions.md" contains "0 is no count of days"
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
+
   Scenario: a YEAR set that leaves a gap is reported where the system holds a storage
     `S5_and_S6_StorageLevelYearStart` reads year y-1 for every year above the lowest, so a
     YEAR set that holds 2030 and 2035 puts the level of a storage outside its own domain.
