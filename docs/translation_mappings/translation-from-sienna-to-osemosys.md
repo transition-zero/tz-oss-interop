@@ -275,7 +275,7 @@ The PyPSA side solves the same steps of the same Sienna system, and it multiplie
 same number. The demand of the written model and the demand of the PyPSA network agree to the first
 decimal place in each of the three models, so the two sides state the same problem.
 
-Three rules below stop a solve, or make it answer a different question. This section says what each
+Four rules below stop a solve, or make it answer a different question. This section says what each
 one is and what the test does about it.
 
 ### OSeMOSYS holds capacity as a decision variable
@@ -309,6 +309,44 @@ Each test adds one technology for each fuel that holds a demand, at a variable c
 each MWh. The solve then reports the energy that the fleet cannot supply. That technology stands
 where the load shedding generator of a PyPSA network stands.
 
+### A line between two regions reaches no row
+
+Each Sienna bus becomes one OSeMOSYS region, and the line group writes no technology for a branch
+whose two buses balance in two regions. "The lines" below states that rule. The written model
+therefore moves nothing between two regions, and each region must meet its own demand from its own
+fleet.
+
+The project keeps that rule, and this is a decision and not a limit of the code. OSeMOSYS states a
+route between two regions as `TradeRoute`, a flag that opens the route, and the trade group already
+writes it from a `conversion` record. What OSeMOSYS v1.0.1 states no parameter for is the rating of
+a route and its loss. `Trade` is a free variable that no parameter bounds, and no term of `EBa10` or
+`EBa11` takes a share off the flow. The canonical schema does hold the two values, as
+`residual_transport_capacity` and `line_loss`, but both carry the origin `tz-osemosys v0.4.1`, so a
+model that states them runs on a tz-osemosys model file and not on a stock one. To write the route
+alone, on the parameter set that the sink writes by default, would give every line an unlimited and
+lossless wire. A model that moves a line of a stated rating as an unlimited wire reads as a working
+answer and is not one. Leaving the line out is the smaller fault, because the documentation names
+it and a reader can see it.
+
+The three solves measure what the rule costs. The table says what the regions of each written
+model do, over the year that the cut makes.
+
+| Model | Regions | What the regions do | Unserved energy |
+| --- | --- | --- | --- |
+| SEM | 3 | Each region meets its own demand, and the `SEM` region spills 0.3 TWh. | 0.0 GWh |
+| CAISO | 6 | `External` makes 14.3 TWh against no demand and spills 12.5 TWh of it, while `CIPB` falls 2.2 TWh short and `CISC` 2.3 TWh. | 4,484.0 GWh |
+| AEMO | 12 | Each region meets its own demand, and `SNW` falls 0.3 TWh short. | 292.3 GWh |
+
+The PyPSA dispatch of the same system, over the same hours, moves 344.4 GWh over the 8 links of
+SEM, 2,280.6 GWh over the 9 links of CAISO and 2,121.0 GWh over the 16 links of AEMO. Spilling
+costs nothing, because `EBa11_EnergyBalanceEachTS5` is an inequality, so a region can make more
+electricity than it uses and nothing charges it for the surplus.
+
+So the whole of the unserved energy of CAISO comes from this rule, and so does most of its extra
+production. Neither SEM nor AEMO holds a region with a large surplus that it cannot move, which is
+why the production of both comes within 0.4% of the PyPSA dispatch. The shortfall of AEMO sits in
+one region, `SNW`, which the AEMO page states.
+
 ### What the solve gives
 
 Each row is one dispatch of a written model, beside a PyPSA dispatch of the same Sienna system over
@@ -326,13 +364,14 @@ Five facts explain the table:
   technology must cover the loss of its discharge, so its capacity is above the rating of its
   storage. "How faithful the written model is" of each case study page states that rule.
 - **The generators agree with PyPSA.** The production of the generators comes within 0.4% for SEM
-  and AEMO, and CAISO is 3.7% high.
+  and AEMO. CAISO is 3.7% high because its regions cannot trade, which the section above measures.
 - **The storages charge and discharge.** The energy that each model's storages take in, times the
   round trip efficiency of its fleet, gives the energy that they put out. That balance is the
   measurement that says the level equations run.
 - **The storages run more than they run in PyPSA.** CAISO runs its storages 64.2% more and AEMO
-  24.9% more. The written model holds no reserve and no minimum output, so a storage there is free
-  to take every spread that the demand profile offers.
+  24.9% more. For CAISO the cause is the region rule above: a region that cannot import leans on
+  its own storage instead. For SEM and AEMO the most likely cause is the cut, which "What this
+  test does not cover" below states. We did not isolate that cause with a run of its own.
 - **The test measures no emission.** Neither side states an emission rate for these three models, so
   both report 0 t.
 
@@ -348,10 +387,25 @@ and the same PyPSA dispatch:
 ### What this test does not cover
 
 - **A year.** Each test covers one week, which it treats as the whole year. Each kept date stands
-  for 52.1 real dates, and a storage of the cut model cycles one time for each real date.
+  for 52.1 real dates in SEM and CAISO, and for 91.2 in AEMO, and a storage of the cut model cycles
+  one time for each real date. So a storage of the written model must almost balance inside each
+  kept date, while the PyPSA dispatch holds 168 or 192 real hours in a row and can carry energy
+  from one date to the next. The daily discharge of the PyPSA fleet of SEM runs from 1.3 GWh to 4.2
+  GWh over the week, so PyPSA does not cycle every date alike. This is the most likely cause of the
+  8.3% of SEM and the 24.9% of AEMO, which is 0.07 TWh and 0.5 TWh.
 - **A reserve.** Neither side holds back capacity for a reserve.
 - **A storage that ends where it starts.** OSeMOSYS asks no storage to hold the level at the end of
-  the year that it held at the start, so a written model can empty a storage over its horizon.
+  the year that it held at the start, so a written model empties a storage over its horizon. The
+  three solves drain almost the whole opening level: SEM holds 29.0 MWh of its 4,000.0 MWh at the
+  end of the year, CAISO 97.7 MWh of its 1,000.0 MWh, and AEMO 1.4 MWh of its 334.0 MWh. The PyPSA
+  dispatch runs all 29 storages of SEM, 223 of the 245 of CAISO and 52 of the 189 of AEMO as
+  cyclic. The energy is small beside the throughput of either
+  fleet.
+- **The same storage fleet on both sides.** The two legs do not always give one system the same
+  storages. The AEMO system holds 134 `EnergyReservoirStorage` and 55 `HydroTurbine`. The written
+  model holds the 134, and the PyPSA network holds all 189, so the PyPSA fleet states 11,526.4 MWh
+  of energy against 7,483.1 MWh. The 55 turbines put out 0.0 GWh in the solved PyPSA network, so
+  the production of the two fleets is still a fair comparison and the energy is not.
 
 ## From a Sienna system
 
@@ -1337,7 +1391,7 @@ ones that a later component group reads.
 | The `operating_modes` of a `controllable_line` record | The Sienna system holds each mode of the line that puts out electricity and takes none in as a generator of its own, so writing those modes on the line would count each one twice. "The other operating modes of the line record reach no table" above states it. |
 | The `carrier`, the `is_conversion`, the `p_nom_extendable`, the `p_min_pu` and the three `has_time_varying_` fields of a `controllable_line` record | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for; each other field is a PyPSA field of the round trip. The leg reads `p_nom_extendable` of a `generator` record alone, which states that a model may build a producer of a fuel that is not electricity, and it bounds and prices no new capacity of a line. |
 | The `overnight_cost_per_mw`, the `fom_charge_per_mw_year`, the `technical_life_years`, the `e_sum_min`, the `e_sum_max`, the `capacity_factor_min` and the growth fields of a `controllable_line` record | A line record states every field that a generator record states, and this part reads none of them. The generator group already writes each one of a generator, so a later rung can write them for a line from the same fields: about 60 lines in this leg. |
-| A Sienna line whose two buses balance in two regions | OSeMOSYS holds a flow between two regions as a trade route and not as a technology, and the trade group reads a route from a `conversion` record of the sidecar alone. A system that a tz-oss-interop OSeMOSYS run wrote states no such line, because a transport technology of OSeMOSYS runs in one region. A system from PyPSA or from PLEXOS states one for each of its lines, because neither a PyPSA bus name nor a PLEXOS node name holds a region. A later rung can hand each line that the region rule drops to the trade group: about 40 lines in this leg. |
+| A Sienna line whose two buses balance in two regions | OSeMOSYS holds a flow between two regions as a trade route and not as a technology, and the trade group reads a route from a `conversion` record of the sidecar alone. A system that a tz-oss-interop OSeMOSYS run wrote states no such line, because a transport technology of OSeMOSYS runs in one region. A system from PyPSA or from PLEXOS states one for each of its lines, because neither a PyPSA bus name nor a PLEXOS node name holds a region. The project leaves such a line out and does not write it as a trade route, because OSeMOSYS v1.0.1 bounds a trade route by no rating and takes no loss off it. ["A line between two regions reaches no row"](#a-line-between-two-regions-reaches-no-row) states that decision and measures what it costs. |
 | The `input_fuel` and the `output_fuel` of a `conversion` record of a trade route | The fuel of the route comes from the name of each bus, under the rule that the bus group states, so the two fields state the same fuel again. |
 | The `carrier`, the `marginal_cost`, the `p_nom_extendable`, the `bus2`, the `efficiency2`, the `bus3`, the `efficiency3` and the `emission_rates_t_per_mwh` of a `conversion` record of a trade route | OSeMOSYS prices no trade route, states no third and fourth end of one, and charges no emission against one. A route that states any of them states a value that OSeMOSYS has no trade parameter for. |
 | The `unit_size_mw`, the `technical_life_years`, the `fom_charge_per_mw_year`, the `retirement_year`, the `p_nom_max`, the `p_nom_min`, the `build_year`, the growth rate fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `production_share_min`, the `production_share_max` and the `operating_modes` of a `conversion` record of a trade route | OSeMOSYS states no trade parameter for any of them. A route has no mode, no unit and no production share, and the trade parameters hold no fixed cost and no horizon limit. |
