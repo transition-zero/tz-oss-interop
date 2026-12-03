@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 from collections.abc import Sequence
 
 from interop.core.pipeline import State
@@ -29,6 +30,7 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.osemosys_canonical.constants import YEAR, FlowParameter
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    CAPACITY_TO_ACTIVITY,
     NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
@@ -62,13 +64,17 @@ _SUMMED_PARAMETERS: frozenset[str] = frozenset(
 )
 _ABSENT_WARNING = "%s: %d value(s) reach no row of the written model: %s. Each one: %s"
 _UNWRITABLE_NOTE = (
-    "the value of {parameter} comes to {value}, which is no finite number, and GNU MathProg "
-    "reads no such number in a datafile, so the written model holds no row for this key"
+    "the value of {parameter} comes to {value}, and a value above {largest} overflows the "
+    "model file, which multiplies a capacity by the 8760 of CapacityToActivityUnit, so the "
+    "written model holds no row for this key"
 )
 _UNWRITABLE_WARNING = (
-    "%s: %d value(s) of the group come to no finite number, so the written model holds no row "
-    "for each: %s"
+    "%s: %d value(s) of the group come to a number that the written model cannot hold, so it "
+    "holds no row for each: %s"
 )
+# The largest value that the written model holds. `CAa4_Constraint_Capacity` multiplies a
+# capacity by `CapacityToActivityUnit`, so a product above the largest double stops the model.
+_LARGEST_VALUE = sys.float_info.max / CAPACITY_TO_ACTIVITY
 _REPEATED_WARNING = (
     "%s: %d value(s) state another number for a key of a parameter that a value of the group "
     "already states, so the written model keeps the first of each: %s"
@@ -80,7 +86,7 @@ def set_value_tables(
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
     _report_unwritable(sources.values, recorder)
-    written = [value for value in sources.values if math.isfinite(value.value)]
+    written = [value for value in sources.values if _is_writable(value)]
     for parameter in _list_parameters(written):
         stated = [value for value in written if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
@@ -96,11 +102,18 @@ def _report_unwritable(values: Sequence[WrittenValue], recorder: ScopedRecorder)
     no datafile holds, so the leg leaves that one value out and keeps every other value of its
     component.
     """
-    unwritable = [value for value in values if not math.isfinite(value.value)]
+    unwritable = [value for value in values if not _is_writable(value)]
     for value in unwritable:
-        note = _UNWRITABLE_NOTE.format(parameter=value.parameter, value=value.value)
+        note = _UNWRITABLE_NOTE.format(
+            parameter=value.parameter, value=value.value, largest=_LARGEST_VALUE
+        )
         recorder.append(build_not_mapped(value.sources, note))
     _warn_unwritable(unwritable)
+
+
+def _is_writable(value: WrittenValue) -> bool:
+    """Whether the written model holds this number, which the model file must still multiply."""
+    return math.isfinite(value.value) and abs(value.value) <= _LARGEST_VALUE
 
 
 def _warn_unwritable(unwritable: Sequence[WrittenValue]) -> None:

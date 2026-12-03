@@ -467,6 +467,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log does not contain "state no season or no day type"
     And the file "decisions.md" contains "the leg wrote the season, the day type and the daily time bracket"
     And the file "decisions.md" does not contain "representative_period.W.season"
+    And the file "decisions.md" contains "`sienna.representative_period.W.weight` = 2190.0 | `osemosys.DaySplit.1`"
 
   Scenario: two records of one slot share one storage rate
     `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one season, day type and
@@ -689,6 +690,20 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the log contains "state more than one day type between them and no day count"
     And the file "decisions.md" contains "the representative period states no days_in_day_type"
+
+  Scenario: two seasons that one double holds are reported
+    GNU MathProg reads a member of SEASON as a double, so two whole numbers that one double
+    holds are one member of the set and the model does not generate.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "9007199254740992"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "9007199254740993"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "another record already states as the same number"
 
   Scenario: a YEAR set that leaves a gap is reported where the system holds a storage
     `S5_and_S6_StorageLevelYearStart` reads year y-1 for every year above the lowest, so a
