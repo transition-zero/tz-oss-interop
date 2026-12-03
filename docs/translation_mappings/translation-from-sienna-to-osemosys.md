@@ -267,10 +267,12 @@ tables:
 - `DaySplit` becomes 24 hours divided by the brackets of one kept date, divided by 8,760, because
   a kept date holds 24 real hours.
 
-The last two rules keep the storage of the cut model honest. OSeMOSYS reads `YearSplit` for the
-level of a storage at the start of a season and `DaySplit` times `DaysInDayType` for its level at
-the start of a day type, so the two must agree. A day type of one day would let a storage cycle one
-time for each kept date and not one time for each real date.
+The last two rules keep the storage of the cut model honest. `DaySplit` is the rule that acts
+here: `SC1` to `SC4` bound the level of a storage inside a date through it, so a `DaySplit` of the
+cut hour would let a storage cycle one time for each kept date and not one time for each real
+date. `DaysInDayType` enters no constraint of these models, because each one holds one day type
+and `S11_and_S12_StorageLevelDayTypeStart` reads it only above the lowest day type. The rule keeps
+the two weights of OSeMOSYS in step for a model that holds more than one day type.
 
 The PyPSA side solves the same steps of the same Sienna system, and it multiplies each result by the
 same number. The demand of the written model and the demand of the PyPSA network agree to the first
@@ -290,7 +292,7 @@ The leg writes `ResidualCapacity` from the rating of each component, and it writ
 and year, equal to the `ResidualCapacity` of that technology, so that the solve holds the fleet of
 the source model.
 
-### A model with no season holds no storage constraint
+### A model with no season carries no storage level
 
 `S9_and_S10_StorageLevelSeasonStart` and every constraint above it, and all six of `SC1` to `SC6`,
 take `SEASON` as an index, and most take `DAYTYPE` and `DAILYTIMEBRACKET` too. A model whose three
@@ -395,11 +397,12 @@ and the same PyPSA dispatch:
 
 ### What this test does not cover
 
-- **A year.** Each test covers one week, which it treats as the whole year. Each kept date stands
-  for 52.1 real dates in SEM and CAISO, and for 91.2 in AEMO, and a storage of the cut model cycles
-  one time for each real date. So a storage of the written model must almost balance inside each
-  kept date, while the PyPSA dispatch holds 168 or 192 real hours in a row and can carry energy
-  from one date to the next. The daily discharge of the PyPSA fleet of SEM runs from 1.3 GWh to 4.2
+- **A year.** Each test covers one week or less, which it treats as the whole year. The SEM test
+  and the CAISO test keep 168 hours and the AEMO test keeps 96. Each kept date stands for 52.1
+  real dates in SEM and CAISO, and for 91.2 in AEMO, and a storage of the cut model cycles one
+  time for each real date. So a storage of the written model must almost balance inside each kept
+  date, while the PyPSA dispatch holds the same hours in a row and can carry energy from one date
+  to the next. The daily discharge of the PyPSA fleet of SEM runs from 1.3 GWh to 4.2
   GWh over the week, so PyPSA does not cycle every date alike. This is the most likely cause of the
   8.3% of SEM and the 24.9% of AEMO, which is 0.07 TWh and 0.5 TWh.
 - **A reserve.** Neither side holds back capacity for a reserve.
@@ -552,18 +555,28 @@ level at the start of each bracket of a day, so a bracket that is one step bound
 step. A member of `SEASON` and of `DAYTYPE` must be a number, because the model file writes
 `ls-1` and `ls+1` and takes the lowest day type, and each member above is a number. A record of
 the sidecar can state a member that is no number, and the leg writes it as the record states it
-and reports it: one `NOT_MAPPED` event for each record, and one warning that names a few of them.
+and reports it: one event against the member that it writes, and one warning that names a few of
+them. The event is a `VALUE_DERIVED` and not a `NOT_MAPPED`, because the member does reach the
+written model.
 
-`DaySplit` takes the `YearSplit` of a timeslice because OSeMOSYS reads `YearSplit` for the
-level at the start of a season and `DaySplit` times `DaysInDayType` for the level at the start
-of a day type, so the two must agree. A daily time bracket of a record calendar is one hour of
-the year, so the two agree there only where the weight of the record equals the days of its day
-type. The leg writes both as the record states them and reports a record where they disagree, in
-the same way.
+`DaySplit` takes the `YearSplit` of a timeslice because an invented season is one date of one
+week. OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
+`DaysInDayType` for the level at the start of a day type, and a season repeats over the weeks
+that it holds, so `YearSplit` is `DaySplit` times `DaysInDayType` times the weeks of the season.
+An invented season holds one day of one week, so `DaysInDayType` is 1 and `DaySplit` is the
+`YearSplit` of the timeslice.
+
+A record states its own season, and the leg reports two faults of such a calendar that stop a
+model that holds a storage. A member of `SEASON` or of `DAYTYPE` that is no number is the first,
+and a season or a day type that the set holds no member one below is the second, because
+`S9_and_S10_StorageLevelSeasonStart` reads season `ls-1`. The leg also reports two records that
+state one season, one day type and one daily time bracket between them, because
+`SC5_MaxChargeConstraint` bounds the sum over every timeslice of one such slot and the two then
+share one rate.
 
 **A system that holds no storage keeps the smaller calendar.** The three sets index every
-storage equation, and each one multiplies the rows of the written model, so a model that holds
-no storage gains nothing from them. There `DaySplit`, `DaysInDayType`, `Conversionls`,
+storage equation that carries a level through the year, and each one multiplies the rows of the
+written model, so a model that holds no storage gains nothing from them. There `DaySplit`, `DaysInDayType`, `Conversionls`,
 `Conversionld` and `Conversionlh` each get no row and the `SEASON`, `DAYTYPE` and
 `DAILYTIMEBRACKET` sets each get no member.
 

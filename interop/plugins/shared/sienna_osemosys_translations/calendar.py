@@ -26,13 +26,14 @@ from typing import NamedTuple
 from interop.core.extensions import RepresentativePeriodExtension
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import ALL_COMPONENTS, HOURS_PER_YEAR
-from interop.plugins.shared.osemosys_canonical.constants import TIMESLICE
+from interop.plugins.shared.osemosys_canonical.constants import DAY_TYPE, SEASON, TIMESLICE
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     MEMBER_NAME_SEPARATOR,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_defaulted,
+    build_derived,
     build_not_mapped,
     build_osemosys_member,
     build_sienna_source,
@@ -50,6 +51,7 @@ _TIMESTAMP_FIELD = "first_timestamp"
 _DAYS_FIELD = "days_in_day_type"
 _SEASON_FIELD = "season"
 _DAY_TYPE_FIELD = "day_type"
+_MEMBER_SETS = {_SEASON_FIELD: SEASON, _DAY_TYPE_FIELD: DAY_TYPE}
 
 _UNUSABLE_REASON = (
     "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
@@ -109,14 +111,23 @@ _UNREADABLE_MEMBER_WARNING = (
     "%s: %d representative period record(s) state a season or a day type that is no number, so "
     "a written model that holds a storage does not generate: %s"
 )
-_DISAGREEING_WEIGHT_NOTE = (
-    "the representative period occurs {weight} time(s) in the year and its day type holds "
-    "{days} day(s), and a daily time bracket of this leg is one hour of the year, so the "
-    "storage equations weigh this timeslice two ways"
+_BROKEN_SEQUENCE_NOTE = (
+    "the {field} of the representative period is {value}, and the set holds no {field} "
+    "{missing}, which the OSeMOSYS model file reads to carry the level of a storage, so a "
+    "model that holds a storage and this member does not generate"
 )
-_DISAGREEING_WEIGHT_WARNING = (
-    "%s: %d representative period record(s) state a weight that their days_in_day_type does "
-    "not match, so the storage equations of the written model weigh them two ways: %s"
+_BROKEN_SEQUENCE_WARNING = (
+    "%s: %d representative period record(s) state a season or a day type that the set does not "
+    "hold the one below, so a written model that holds a storage does not generate: %s"
+)
+_SHARED_SLOT_NOTE = (
+    "another representative period already states the season, the day type and the daily time "
+    "bracket of this one, and the storage equations bound every timeslice of one of those "
+    "together, so the two share one charge rate and one discharge rate"
+)
+_SHARED_SLOT_WARNING = (
+    "%s: %d representative period record(s) state a season, a day type and a daily time "
+    "bracket that another record already states, so each pair shares one storage rate: %s"
 )
 _DISAGREEING_DAYS_WARNING = (
     "%s: %d representative period record(s) state a day count that another record of their "
@@ -187,6 +198,11 @@ class Calendar(NamedTuple):
     day_type_days: tuple[DayTypeDays, ...]
     bracket: BracketLength = HOUR_BRACKET
 
+    @property
+    def is_invented(self) -> bool:
+        """Whether no representative period states this calendar, so the leg invented it."""
+        return all(timeslice.record is None for timeslice in self.timeslices)
+
 
 def build_calendar(
     usable: list[RepresentativePeriodExtension],
@@ -206,7 +222,8 @@ def build_calendar(
     _report_part_year_calendar(timeslices, recorder)
     days = _list_day_type_days(usable, recorder)
     _report_unreadable_members(usable, recorder)
-    _report_disagreeing_weights(usable, days, recorder)
+    _report_broken_sequence(usable, recorder)
+    _report_shared_slots(usable, timeslices, recorder)
     return Calendar(timeslices, days)
 
 
@@ -221,9 +238,23 @@ def _report_unreadable_members(
     faulted = [(record, _find_unreadable_field(record)) for record in usable]
     unreadable = [(record, field) for record, field in faulted if field is not None]
     for record, field in unreadable:
-        note = _UNREADABLE_MEMBER_NOTE.format(field=field, value=getattr(record, str(field)))
-        recorder.append(build_not_mapped([_build_record_source(record, str(field))], note))
+        value = getattr(record, str(field))
+        note = _UNREADABLE_MEMBER_NOTE.format(field=field, value=value)
+        _record_member_fault(record, str(field), value, note, recorder)
     _warn_about_records([record for record, _ in unreadable], _UNREADABLE_MEMBER_WARNING)
+
+
+def _record_member_fault(
+    record: RepresentativePeriodExtension,
+    field: str,
+    value: object,
+    note: str,
+    recorder: ScopedRecorder,
+) -> None:
+    """One event against the member that the leg writes, which the record states as it is."""
+    source = _build_record_source(record, field)
+    destination = build_osemosys_member(_MEMBER_SETS[field], str(value))
+    recorder.append(build_derived([source], [destination], note))
 
 
 def _find_unreadable_field(record: RepresentativePeriodExtension) -> str | None:
@@ -246,32 +277,79 @@ def _is_number(member: str | None) -> bool:
     return True
 
 
-def _report_disagreeing_weights(
+def _report_broken_sequence(
+    usable: list[RepresentativePeriodExtension], recorder: ScopedRecorder
+) -> None:
+    """Say so where a season or a day type has no member one below it.
+
+    `S9_and_S10_StorageLevelSeasonStart` reads season `ls-1` for every season above the lowest,
+    and `S11_and_S12_StorageLevelDayTypeStart` reads day type `ld-1`, so GNU MathProg refuses a
+    set whose members leave a gap.
+    """
+    faulted = [
+        (record, field, missing)
+        for record in usable
+        for field, missing in _list_gaps(record, usable)
+    ]
+    for record, field, missing in faulted:
+        value = getattr(record, field)
+        note = _BROKEN_SEQUENCE_NOTE.format(field=field, value=value, missing=f"{missing:g}")
+        _record_member_fault(record, field, value, note, recorder)
+    _warn_about_records([record for record, _, _ in faulted], _BROKEN_SEQUENCE_WARNING)
+
+
+def _list_gaps(
+    record: RepresentativePeriodExtension, usable: list[RepresentativePeriodExtension]
+) -> list[tuple[str, float]]:
+    """The field and the missing member one below it, for each set that leaves a gap here."""
+    return [
+        (field, _read_number(getattr(record, field)) - 1)
+        for field in (_SEASON_FIELD, _DAY_TYPE_FIELD)
+        if _is_member_missing(field, getattr(record, field), usable)
+    ]
+
+
+def _is_member_missing(
+    field: str, member: str | None, usable: list[RepresentativePeriodExtension]
+) -> bool:
+    """Whether the set holds the member one below this one, which it must above its lowest."""
+    held = {
+        _read_number(getattr(other, field)) for other in usable if _is_number(getattr(other, field))
+    }
+    if not _is_number(member) or not held:
+        return False
+    number = _read_number(member)
+    return number > min(held) and number - 1 not in held
+
+
+def _read_number(member: str | None) -> float:
+    """The member as the number that the model file reads it as."""
+    return float(member) if member is not None else 0.0
+
+
+def _report_shared_slots(
     usable: list[RepresentativePeriodExtension],
-    days: tuple[DayTypeDays, ...],
+    timeslices: tuple[Timeslice, ...],
     recorder: ScopedRecorder,
 ) -> None:
-    """Say so where the weight of a record and the days of its day type do not agree.
+    """Say so where two timeslices share one season, day type and daily time bracket.
 
-    OSeMOSYS weighs the level of a storage by `YearSplit` at the start of a season and by
-    `DaySplit` times `DaysInDayType` at the start of a day type. One bracket of this leg is one
-    hour of the year, so the two agree only where the weight equals the days of the day type.
+    `SC5_MaxChargeConstraint` and `SC6_MaxDischargeConstraint` bound the sum over every
+    timeslice of one slot, so two timeslices of one slot share one rate between them.
     """
-    stated = {(day.season, day.day_type): day.days for day in days}
-    faulted = [
-        (record, stated[_build_day_key(record)])
-        for record in usable
-        if _build_day_key(record) in stated and stated[_build_day_key(record)] != record.weight
-    ]
-    for record, held in faulted:
-        note = _DISAGREEING_WEIGHT_NOTE.format(weight=f"{record.weight:g}", days=f"{held:g}")
-        recorder.append(build_not_mapped([_build_record_source(record, _DAYS_FIELD)], note))
-    _warn_about_records([record for record, _ in faulted], _DISAGREEING_WEIGHT_WARNING)
-
-
-def _build_day_key(record: RepresentativePeriodExtension) -> tuple[str, str]:
-    """The season and the day type of the record, as the day counts are keyed."""
-    return (str(record.season), str(record.day_type))
+    held: set[tuple[str | None, str | None, str | None]] = set()
+    shared = set()
+    for timeslice in timeslices:
+        slot = (timeslice.season, timeslice.day_type, timeslice.bracket)
+        if slot in held:
+            shared.add(timeslice.record)
+        held.add(slot)
+    faulted = [record for record in usable if record.name in shared]
+    for record in faulted:
+        recorder.append(
+            build_not_mapped([_build_record_source(record, _SEASON_FIELD)], _SHARED_SLOT_NOTE)
+        )
+    _warn_about_records(faulted, _SHARED_SLOT_WARNING)
 
 
 def _build_record_source(record: RepresentativePeriodExtension, field: str) -> SourceField:

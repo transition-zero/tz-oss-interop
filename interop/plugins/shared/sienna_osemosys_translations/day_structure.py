@@ -13,20 +13,37 @@ the next.
 A system that states no series holds one timeslice and no snapshot, so it takes one season of
 one day whose brackets are its timeslices. The level equations then balance the storage over
 the whole year, which is the one span that such a calendar holds.
+
+`DaySplit` states one share for each daily time bracket, and this structure makes one bracket
+of each timeslice, so a calendar whose timeslices cover two shares of the year comes back
+unchanged. `map_calendar` reports the storage that such a calendar leaves with no season.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import date, datetime
 from typing import NamedTuple
 
+from interop.core.reporting import ScopedRecorder
+from interop.plugins.shared.constants import ALL_COMPONENTS
+from interop.plugins.shared.osemosys_canonical.constants import SEASON
 from interop.plugins.shared.sienna_osemosys_translations.calendar import (
     BracketLength,
     Calendar,
     DayTypeDays,
     Timeslice,
 )
+from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    SIENNA_TO_OSEMOSYS_PIPELINE,
+)
+from interop.plugins.shared.sienna_osemosys_translations.events import (
+    build_defaulted,
+    build_osemosys_member,
+)
+
+log = logging.getLogger(__name__)
 
 # A series states one kind of day and no other, so every date of it is the same day type.
 ONE_DAY_TYPE = "1"
@@ -37,6 +54,17 @@ _DAYS_IN_ONE_DATE = 1.0
 _BRACKET_NOTE = (
     "one timeslice covers one step of the calendar, so a daily time bracket covers the share "
     "of the year that its timeslice covers and no Sienna field states its length"
+)
+
+
+_NO_SEASON_NOTE = (
+    "the calendar of the system states no season, and OSeMOSYS indexes every level equation of "
+    "a storage by the season, so the written model carries no level for this storage and it "
+    "can put out energy that nothing put in"
+)
+_NO_SEASON_WARNING = (
+    "%s: the calendar states no season, so the written model holds no level equation for its "
+    "storage and the storage can put out energy that nothing put in"
 )
 
 
@@ -56,6 +84,8 @@ def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Cal
     """
     if not calendar.timeslices or _is_day_structure_held(calendar):
         return calendar
+    if not _is_share_shared(calendar.timeslices):
+        return calendar
     members = _list_day_members(calendar.timeslices, snapshots)
     timeslices = tuple(
         _build_dated_timeslice(timeslice, member)
@@ -64,9 +94,28 @@ def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Cal
     return Calendar(timeslices, _list_day_type_days(timeslices), _build_bracket(timeslices))
 
 
+def report_calendar_with_no_season(calendar: Calendar, recorder: ScopedRecorder) -> None:
+    """Say so where a system holds a storage and its calendar still states no season."""
+    if _is_day_structure_held(calendar):
+        return
+    destination = build_osemosys_member(SEASON, ALL_COMPONENTS)
+    recorder.append(build_defaulted([destination], _NO_SEASON_NOTE))
+    log.warning(_NO_SEASON_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE)
+
+
 def _is_day_structure_held(calendar: Calendar) -> bool:
     """Whether a timeslice already states a season, which a representative period gives it."""
     return any(timeslice.season is not None for timeslice in calendar.timeslices)
+
+
+def _is_share_shared(timeslices: Sequence[Timeslice]) -> bool:
+    """Whether every timeslice covers the same share of the year.
+
+    `DaySplit` states one share for each daily time bracket, and this structure makes one
+    bracket of each timeslice, so a calendar of two shares would state one of them wrongly.
+    """
+    shares = {timeslice.year_split for timeslice in timeslices}
+    return len(shares) == 1
 
 
 def _list_day_members(
