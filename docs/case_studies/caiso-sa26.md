@@ -600,16 +600,32 @@ those seasons, and each kept date stands for 52.1 real dates.
 | Energy that the storages take in | TWh | 23.5 | 13.7 | +70.8% |
 | Unserved energy | GWh | 4,484.0 | 0.0 | no reference |
 
-Two differences stand out:
+One rule explains all three differences: the written model moves nothing between two regions.
+Each of the 9 lines of this system joins two of its 6 buses, each bus is one OSeMOSYS region, and
+the line group leaves such a line out. [What reaches no row](#what-reaches-no-row) states the rule
+and
+["A line between two regions reaches no row"](../translation_mappings/translation-from-sienna-to-osemosys.md#a-line-between-two-regions-reaches-no-row)
+states why the project keeps it. The PyPSA dispatch moves 2,280.6 GWh over those 9 links in the
+same week. The written model moves none of it, so each region must meet its own demand:
 
+| Region | Electricity made | Demand | Spilled | Unserved |
+| --- | --- | --- | --- | --- |
+| CIPB | 56.8 TWh | 57.4 TWh | 0.0 TWh | 2.2 TWh |
+| CIPV | 73.9 TWh | 67.7 TWh | 0.3 TWh | 0.0 TWh |
+| CISC | 143.8 TWh | 131.2 TWh | 0.0 TWh | 2.3 TWh |
+| CISD | 25.5 TWh | 23.9 TWh | 0.0 TWh | 0.0 TWh |
+| External | 14.3 TWh | 0.0 TWh | 12.5 TWh | 0.0 TWh |
+| LFD | 43.8 TWh | 43.8 TWh | 0.0 TWh | 0.0 TWh |
+
+- **The whole of the 4,484.0 GWh of unserved energy sits in two regions.** `CIPB` and `CISC`
+  cannot import, and `External` makes 14.3 TWh against no demand of its own and spills 12.5 TWh of
+  it. Spilling costs nothing, so the model holds that electricity rather than moving it.
+- **The extra 3.7% of generation is the same fault.** A region that cannot import starts a plant
+  that the whole system does not need.
 - **The storages run 64.2% more than they run in PyPSA.** The storage fleet of this model is 18.1
-  GW of the 125.2 GW, the largest share of the four PLEXOS case studies. The written model holds no
-  reserve and no minimum output, so its storages take every spread that the demand profile offers.
-  They take in 23.5 TWh and put out 21.5 TWh, which is that energy times the round trip efficiency
-  of the fleet.
-- **The solve leaves 4,484.0 GWh of the 324.1 TWh unserved.** The fleet of this model does not
-  cover every hour of the week, and the test prices the shortfall on one technology for each fuel
-  that holds a demand.
+  GW of the 125.2 GW, the largest share of the four PLEXOS case studies, and a region that cannot
+  import leans on it. The storages take in 23.5 TWh and put out 21.5 TWh, which is that energy
+  times the round trip efficiency of the fleet.
 
 Before the leg wrote the day structure and the two rate parameters, the same cut gave a model of
 947,332 rows and 939,402 columns, whose storages supplied 155.3 TWh and took in nothing. The

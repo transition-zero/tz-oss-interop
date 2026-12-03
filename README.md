@@ -207,7 +207,10 @@ Four facts about a translation are known and measured:
   measures the result. The energy that the storages of each model take in, times the round trip
   efficiency of the fleet, gives the energy that they put out.
 - **A line between two regions reaches no OSeMOSYS row.** Each Sienna bus is one OSeMOSYS
-  region, so the written model holds no trade.
+  region, so the written model holds no trade. OSeMOSYS v1.0.1 bounds a trade route by no rating
+  and takes no loss off it, so the project leaves the line out rather than give it an unlimited
+  wire. In the CAISO solve that costs 4,484 GWh of unserved energy, while one region spills 12.5
+  TWh that it cannot move.
 - **The hydro of the AEMO model does not translate.** The model measures its reservoirs in
   water, and the translator reads energy.
 

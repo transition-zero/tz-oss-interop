@@ -404,13 +404,33 @@ real dates.
 The storages take in 2.7 TWh and put out 2.6 TWh, which is that energy times the round trip
 efficiency of the fleet. That balance says the storage level equations run.
 
+The two sides do not hold the same storage fleet. This system states 134 `EnergyReservoirStorage`
+and 55 `HydroTurbine`. The written model holds the 134, and the PyPSA network holds all 189, so the
+PyPSA fleet states 11,526.4 MWh of energy against 7,483.1 MWh. The 55 turbines put out 0.0 GWh in
+the solved PyPSA network, so the production of the two fleets is still a fair comparison.
+
+The storages run 24.9% more than they run in PyPSA, which is 0.5 TWh. The most likely cause is the
+cut. Each kept date stands for 91.2 real dates, so a storage of the written model must almost
+balance inside each date, while the PyPSA dispatch holds 192 real hours in a row and moves energy
+between dates. We did not isolate that cause with a run of its own. The written model also holds
+1.4 MWh of its opening 334.0 MWh at the end of the year, because OSeMOSYS asks no storage to end
+where it starts, while PyPSA runs 52 of the 189 storages of this system as cyclic.
+
 Before the leg wrote the day structure and the two rate parameters, the same cut gave a model of
 1,964,621 rows and 1,949,928 columns, whose storages supplied 39.1 TWh and took in nothing. The
 generators then supplied 20.2% less than the PyPSA dispatch.
 
-The run leaves energy unserved, because the hydro fleet of this model neither stores nor receives
-water. [What the number does not cover](#what-the-number-does-not-cover) states that limit. This
-model states no emission rate, so neither side reports an emission. We did this test on 2026-12-03.
+All 292.3 GWh of the unserved energy sits in the `SNW` region. It makes 50.6 TWh against a demand
+of 50.6 TWh, so it is short in some hours alone, and it cannot import. The written model moves
+nothing between two regions, because each of the 16 interconnectors joins two of the 12 buses and
+the line group leaves such a line out. [What reaches no row](#what-reaches-no-row) states that
+rule, and the PyPSA dispatch moves 2,121.0 GWh over those 16 links in the same four days. The hydro
+fleet of this model neither stores nor receives water, which leaves `SNW` less to call on.
+[What the number does not cover](#what-the-number-does-not-cover) states that limit. We did not
+measure which of the two causes is the larger. The other eleven regions each meet their own demand.
+
+This model states no emission rate, so neither side reports an emission. We did this test on
+2026-12-03.
 
 ### Read the written model again
 
