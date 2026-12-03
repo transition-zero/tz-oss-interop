@@ -194,3 +194,19 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
       | REGION | STORAGE | YEAR | VALUE |
       | R1     | PHS     | 2020 | 400   |
     And the file "decisions.md" contains "holds no highest level of it"
+
+  Scenario: each storage states the rate at which it can charge and discharge
+    `SC5_MaxChargeConstraint` bounds the charge of a storage by `StorageMaxChargeRate`, and
+    the default of that parameter is 0, so a model that states no rate stops every storage.
+    OSeMOSYS bounds an activity of a whole year there, so the rate is the fleet of the
+    technology times the `CapacityToActivityUnit` of the written model, which is 8760.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 0.6 output_max 0.8 efficiency_in 0.8 efficiency_out 0.5 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/StorageMaxChargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE  |
+      | R1     | PHS     | 420480 |
+    And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE   |
+      | R1     | PHS     | 1401600 |
+    And the file "decisions.md" contains "OSeMOSYS bounds the charge of a storage by an activity of a whole year"

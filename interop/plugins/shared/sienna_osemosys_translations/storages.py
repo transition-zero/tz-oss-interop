@@ -23,10 +23,12 @@ from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import (
     EXTENSIONS_PREFIX,
+    HOURS_PER_YEAR,
     UNIT_DOLLARS_PER_MWH,
     UNIT_HOURS,
     UNIT_MW,
     UNIT_MWH,
+    UNIT_MWH_PER_YEAR,
     UNIT_PER_UNIT,
     UNIT_YEARS,
     Framework,
@@ -126,6 +128,14 @@ _CHARGE_CAPACITY_DERIVATION = (
 _DISCHARGE_CAPACITY_DERIVATION = (
     "the share of its base power that the storage can send x that base power / efficiency.out"
 )
+_CHARGE_RATE_DERIVATION = (
+    "the fleet of the charging technology x the capacity_to_activity_unit of the written "
+    "model, because OSeMOSYS bounds the charge of a storage by an activity of a whole year"
+)
+_DISCHARGE_RATE_DERIVATION = (
+    "the fleet of the discharging technology x the capacity_to_activity_unit of the written "
+    "model, because OSeMOSYS bounds the discharge of a storage by an activity of a whole year"
+)
 _NO_INVESTMENT_DERIVATION = (
     "0, because the power limits of the Sienna storage bound its fleet, and new capacity of "
     "the technology would move more than those limits allow"
@@ -177,6 +187,16 @@ class StorageRow(NamedTuple):
         return self.hours * self.base_power_mw
 
     @property
+    def charge_capacity_mw(self) -> float:
+        """The fleet of the charging technology, whose activity is the energy it puts in."""
+        return self.input_limit * self.base_power_mw * self.efficiency_in
+
+    @property
+    def discharge_capacity_mw(self) -> float:
+        """The fleet of the discharging technology, whose activity is the energy it takes."""
+        return self.output_limit * self.base_power_mw / self.efficiency_out
+
+    @property
     def storage_keys(self) -> dict[str, str]:
         """The key columns of a parameter that OSeMOSYS keys by the storage alone."""
         return {REGION: self.region, STORAGE: self.name}
@@ -186,6 +206,12 @@ class StorageRow(NamedTuple):
         return build_sienna_source(
             self.sienna_type, self.name, stated.attribute, value=stated.value, unit=stated.unit
         )
+
+
+def is_storage_held(state: State) -> bool:
+    """Whether the system states a storage, which the written model needs a calendar for."""
+    staged = state.source_topology.get(SiennaTable.STORAGE)
+    return staged is not None and staged.limit(1).collect().height > 0
 
 
 def build_storage_sources(
@@ -323,6 +349,7 @@ def _list_charge_values(storage: StorageRow) -> Iterator[WrittenValue]:
         _CHARGE_RATIO_DERIVATION,
     )
     yield _build_charge_capacity_value(storage, technology)
+    yield _build_charge_rate_value(storage)
     yield _build_no_investment_value(storage, technology, stated)
 
 
@@ -331,10 +358,23 @@ def _build_charge_capacity_value(storage: StorageRow, technology: str) -> Writte
     return WrittenValue(
         SupplyParameter.RESIDUAL_CAPACITY,
         {REGION: storage.region, TECHNOLOGY: technology},
-        storage.input_limit * storage.base_power_mw * storage.efficiency_in,
+        storage.charge_capacity_mw,
         UNIT_MW,
         storage.build_source(stated),
         _CHARGE_CAPACITY_DERIVATION,
+    )
+
+
+def _build_charge_rate_value(storage: StorageRow) -> WrittenValue:
+    """`SC5_MaxChargeConstraint` stops every storage where the model states no rate."""
+    stated = StatedField(_INPUT_LIMIT_ATTRIBUTE, storage.input_limit, UNIT_PER_UNIT)
+    return WrittenValue(
+        StorageParameter.MAX_CHARGE_RATE,
+        storage.storage_keys,
+        storage.charge_capacity_mw * HOURS_PER_YEAR,
+        UNIT_MWH_PER_YEAR,
+        storage.build_source(stated),
+        _CHARGE_RATE_DERIVATION,
     )
 
 
@@ -355,6 +395,7 @@ def _list_discharge_values(storage: StorageRow) -> Iterator[WrittenValue]:
         _DISCHARGE_RATIO_DERIVATION,
     )
     yield _build_discharge_capacity_value(storage, technology)
+    yield _build_discharge_rate_value(storage)
     yield _build_no_investment_value(storage, technology, stated)
 
 
@@ -363,10 +404,23 @@ def _build_discharge_capacity_value(storage: StorageRow, technology: str) -> Wri
     return WrittenValue(
         SupplyParameter.RESIDUAL_CAPACITY,
         {REGION: storage.region, TECHNOLOGY: technology},
-        storage.output_limit * storage.base_power_mw / storage.efficiency_out,
+        storage.discharge_capacity_mw,
         UNIT_MW,
         storage.build_source(stated),
         _DISCHARGE_CAPACITY_DERIVATION,
+    )
+
+
+def _build_discharge_rate_value(storage: StorageRow) -> WrittenValue:
+    """`SC6_MaxDischargeConstraint` stops every storage where the model states no rate."""
+    stated = StatedField(_OUTPUT_LIMIT_ATTRIBUTE, storage.output_limit, UNIT_PER_UNIT)
+    return WrittenValue(
+        StorageParameter.MAX_DISCHARGE_RATE,
+        storage.storage_keys,
+        storage.discharge_capacity_mw * HOURS_PER_YEAR,
+        UNIT_MWH_PER_YEAR,
+        storage.build_source(stated),
+        _DISCHARGE_RATE_DERIVATION,
     )
 
 

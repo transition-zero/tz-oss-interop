@@ -3,6 +3,12 @@
 One timeslice covers one hour of one representative period. With no representative period the
 leg invents one timeslice for each hour of the series, which is what gives a system from PLEXOS
 or from PyPSA a calendar.
+
+A calendar that states no season gives no storage level equation, so a system that holds a
+storage and states no representative period takes the day structure of its own series: the
+season is the date of each snapshot, the day type is 1 and the daily time bracket is the step
+of that date. A system that holds no storage keeps the smaller calendar, because the three
+sets multiply the rows of the written model and nothing else reads them.
 """
 
 from __future__ import annotations
@@ -15,11 +21,15 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.sienna_osemosys_translations import (
     Calendar,
     build_calendar,
+    build_day_calendar,
     build_model_years,
     find_series_window,
+    is_storage_held,
+    list_series_snapshots,
     list_usable_records,
     set_calendar_tables,
 )
+from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 
 
 class MappedCalendar(NamedTuple):
@@ -38,6 +48,19 @@ def map_calendar(
     )
     window = find_series_window(state)
     years = build_model_years(extensions, records, window, recorder)
-    calendar = build_calendar(records, window, recorder)
+    calendar = _build_dispatch_calendar(state, records, window, recorder)
     set_calendar_tables(state, calendar, years, recorder)
     return MappedCalendar(calendar, years)
+
+
+def _build_dispatch_calendar(
+    state: State,
+    records: list[RepresentativePeriodExtension],
+    window: SeriesWindow | None,
+    recorder: ScopedRecorder,
+) -> Calendar:
+    """The calendar, under the day structure of the series where a storage needs one."""
+    calendar = build_calendar(records, window, recorder)
+    if not is_storage_held(state):
+        return calendar
+    return build_day_calendar(calendar, list_series_snapshots(state))
