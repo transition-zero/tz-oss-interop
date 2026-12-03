@@ -132,80 +132,86 @@ the units of the model that it read.
 The leg writes an otoole model. otoole converts an otoole model to a GNU MathProg data file, and
 `glpsol` reads that data file together with an OSeMOSYS model file.
 
-We did that test on 2026-12-02. We used otoole 1.1.5, the OSeMOSYS GNU MathProg implementation
-v1.0.1 and GLPK 5.0. We tested the written model of five case studies: SEM, CAISO, CEN, AEMO and
-the AETOS round trip.
+We did that test on 2026-12-02 and 2026-12-03. We used otoole 1.1.5, the OSeMOSYS GNU MathProg
+implementation v1.0.1 and GLPK 5.0. We tested the written model of five case studies: SEM, CAISO,
+CEN, AEMO and the AETOS round trip.
 
-**No written model runs as the leg writes it today.** Five rules stop it. Each section below gives
-one rule, the evidence for it, and the size of the fix in the code of this leg.
+**The written model of each of the five case studies converts through otoole.** GNU MathProg then
+generates the SEM model, which holds 21,207,506 rows and 24,221,748 columns, and the CAISO model,
+which holds 20,601,257 rows and 24,174,852 columns. Each run ends with "Model has been
+successfully generated".
 
-### A name that holds a slash
+The first test found nine rules that stopped the written model. Each section below states one
+rule, and what the leg writes now. Four of the nine appeared only after the first five were
+fixed, because each one hid behind an earlier one.
 
-The leg names the charging technology of a storage `<storage>/charge`, and its discharging
-technology `<storage>/discharge`. It names an invented timeslice `<season>/<daytype>/<bracket>`.
-A round trip holds a third such name: the `osemosys-csv-to-sienna` leg names a mode that travels
-as a record of its own `<name>/mode<mode>`, and this leg writes that name back.
+### A name holds letters, digits and underscores alone
 
-GNU MathProg ends a name at a `/`. It reads `AD3/charge` as the name `AD3`, and then it stops:
+GNU MathProg ends a symbolic name at any other character, so a name that holds a `/` reads as the
+part before it and the data group that follows it is incomplete.
 
-```
-$ glpsol -m osemosys.txt -d sem.txt --check
-sem.txt:87781: 4 items missing in data group beginning with SEM
-Context: ...ricity ; param default 0.0 : InputActivityRatio := SEM AD3 /
-```
+The leg names the charging technology of a storage `<storage>_charge`, and its discharging
+technology `<storage>_discharge`. It names an invented timeslice
+`<season>_<daytype>_<bracket>`. A round trip holds a third such name: the
+`osemosys-csv-to-sienna` leg names a mode that travels as a record of its own
+`<name>_mode<mode>`, and this leg writes that name back.
 
-Every model that we tested holds such a name. SEM holds 58 of its 144 technology names, CAISO 490
-of 901, CEN 288 of 2,281, AEMO 268 of 815, and the AETOS round trip 139 of 1,753 and all 96 of its
-timeslice names.
+A name of a source component can hold any character, so one step of the leg renames every member
+that GNU MathProg cannot read, over the sets, the parameter tables and the extension tables. It
+records one event for each rename and writes one warning. A member that GNU MathProg can already
+read keeps its name, and a renamed member that takes a name another member holds gets a number
+at its end.
 
-A name of the written model is not a published name of tz-oss-interop, so another separator is
-free to choose. The fix is about 20 lines in this leg, and it changes the names that the case
-study pages give. The separator is a convention, so the owner chooses it.
+### The configuration names every parameter of the asked set
 
-### A configuration that names only the parameters that hold a row
+OSeMOSYS v1.0.1 declares 55 parameters and gives a default to 2 of them. GNU MathProg needs a
+value for each of the other 53, so a parameter with no file and no default stops the run.
 
-The sink writes a file for each table that holds a row, and the configuration names those files
-and no others. OSeMOSYS v1.0.1 declares 55 parameters and gives a default to 2 of them. GNU
-MathProg needs a value for each of the other 53, so a parameter with no file and no default stops
-the run:
+The configuration declares every parameter of the asked set, and the model holds a file for each
+one. A parameter that this model states no row of writes a header and no row, and its
+declaration states its default, so a reader takes that default at every key. A set that a
+declared parameter keys by writes a file the same way.
 
-```
-osemosys_fast.txt:170: no value for TotalAnnualMaxCapacityInvestment[REGION1,ALNGGRPI0,2021]
-```
+### A short name holds no digit and no more than 31 characters
 
-The SEM model names 14 parameters, so 39 parameters have no value. The AETOS round trip names 30,
-so 23 have no value.
+otoole refuses a configuration that names a table in more than 31 characters and states no
+`short_name`, and it refuses a `short_name` that holds a digit.
 
-The fix is to name every parameter of the OSeMOSYS version in the configuration, with its default,
-and to write an empty file for each parameter that holds no row. otoole then writes that default
-into the data file. This is about 30 lines in the sink.
+The configuration states a short name built of whole words of the long name: the last word, after
+as many of the first words as fit. Two names of one family differ in their last words, such as
+`LowerLimit` against `UpperLimit`, so a name that another name takes keeps one more word of its
+end. `TotalTechnologyAnnualActivityLowerLimit` becomes `TotalTechnologyAnnualLowerLimit`.
 
-### A parameter name longer than 31 characters
+### A capacity factor states one value for each timeslice
 
-otoole refuses a configuration that names a parameter in more than 31 characters and states no
-`short_name`:
+GNU MathProg needs a complete data group, so a technology that states a capacity factor must
+state one for every timeslice of the model.
 
-```
-OtooleConfigFileError:
-Value error, TotalTechnologyAnnualActivityLowerLimit -> Name is longer than 31 characters and no 'short_name' field provided
-```
+A technology that states any value other than the default writes one row for each timeslice. An
+hour that the source series leaves empty takes the default of the parameter, which is 1.
 
-Two parameters of the canonical schema hold such a name, and the AETOS round trip writes both.
-otoole itself writes the first 31 characters as the `short_name` of each one. The fix is about 10
-lines in the sink.
+### A parameter that the OSeMOSYS model file defaults is left out
 
-### A capacity factor that states fewer hours than the model names
+OSeMOSYS v1.0.1 declares `DiscountRateIdv{r,t} default DiscountRate[r]`. otoole writes one
+default into the datafile for every parameter that it writes, and GNU MathProg refuses a datafile
+that states a second default for such a parameter.
 
-`CapacityFactor` of the AETOS round trip holds 74,138 rows, for 773 technologies over 96
-timeslices. That is 70 rows fewer than 773 x 96. The two solar technologies `EGSOU1PH1` and
-`TNSOU1PH1` state 66 hours and 56 hours. GNU MathProg then reads an incomplete data group and
-stops.
+The default run declares `DiscountRateIdv` in neither the configuration nor the CSV directory,
+and it says how many rows it leaves with it. The model file states the same default anyway. A run
+that asks for every parameter writes the parameter with the number that the step resolved.
 
-The missing hours are the hours that the source series leaves empty. The fix is to write the
-default of the parameter for each such hour, or to leave the technology out of the table. This is
-about 15 lines, and the choice between the two is the owner's.
+### A parameter of two regions is declared by one region
 
-### A round trip that loses a parameter table the canonical schema does not name
+otoole 1.1.5 reads one set for one index name, and it carries its own note at `input.py:559`,
+"The double definition of REGION throws an error". A stock OSeMOSYS model file declares no set
+of a second region either.
+
+The default run declares `TradeRoute` by one region, states its default, writes no row of it and
+says how many rows it leaves out. `TradeRoute` is a core parameter that EBa11 and EBb4 read, so
+it keeps a value at every key. A run that asks for every parameter writes the `_REGION` set and
+the rows of the parameter.
+
+### A round trip loses a parameter table the canonical schema does not name
 
 `ReserveMarginTagFuel` states which fuel a reserve margin covers, and `ReserveMarginTagTechnology`
 states which technology holds that reserve. The AETOS model keys the second table by country, in
@@ -220,16 +226,15 @@ The written model therefore tags no technology, every technology keeps the OSeMO
 of 0, and the constraint asks for reserve capacity that no technology can give.
 `ReserveMarginTagFuel` is faithful: the written model holds the same 2,730 rows as the source.
 
-We repaired the names, the configuration and the capacity factor of the AETOS round trip by hand,
-and we cut the model to its operations year, 2021. GLPK then built the model, which holds 268,570
-rows and 184,522 columns. HiGHS 1.14.0 reported it infeasible. The model becomes optimal when
-`ReserveMarginTagFuel` holds no row. It stays infeasible when only `AnnualEmissionLimit` holds no
-row, and when only `TotalTechnologyAnnualActivityUpperLimit` and
+We repaired the round trip by hand and cut it to its operations year, 2021. GLPK then built the
+model, which holds 268,570 rows and 184,522 columns. HiGHS 1.14.0 reported it infeasible. The
+model becomes optimal when `ReserveMarginTagFuel` holds no row. It stays infeasible when only
+`AnnualEmissionLimit` holds no row, and when only `TotalTechnologyAnnualActivityUpperLimit` and
 `TotalTechnologyAnnualActivityLowerLimit` hold no row.
 
-The fix gives the sidecar a record that carries a parameter table of any energy model format,
-which both OSeMOSYS legs then read and write. That record is a convention, so the owner chooses
-it.
+This is the one rule that is open. The fix gives the sidecar a record that carries a parameter
+table of any energy model format, which both OSeMOSYS legs then read and write. That record is a
+convention, so the owner chooses it.
 
 ### What this test does not cover
 

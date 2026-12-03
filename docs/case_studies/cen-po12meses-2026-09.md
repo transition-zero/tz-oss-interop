@@ -335,7 +335,7 @@ Three rules explain each difference:
   the activity of a discharging technology on the storage side, so its capacity must cover the
   loss of the discharge, and the capacity of a charging technology is the rating times the charge
   efficiency. The storage `BAT_ALFALFAL_VR1` has a rating of 10 MW and a discharge efficiency of
-  0.99295, so `BAT_ALFALFAL_VR1/discharge` states 10.071 MW and `BAT_ALFALFAL_VR1/charge` states
+  0.99295, so `BAT_ALFALFAL_VR1_discharge` states 10.071 MW and `BAT_ALFALFAL_VR1_charge` states
   9.930 MW.
 - **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
   that rule and the others.
@@ -347,29 +347,18 @@ states 81,627.1 GWh for the year, which is the demand of the window spread over 
 
 ### What the OSeMOSYS toolchain does with the written model
 
-**The written model does not run.** otoole 1.1.5 converts it to a GNU MathProg data file, and then
-GLPK 5.0 stops at the first technology name that holds a `/`:
+**otoole reads the written model and writes a GNU MathProg data file from it.**
 
 ```
 $ otoole convert csv datafile outputs/round_trip/model/csv cen.txt outputs/round_trip/model/config.yaml
-$ glpsol -m osemosys.txt -d cen.txt --check
-cen.txt:5664849: 4 items missing in data group beginning with AJahuel110
-Context: ...ault 0.0 : InputActivityRatio := AJahuel110 BAT_LOTA_II_FV /
 ```
 
-288 of the 2,281 technology names of this model hold a `/`, because the leg names the two
-technologies of a storage `<storage>/charge` and `<storage>/discharge`. A second rule stops the
-run after that one: the configuration names the 14 parameters that hold a row, and OSeMOSYS needs
-a value for 39 more.
-
-A third rule stops this model after those two. 28 of the 140 regions that hold a demand hold
-nothing that supplies electricity, which the validator `sienna_fuel_supply` reports before the
-sink. An OSeMOSYS solve of such a model is infeasible.
-
-[Running the written model in
-OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
-gives every rule that stops a written model, with the size of each fix. We did this test on
-2026-12-02.
+The configuration declares the 53 core OSeMOSYS parameters that the canonical schema holds, and
+the 11 sets that they key by. This model states 4,704 timeslices and 2,281
+technologies, so the GNU MathProg model of it needs more memory than the machine of this test
+holds. We generated the SEM model and the CAISO model in full instead. [Running the written model
+in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+states every rule of the toolchain that the leg obeys. We did this test on 2026-12-03.
 
 ### Read the written model again
 
