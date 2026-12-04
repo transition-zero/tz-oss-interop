@@ -198,11 +198,19 @@ of the two names, which is the name of digits alone and then the shorter: `1` an
 repeated key pass drops and reports. Every other set keeps two members apart under two names, as
 the rule above states.
 
-The name that a `conversion` record of the sidecar states is a technology of the written model
-too, so an invented name that such a record already holds is a name that the system takes. A
-storage whose `<storage>_charge` meets one of those names is left out, and a `conversion` record
-that shares a name with a component of the system reaches the shared name report. A record whose
-two buses balance in two regions is a trade route and names no technology, so its name is free.
+The rule reads the name that the written model holds, and not the name that Sienna states. The
+rename writes an underscore in place of each character that a symbolic name cannot hold, so a
+season of `1.5` reaches the model as `1_5` and one of `1e+0` as `1e_0`. Neither is a number
+there, so neither merges with another member, each keeps the rule of every other set, and the
+calendar reports it as a member that a model with a storage cannot generate against.
+
+The name that a `conversion` record and the name that a `generator` record of the sidecar state
+are technologies of the written model too, so an invented name that such a record already holds
+is a name that the system takes. A storage whose `<storage>_charge` meets one of those names is
+left out, and a `conversion` record that shares a name with a component of the system reaches
+the shared name report. A record whose two buses balance in two regions is a trade route and
+names no technology, so its name is free, and a `generator` record that states no `bus` holds
+the fields of a Sienna generator and names no technology of its own.
 The rule reads the staged table of each other component, so a component that a later rule leaves
 out still holds its name and an invented name that meets it is taken.
 
@@ -540,8 +548,10 @@ the two would write two rows of one key. GNU MathProg refuses a datafile that gi
 values, so the model would not load at all.
 
 One step, `sienna_to_osemosys_drop_repeated_keys`, runs over the finished parameter tables after
-every group. It keeps the first row of each key, and it records one `NOT_MAPPED` event and one
-warning for each row that it drops. `report_unheld` names the shared member of the set beside
+every group, and after the rename of the member names. The order matters: the rename gives two
+spellings of one season number one name, which makes two keys one, so a pass that ran before it
+would leave those two rows in the model. It keeps the first row of each key, and it records one
+`NOT_MAPPED` event and one warning for each row that it drops. `report_unheld` names the shared member of the set beside
 it, so `decisions.md` holds both the clash and each value that it cost.
 
 #### A bus → one region and one fuel
@@ -1198,7 +1208,8 @@ it, named `<reservoir>_inflow`, running mode 1. Its storage link is 1 and its fl
 megawatts of the inflow, and it takes in no fuel. One unit of its activity therefore stores one
 megawatt hour of the energy of the reservoir, and the inflow bounds the energy that it can
 store in each timeslice. The solve can leave that technology idle, which is the spillage of the
-reservoir. A reservoir of no inflow gets no such technology.
+reservoir. A reservoir of no inflow gets no such technology, so it invents no name and another
+component of the system can hold `<reservoir>_inflow` without costing the reservoir its place.
 
 #### The region of the reservoir
 
@@ -1555,6 +1566,12 @@ The coefficient of the record reaches no parameter this way. `decisions.md` carr
 writes one warning that names a few of them. `ReserveMarginTagTechnology` is not binary, so a
 member of a reserve margin keeps the share of its capacity.
 
+**A share above 1 reaches no row.** The model file declares `ReserveMarginTagTechnology` a share
+of 0 to 1, so a `members` entry that weights a technology above 1, or below 0, states a number
+that GNU MathProg refuses and the model does not load. The leg leaves that one member out and
+keeps every other member of the record. `decisions.md` carries one `NOT_MAPPED` event that names
+the weight of the record, and the leg writes one warning that names a few of them.
+
 **The exogenous emission reaches no row.** The forward leg wrote the limit less the exogenous
 emission as one number, so no Sienna field states the exogenous emission on its own. The
 written model states no `AnnualExogenousEmission` and no `AnnualExogenousEmissionRegionGroup`,
@@ -1645,14 +1662,14 @@ ones that a later component group reads.
 | The `from_to_min` and the `to_from_min` of an `operational_flow_limit` | OSeMOSYS states no lowest flow that a technology must carry in one hour. `TechnologyActivityByModeLowerLimit` bounds the energy of a whole year and not the power of an hour. |
 | The `constant_term` of the loss curve of a line | OSeMOSYS states the loss of a technology as the quotient of two activity ratios, which is a share of the flow and not a fixed number of megawatts. `decisions.md` carries one `NOT_MAPPED` event for each line that loses a fixed number of megawatts, and one warning names three of them. |
 | The `operating_modes` of a `controllable_line` record | The Sienna system holds each mode of the line that puts out electricity and takes none in as a generator of its own, so writing those modes on the line would count each one twice. "The other operating modes of the line record reach no table" above states it. |
-| The `carrier`, the `is_conversion`, the `p_nom_extendable`, the `p_min_pu` and the three `has_time_varying_` fields of a `controllable_line` record | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for; each other field is a PyPSA field of the round trip. The leg reads `p_nom_extendable` of a `generator` record alone, which states that a model may build a producer of a fuel that is not electricity, and it bounds and prices no new capacity of a line. |
+| The `carrier`, the `is_conversion`, the `p_nom_extendable`, the `p_min_pu` and the three `has_time_varying_` fields of a `controllable_line` record | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for; each other field is a PyPSA field of the round trip. The leg reads `p_nom_extendable` of a `generator` record and of a `conversion` record, which states that the source model builds that technology itself, and it bounds and prices no new capacity of a line. |
 | The `overnight_cost_per_mw`, the `fom_charge_per_mw_year`, the `technical_life_years`, the `e_sum_min`, the `e_sum_max`, the `capacity_factor_min` and the growth fields of a `controllable_line` record | A line record states every field that a generator record states, and this part reads none of them. The generator group already writes each one of a generator, so a later rung can write them for a line from the same fields: about 60 lines in this leg. |
 | A Sienna line whose two buses balance in two regions | OSeMOSYS holds a flow between two regions as a trade route and not as a technology, and the trade group reads a route from a `conversion` record of the sidecar alone. A system that a tz-oss-interop OSeMOSYS run wrote states no such line, because a transport technology of OSeMOSYS runs in one region. A system from PyPSA or from PLEXOS states one for each of its lines, because neither a PyPSA bus name nor a PLEXOS node name holds a region. The project leaves such a line out and does not write it as a trade route, because OSeMOSYS v1.0.1 bounds a trade route by no rating and takes no loss off it. ["A line between two regions reaches no row"](#a-line-between-two-regions-reaches-no-row) states that decision and measures what it costs. |
 | The `input_fuel` and the `output_fuel` of a `conversion` record of a trade route | The fuel of the route comes from the name of each bus, under the rule that the bus group states, so the two fields state the same fuel again. |
 | The `carrier`, the `marginal_cost`, the `p_nom_extendable`, the `bus2`, the `efficiency2`, the `bus3`, the `efficiency3` and the `emission_rates_t_per_mwh` of a `conversion` record of a trade route | OSeMOSYS prices no trade route, states no third and fourth end of one, and charges no emission against one. A route that states any of them states a value that OSeMOSYS has no trade parameter for. |
 | The `unit_size_mw`, the `technical_life_years`, the `fom_charge_per_mw_year`, the `retirement_year`, the `p_nom_max`, the `p_nom_min`, the `build_year`, the growth rate fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `production_share_min`, the `production_share_max` and the `operating_modes` of a `conversion` record of a trade route | OSeMOSYS states no trade parameter for any of them. A route has no mode, no unit and no production share, and the trade parameters hold no fixed cost and no horizon limit. |
 | The `input_fuel` and the `output_fuel` of a `conversion` record of a technology | The fuel of each end comes from the name of its bus, under the rule that the bus group states, so the two fields state the same fuels again. |
-| The `carrier` and the `p_nom_extendable` of a `conversion` record of a technology | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for. The leg reads `p_nom_extendable` of a `generator` record alone, and it bounds and prices no new capacity of a conversion. |
+| The `carrier` of a `conversion` record of a technology | OSeMOSYS states the kind of a technology as an annotation of the canonical stage, which the written otoole model holds no table for. |
 | The `unit_size_mw`, the `p_nom_max`, the `p_nom_min`, the `discount_rate`, the `technical_life_years`, the `build_year`, the `retirement_year`, the growth fields, the `e_sum_min_horizon`, the `e_sum_max_horizon`, the `capacity_factor_min`, the `production_share_min` and the `production_share_max` of a `conversion` record of a technology | Each one bounds or prices new capacity, or bounds the model period, and this epic writes a dispatch model over the years that the sidecar names. OSeMOSYS holds each of them, and the generator group states the parameter of each one, so a later rung can write them from the same fields: about 50 lines in this leg. |
 | The `capacity_to_activity_unit` of a `conversion` record of a technology | The units of the written model are MW and MWh, so the frame group states 8760 as the default of `CapacityToActivityUnit` and every technology takes that number. |
 | The `operating_modes` of a `conversion` record of a technology | The sidecar already holds each other mode of the technology as a record of its own, so writing them on this record would state that mode twice. "The other operating modes of the record reach no table" above states it. |
@@ -1675,9 +1692,10 @@ wrote and no better for any other.
 **A `YearSplit` that does not sum to 1.** The forward leg takes the mean weight where the
 timeslices of one day disagree, and a day that takes a mean weight makes the sum of
 `hours x weight` over the records differ from 8760. The reverse leg writes the weight of the
-record as it stands, so the shares of such a model do not sum to 1 and OSeMOSYS reads a year
-that is longer or shorter than a year. The leg records no event for this, because the record
-alone does not say that a mean was taken.
+record as it stands, so the shares of such a model do not sum to 1. The model file checks that
+sum against 0.9999 and 1.0001 and refuses a sum outside them, so such a model does not generate
+at all. The leg records no event for the mean, because the record alone does not say that a mean
+was taken, and it reports the sum where the records of the sidecar cover part of a year.
 
 **The hours of a series that is not hourly.** The leg counts the distinct snapshots of the
 first staged series as the hours of the series. A series of another resolution therefore gives

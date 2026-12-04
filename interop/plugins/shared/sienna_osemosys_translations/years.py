@@ -31,8 +31,8 @@ LARGEST_YEAR = 2**53
 SMALLEST_YEAR = -(2**53)
 
 
-class UnheldYear(NamedTuple):
-    """One year that the written model holds no row of, and the record that states it."""
+class RecordYear(NamedTuple):
+    """One year that one record of the sidecar states, and the record that states it."""
 
     kind: str
     name: str
@@ -43,26 +43,26 @@ class SidecarYears(NamedTuple):
     """The years that the sidecar names: the ones the written model holds, and the rest."""
 
     held: list[int]
-    unheld: list[UnheldYear]
+    unheld: list[RecordYear]
 
 
 def list_sidecar_years(reader: ExtensionReader) -> SidecarYears:
     """The years of the whole sidecar, in order. Reading them marks no record as read."""
     held: set[int] = set()
-    unheld: list[UnheldYear] = []
+    unheld: list[RecordYear] = []
     for kind, model in _build_models_by_kind().items():
         for record in reader.read(model).list_records():
             for year in sorted(_list_record_years(record)):
-                _add_year(year, UnheldYear(kind, record.name, year), held, unheld)
+                _add_year(RecordYear(kind, record.name, year), held, unheld)
     return SidecarYears(sorted(held), unheld)
 
 
-def _add_year(year: int, unheld_year: UnheldYear, held: set[int], unheld: list[UnheldYear]) -> None:
+def _add_year(stated: RecordYear, held: set[int], unheld: list[RecordYear]) -> None:
     """Put the year with the ones the written model holds, or with the ones it does not."""
-    if is_year_held(year):
-        held.add(year)
+    if is_year_held(stated.year):
+        held.add(stated.year)
     else:
-        unheld.append(unheld_year)
+        unheld.append(stated)
 
 
 def is_year_held(year: int | None) -> bool:

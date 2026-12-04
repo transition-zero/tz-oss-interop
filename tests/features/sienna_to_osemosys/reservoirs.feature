@@ -240,6 +240,20 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the file "decisions.md" contains "another component of the system already holds that name"
     And the log contains "1 reservoir(s) take a technology name that another component of the system holds"
 
+  Scenario: a reservoir that no inflow refills keeps the inflow name that it never invents
+    The leg writes the inflow technology of a reservoir only where an inflow refills it, so a
+    reservoir of no inflow invents no name and another component can hold that name.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 0
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    And the system contains a ThermalStandard "DAM_inflow" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" has the rows:
+      | VALUE |
+      | DAM   |
+    And the log does not contain "take a technology name that another component of the system holds"
+
   Scenario: a reservoir whose inflow follows a series is reported
     The written model holds the inflow of a reservoir as the fleet of one technology, and it
     states no share of each timeslice for that technology. So a run refills the storage at the

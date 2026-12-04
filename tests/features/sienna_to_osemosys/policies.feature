@@ -110,6 +110,22 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
       | REGION | FUEL        | YEAR | VALUE |
       | R1     | electricity | 2020 | 1     |
 
+  Scenario: a reserve margin share above 1 reaches no row and is reported
+    The OSeMOSYS model file declares ReserveMarginTagTechnology a share of 0 to 1, so a record
+    that weights a member above 1 writes a number that GNU MathProg refuses, and the model
+    does not load at all.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 30 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a constraint extension record "R1/reserve_margin" with "type" set to "reserve_margin"
+    And the system has a constraint extension record "R1/reserve_margin" with "sense" set to ">="
+    And the system has a constraint extension record "R1/reserve_margin" with "members" set to [{"name": "GAS", "member_class": "technology", "coefficient": 1.5}]
+    And the system has a constraint extension record "R1/reserve_margin" with "limits" set to [{"period": "year", "value": 1.15, "unit": "fraction", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/ReserveMarginTagTechnology.csv" holds no row
+    And the log contains "state a weight that a share of the written model cannot hold"
+    And the file "decisions.md" contains "the record weights the member at 1.5"
+    And the file "decisions.md" contains "declares this tag a share of 0 to 1"
+
   Scenario: a reserve margin record gives a margin row and one tag row for each member
     The record states the ratio of the tagged capacity to the tagged peak demand, and each
     member carries the share of its capacity that counts toward the margin.

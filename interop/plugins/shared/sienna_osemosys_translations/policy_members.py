@@ -18,7 +18,7 @@ model already states for it.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import polars as pl
@@ -63,6 +63,11 @@ MEMBERS_FIELD = "members"
 WHOLE_SHARE = 1.0
 # The flag that a binary tag of the written model holds for a member that counts for nothing.
 NO_MEMBERSHIP_FLAG = 0.0
+# The range that the OSeMOSYS model file declares for a share, which it states as `>= 0 <= 1`.
+SMALLEST_SHARE = 0.0
+LARGEST_SHARE = 1.0
+# Each parameter that the model file declares a share of that range, and no other number.
+_SHARE_PARAMETERS: tuple[str, ...] = (PolicyParameter.RESERVE_MARGIN_TAG_TECHNOLOGY,)
 # Each parameter that the OSeMOSYS model file declares binary, which holds 0 or 1 alone.
 _BINARY_PARAMETERS: tuple[str, ...] = (
     PolicyParameter.RENEWABLE_TAG_TECHNOLOGY,
@@ -113,6 +118,11 @@ _BINARY_TAG_NOTE = (
     "written model counts the whole of the member and the coefficient of the record reaches "
     "no parameter"
 )
+_SHARE_RANGE_NOTE = (
+    "the record weights the member at {coefficient}, and the OSeMOSYS model file declares this "
+    "tag a share of {smallest:g} to {largest:g} and refuses another number, so the member "
+    "reaches no row of the written model"
+)
 
 
 def build_member_values(
@@ -145,23 +155,50 @@ def _report_binary_tags(members: pl.DataFrame, recorder: ScopedRecorder) -> None
 
 
 def _report_members(members: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
-    """Each member that no parameter holds, and each member that no region places."""
-    held, _ = report_not_mapped(
-        members,
-        pl.col(MEMBER_PARAMETER).is_not_null(),
-        _build_report("name a member that no tag of the policy holds", _NO_PARAMETER_NOTE),
-        recorder,
-    )
-    placed, _ = report_not_mapped(
-        held,
-        pl.col(MEMBER_REGION).is_not_null(),
-        _build_report("name no region of the written model", _NO_REGION_NOTE),
-        recorder,
-    )
-    return placed
+    """Each member that reaches a row, of the three that keep a member out of the model."""
+    kept = members
+    for keep, report in _list_member_rules():
+        kept, _ = report_not_mapped(kept, keep, report, recorder)
+    return kept
 
 
-def _build_report(reason: str, note: str) -> SkipReport:
+def _list_member_rules() -> list[tuple[pl.Expr, SkipReport]]:
+    """Each member that no parameter holds, that no region places, or whose share is no share."""
+    return [
+        (
+            pl.col(MEMBER_PARAMETER).is_not_null(),
+            _build_report("name a member that no tag of the policy holds", _NO_PARAMETER_NOTE),
+        ),
+        (
+            pl.col(MEMBER_REGION).is_not_null(),
+            _build_report("name no region of the written model", _NO_REGION_NOTE),
+        ),
+        (
+            _express_is_share_held(),
+            _build_report(
+                "state a weight that a share of the written model cannot hold", _build_share_note
+            ),
+        ),
+    ]
+
+
+def _express_is_share_held() -> pl.Expr:
+    """Whether the coefficient of the member sits in the range that its own tag declares."""
+    stated = pl.col(MEMBER_COEFFICIENT)
+    return (
+        ~pl.col(MEMBER_PARAMETER).is_in(_SHARE_PARAMETERS)
+        | stated.is_null()
+        | ((stated >= SMALLEST_SHARE) & (stated <= LARGEST_SHARE))
+    )
+
+
+def _build_share_note(row: dict[str, Any]) -> str:
+    return _SHARE_RANGE_NOTE.format(
+        coefficient=row[MEMBER_COEFFICIENT], smallest=SMALLEST_SHARE, largest=LARGEST_SHARE
+    )
+
+
+def _build_report(reason: str, note: str | Callable[[dict[str, Any]], str]) -> SkipReport:
     return SkipReport(
         pipeline=SIENNA_TO_OSEMOSYS_PIPELINE,
         framework=Framework.SIENNA,

@@ -179,6 +179,8 @@ _TAKEN_NAME_NOTE = (
     "the reservoir, another component of the system already holds that name, and two "
     "components on one technology give it the rows of both, so the reservoir is left out"
 )
+# The inflow of a reservoir that no water refills, which gives it no inflow technology.
+NO_INFLOW = 0.0
 _INFLOW_SERIES_NOTE = (
     "the inflow of the reservoir follows a series, and the written model holds that inflow as "
     "the fleet of one technology and states no share of each timeslice for it, so a run "
@@ -536,7 +538,7 @@ def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> WrittenV
 
 def _list_inflow_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
     """The storage link of the inflow technology and its fleet, where an inflow refills it."""
-    if reservoir.inflow_mw <= 0:
+    if reservoir.inflow_mw <= NO_INFLOW:
         return
     technology = build_inflow_technology(reservoir.name)
     stated = StatedField(SiennaHydroReservoirCol.INFLOW, reservoir.inflow_mw, UNIT_MW)
@@ -656,15 +658,24 @@ def _list_level_rules(taken: frozenset[str]) -> list[SkipRule]:
 
 
 def _build_taken_name_rule(taken: frozenset[str]) -> SkipRule:
-    """The leg names the inflow technology after the reservoir, and another name can hold it."""
+    """The leg names the inflow technology after the reservoir, and another name can hold it.
+
+    A reservoir that no inflow refills reaches no inflow technology, so the name that the leg
+    would invent for it stays free and another component can hold it.
+    """
     column = SiennaHydroReservoirCol.NAME
     report = _build_report(
         "take a technology name that another component of the system holds",
         _TAKEN_NAME_NOTE,
         SkippedAttribute(column),
     )
-    keep = express_are_names_free(column, (INFLOW_NAME_PART,), taken)
-    return SkipRule(keep, report)
+    free = express_are_names_free(column, (INFLOW_NAME_PART,), taken)
+    return SkipRule(_express_has_no_inflow() | free, report)
+
+
+def _express_has_no_inflow() -> pl.Expr:
+    """Whether no inflow refills the reservoir, so the leg writes no inflow technology."""
+    return pl.col(SiennaHydroReservoirCol.INFLOW).fill_null(NO_INFLOW) <= NO_INFLOW
 
 
 def _list_turbine_rules() -> list[SkipRule]:
