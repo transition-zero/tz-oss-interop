@@ -12,13 +12,16 @@ from typing import Any
 
 import polars as pl
 
-from interop.core.extensions import ConversionExtension, ExtensionLookup
+from interop.core.extensions import ConversionExtension, ExtensionLookup, GeneratorExtension
 from interop.core.pipeline import State
 from interop.core.reporting import EventRecorder
 from interop.plugins.shared.sienna_constants import SIENNA_NAME_COLUMN, SiennaTable
 from interop.plugins.shared.sienna_osemosys_translations.constants import MEMBER_NAME_SEPARATOR
 from interop.plugins.shared.sienna_osemosys_translations.conversions import (
     list_conversion_technologies,
+)
+from interop.plugins.shared.sienna_osemosys_translations.generator_records import (
+    list_record_technologies,
 )
 
 # What a warning of the storage group counts, and what one of the reservoir group counts.
@@ -59,8 +62,8 @@ TAKEN_NAME_TABLES: tuple[str, ...] = (
 def list_taken_technology_names(state: State, recorder: EventRecorder) -> frozenset[str]:
     """Each name that a component or a sidecar record gives a technology of the written model.
 
-    A `conversion` record names a technology that no Sienna component holds, so an invented
-    name that such a record already holds is taken too.
+    A `conversion` record and a `generator` record each name a technology that no Sienna
+    component holds, so an invented name that such a record already holds is taken too.
     """
     staged = frozenset(
         str(name)
@@ -68,7 +71,18 @@ def list_taken_technology_names(state: State, recorder: EventRecorder) -> frozen
         for name in _list_names(state, table_key)
         if name is not None
     )
-    return staged | list_conversion_technologies(state, read_conversion_records(state, recorder))
+    return (
+        staged
+        | list_conversion_technologies(state, read_conversion_records(state, recorder))
+        | list_record_technologies(read_generator_records(state, recorder))
+    )
+
+
+def read_generator_records(
+    state: State, recorder: EventRecorder
+) -> ExtensionLookup[GeneratorExtension]:
+    """The `generator` records of the sidecar, under a reader of the asking step."""
+    return state.extension_reader(recorder).read(GeneratorExtension)
 
 
 def read_conversion_records(

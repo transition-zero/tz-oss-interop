@@ -114,6 +114,8 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
     And the log contains "cover 24 hour(s), and not the 8760 hours of a year"
     And the file "decisions.md" contains "does not sum to 1"
+    And the file "decisions.md" contains "checks that sum against 0.9999 and 1.0001"
+    And the log contains "the OSeMOSYS model file refuses that sum"
 
   Scenario: a timeslice whose hour the series does not state is reported
     The demand and the capacity factor of a timeslice read the series at the hour that the
@@ -502,9 +504,11 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
     And the system has a representative_period extension record "A" with "season" set to "1"
     And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative_period extension record "A" with "days_in_day_type" set to 7
     And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
     And the system has a representative_period extension record "B" with "season" set to "01"
     And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system has a representative_period extension record "B" with "days_in_day_type" set to 3
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
@@ -517,6 +521,11 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | B_1       | 1      | 1     |
     And the log contains "that another record already states as the same number, so the set holds one member for the two"
     And the file "decisions.md" contains "the rename pass gives both records the plainer of the two names"
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 1      | 1       | 2030 | 7     |
+    And the log contains "value(s) repeat a key that another component of the system already wrote"
+    And the file "decisions.md" contains "already wrote 7.0 at this key of days_in_day_type"
 
   Scenario: a season that states an exponent is the number that GNU MathProg reads
     GNU MathProg reads a name of digits as a number, with an exponent or without one. So the
@@ -533,6 +542,27 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the file "decisions.md" does not contain "the written model holds no whole number of it"
     And the file "decisions.md" does not contain "the set holds no season"
+
+  Scenario: a season whose exponent states a sign is reported and reaches no number
+    GNU MathProg reads a name of digits as a number, and the written model holds letters,
+    digits and underscores alone. So the season 1e+0 reaches the written model as the name
+    1e_0, which is no number at all, and it is no second name of the season 1.
+    Given the system has a representative period "P" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "P" with "season" set to "1"
+    And the system has a representative_period extension record "P" with "day_type" set to "1"
+    And the system has a representative period "Q" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "Q" with "season" set to "1e+0"
+    And the system has a representative_period extension record "Q" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 1e_0  |
+    And the file "decisions.md" contains "the written model holds no whole number of it"
+    And the log contains "state a season or a day type that is no whole number"
+    And the file "decisions.md" does not contain "the rename pass gives both records the plainer of the two names"
 
   Scenario: a daily time bracket of two dates covers one hour of one date
     A daily time bracket is a step inside one day, so the leg reads the step from two hours of

@@ -160,6 +160,22 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the log contains "1 storage(s) take a technology name that another component of the system holds"
     And the log does not contain "reached by more than one Sienna component"
 
+  Scenario: a storage whose charging name a sidecar generator record holds is left out
+    A `generator` record of the sidecar reaches a technology of the written model under its own
+    name, because Sienna holds no component for a technology that supplies another fuel. So the
+    rule reads the name of each such record beside the name of each Sienna component.
+    Given the system contains a bus "R1/gas" in area "R1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the system has a generator extension record "PHS_charge" with "bus" set to "R1/gas"
+    And the system has a generator extension record "PHS_charge" with "p_nom" set to 500.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
+      | VALUE      |
+      | PHS_charge |
+    And the log contains "1 storage(s) take a technology name that another component of the system holds"
+
   Scenario: a storage whose discharging name a line holds is left out
     A line reaches a technology of the written model under its own name too, so the rule reads
     the name of each line and the discharging name of each storage.

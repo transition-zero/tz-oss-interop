@@ -48,6 +48,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
     is_mathprog_number,
+    normalise_member_name,
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.warning_text import name_a_few
@@ -76,12 +77,14 @@ _ZONED_REASON = (
 )
 _PART_YEAR_NOTE = (
     "the representative periods of the sidecar cover {covered} hour(s), and not the {year} "
-    "hours of a year, so the YearSplit of the written model does not sum to 1 and the "
-    "activity of a year covers that many hours"
+    "hours of a year, so the YearSplit of the written model does not sum to 1. The OSeMOSYS "
+    "model file checks that sum against 0.9999 and 1.0001 and refuses a sum outside them, so "
+    "the model does not generate until a record covers the rest of the year"
 )
 _PART_YEAR_WARNING = (
     "%s: the representative periods of the sidecar cover %s hour(s), and not the %d hours of a "
-    "year, so the YearSplit of the written model does not sum to 1"
+    "year, so the YearSplit of the written model does not sum to 1 and the OSeMOSYS model file "
+    "refuses that sum"
 )
 _UNUSABLE_WARNING = (
     "%s: %d representative period record(s) state no span of the year that the leg can read, "
@@ -113,7 +116,7 @@ _UNREADABLE_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, and the written model holds no "
     "whole number of it. GNU MathProg reads a name of digits as a number, with an exponent or "
     "without one, and the written model holds a member of letters, digits and underscores "
-    "alone, so a decimal point reaches it as an underscore and no number. The OSeMOSYS model "
+    "alone, so a point or a sign reaches it as an underscore and no number. The OSeMOSYS model "
     "file subtracts 1 from a season and takes the lowest day type, so a model that holds a "
     "storage and this member does not generate"
 )
@@ -476,7 +479,7 @@ def _list_aliased_members(calendar: Calendar, field: _MemberField) -> list[tuple
     first: dict[float, str] = {}
     aliased = []
     for member in stated:
-        held = first.setdefault(float(member.value), member.value)
+        held = first.setdefault(_read_number(member.value), member.value)
         if held != member.value:
             aliased.append((member, held))
     return aliased
@@ -507,16 +510,23 @@ def _record_member_fault(member: _Member, note: str, recorder: ScopedRecorder) -
 def _is_number(member: str) -> bool:
     """Whether the written model holds the member as a whole number the model file reads.
 
-    `is_mathprog_number` states what GNU MathProg reads as a number, so `1e3` is the number
-    1000. The rename of the written model turns a decimal point into an underscore, so `1.5`
-    reaches the model as the name `1_5` and no number at all.
+    The check reads the name that the written model holds, and not the name that Sienna states,
+    because the rename writes an underscore in place of each character that a symbolic name
+    cannot hold. So `1.5` reaches the model as `1_5` and `1e+3` as `1e_3`, and neither is a
+    number at all, while `1e3` is the number 1000.
     """
-    return is_mathprog_number(member) and float(member).is_integer()
+    name = normalise_member_name(member)
+    return is_mathprog_number(name) and float(name).is_integer()
+
+
+def _read_number(member: str) -> float:
+    """The number that the model file reads the member as, off the name that the model holds."""
+    return float(normalise_member_name(member))
 
 
 def _parse_number(member: str) -> int:
     """The member as the number that the model file reads it as."""
-    return int(float(member))
+    return int(_read_number(member))
 
 
 def _report_broken_sequence(calendar: Calendar, recorder: ScopedRecorder) -> None:

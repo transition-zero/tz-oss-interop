@@ -5,8 +5,13 @@ at any other character. A Sienna name holds whatever its own model gave it, so a
 called `AD3/charge` reaches `glpsol` as `AD3` and the datafile stops there. Each such name
 takes an underscore in place of each character that a name cannot hold, and a name that another
 member already holds takes a number after it. GNU MathProg reads a name of digits alone as a
-double, so `001` and `1` are one member of the written model and one of the two takes a number
-too.
+double, so `001` and `1` are one member of the written model and the second of the two takes a
+number too.
+
+The `SEASON` and the `DAYTYPE` sets break that last rule. The OSeMOSYS model file subtracts 1
+from a season and takes the lowest day type, so a member of either set must stay a number, and
+a numbered name such as `01_2` stops the model. Two spellings of one number take the plainer of
+the two names there, and the set holds one member for the pair.
 
 Two further rules come from `glpsol` itself. It reads a name of 100 characters and refuses a
 longer one, so a long name loses its tail. It reads a name of digits alone as a double and
@@ -56,8 +61,7 @@ log = logging.getLogger(__name__)
 
 # What a name of the written model can hold, which is what a GNU MathProg symbolic name holds.
 _ILLEGAL_CHARACTERS = re.compile(r"[^A-Za-z0-9_]")
-# A name that GNU MathProg reads as a number and not as a symbolic name. A name that a point
-# or a sign holds is not one, because the normaliser writes an underscore in place of each.
+# A name that GNU MathProg reads as a number and not as a symbolic name.
 _MATHPROG_NUMBER = re.compile(r"[0-9]+([eE][+-]?[0-9]+)?")
 # The longest name that GNU MathProg reads. A longer one stops `glpsol` with "symbol too long".
 MAX_NAME_LENGTH = 100
@@ -70,6 +74,10 @@ _FIELD = "name"
 _DERIVATION = "the name that GNU MathProg can read, which holds letters, digits and underscores"
 _UNIQUE_DERIVATION = (
     "the name that GNU MathProg can read, with a number because another member took it first"
+)
+_SHARED_DERIVATION = (
+    "the name of the member that states the same number, because the OSeMOSYS model file counts "
+    "a member of this set and the written model holds one member of one number"
 )
 _CHARACTER_WARNING = (
     "%s: %d member name(s) hold a character that GNU MathProg cannot read, so each one is "
@@ -87,6 +95,11 @@ _NUMBER_WARNING = (
     "%s: %d member name(s) state a number that another member of the same set states too, and "
     "GNU MathProg reads a number and not the name, so each one takes a number after it. "
     "Members: %s"
+)
+_SHARED_WARNING = (
+    "%s: %d member name(s) state a number that another member of the same set states too, and "
+    "the OSeMOSYS model file counts a member of that set, so the written model holds one member "
+    "of that number and each one takes the name of it. Members: %s"
 )
 
 
@@ -114,8 +127,10 @@ def normalise_member_name(name: str) -> str:
 def is_mathprog_number(name: str) -> bool:
     """Whether GNU MathProg reads this name as a number, and not as a symbolic name.
 
-    It reads a name of digits, with an exponent or without one. A decimal point and an
-    underscore are not digits, so `1e3` is a number and `1_5` is a name.
+    It reads a name of digits, with an exponent or without one, so `1e3` is a number and
+    `1_5` is a name. The caller asks about the name that the written model holds, which
+    `normalise_member_name` gives, because a name that a point or a sign holds reaches the
+    model with an underscore in place of each and is no number there.
     """
     return _MATHPROG_NUMBER.fullmatch(name) is not None
 
@@ -138,12 +153,17 @@ def build_legal_names(members: Sequence[str]) -> dict[str, str]:
     takes the name of a member that another Sienna component states. A member whose name
     another member already states as GNU MathProg reads it takes a number, legal or not.
     """
+    return _build_named_after(members, frozenset())
+
+
+def _build_named_after(members: Sequence[str], taken: frozenset[str]) -> dict[str, str]:
+    """The name of each member, where no member takes a name that `taken` already holds."""
     legal_names: dict[str, str] = {}
-    taken: set[str] = set()
+    held = set(taken)
     for member in _list_legal_first(members):
-        chosen = _choose_free_name(normalise_member_name(member), taken)
+        chosen = _choose_free_name(normalise_member_name(member), held)
         legal_names[member] = chosen
-        taken.add(build_read_name(chosen))
+        held.add(build_read_name(chosen))
     return legal_names
 
 
@@ -155,17 +175,32 @@ def build_shared_legal_names(members: Sequence[str]) -> dict[str, str]:
     number take the plainer of the two names, and the set holds one member for the pair. The
     rows of the other then repeat a key of that member, which `drop_repeated_keys` drops and
     reports.
+
+    A member that the written model holds under a name and not a number keeps the rule of
+    `build_legal_names`. Two such members are two members, and nothing states that the number
+    of one is the number of the other.
     """
+    held = list(dict.fromkeys(members))
+    shared = _build_shared_numbers([member for member in held if _is_number_name(member)])
+    named = [member for member in held if not _is_number_name(member)]
+    taken = frozenset(build_read_name(name) for name in shared.values())
+    return {**shared, **_build_named_after(named, taken)}
+
+
+def _is_number_name(member: str) -> bool:
+    """Whether the written model holds this member under a number, and not under a name."""
+    return is_mathprog_number(normalise_member_name(member))
+
+
+def _build_shared_numbers(members: Sequence[str]) -> dict[str, str]:
+    """The plainer name of each number, for each member that states that number."""
     held: dict[str, str] = {}
-    for member in dict.fromkeys(members):
+    for member in members:
         chosen = normalise_member_name(member)
         read = build_read_name(chosen)
         if read not in held or _is_plainer(chosen, held[read]):
             held[read] = chosen
-    return {
-        member: held[build_read_name(normalise_member_name(member))]
-        for member in dict.fromkeys(members)
-    }
+    return {member: held[build_read_name(normalise_member_name(member))] for member in members}
 
 
 def _is_plainer(name: str, held: str) -> bool:
@@ -347,7 +382,9 @@ def _warn_about_faults(renames: Sequence[_Rename]) -> None:
     for fault in _NAME_FAULTS:
         held = [r for r in renames if _choose_fault(r.source) is fault]
         _warn_about_renames(held, fault.warning)
-    _warn_about_renames([r for r in renames if _choose_fault(r.source) is None], _NUMBER_WARNING)
+    readable = [r for r in renames if _choose_fault(r.source) is None]
+    _warn_about_renames([r for r in readable if _is_shared(r)], _SHARED_WARNING)
+    _warn_about_renames([r for r in readable if not _is_shared(r)], _NUMBER_WARNING)
 
 
 def _warn_about_renames(renames: Sequence[_Rename], warning: str) -> None:
@@ -364,7 +401,15 @@ def _is_legal(name: str) -> bool:
     return normalise_member_name(name) == name
 
 
+def _is_shared(rename: _Rename) -> bool:
+    """Whether the member took the name of another member that states the same number."""
+    normalised = normalise_member_name(rename.source)
+    return rename.legal != normalised and build_read_name(rename.legal) == build_read_name(
+        normalised
+    )
+
+
 def _build_derivation(rename: _Rename) -> str:
     if rename.legal == normalise_member_name(rename.source):
         return _DERIVATION
-    return _UNIQUE_DERIVATION
+    return _SHARED_DERIVATION if _is_shared(rename) else _UNIQUE_DERIVATION

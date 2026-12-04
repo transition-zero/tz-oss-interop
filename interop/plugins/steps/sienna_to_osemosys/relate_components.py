@@ -8,7 +8,8 @@ states a default, so the written configuration states one number for it.
 
 A name of the written model holds letters, digits and underscores alone, because GNU
 MathProg ends a symbolic name at any other character, so this step renames each member
-that a Sienna name gave another character to.
+that a Sienna name gave another character to. The rename can give two members one name, so
+the pass that keeps one row of each key runs after it and not before it.
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     set_derived_set_tables,
     set_legal_member_names,
 )
+from interop.plugins.shared.sienna_osemosys_translations.repeated_keys import (
+    drop_repeated_keys,
+)
+
+_DROP_REPEATED = "sienna_to_osemosys_drop_repeated_keys"
 
 
 class SiennaToOsemosysRelateComponents(TranslationStep):
@@ -39,4 +45,5 @@ class SiennaToOsemosysRelateComponents(TranslationStep):
         set_derived_set_tables(state, self._recorder)
         set_defaults_table(state, written, self._recorder)
         set_legal_member_names(state, self._recorder)
+        drop_repeated_keys(state, ScopedRecorder(self._recorder, step=_DROP_REPEATED))
         return state
