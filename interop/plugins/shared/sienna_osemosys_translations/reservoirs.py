@@ -234,14 +234,21 @@ class ReservoirRow(NamedTuple):
         return self.lowest_level_mwh / self.energy_mwh
 
     @property
-    def turbine_capacity_mw(self) -> float:
-        """The fleet of every turbine that draws on the reservoir, counted once for each one.
+    def turbine_fleet(self) -> tuple[TurbineDraw, ...]:
+        """One draw of each turbine that draws on the reservoir.
 
         `turbines` holds one draw for each mode of each turbine, so a turbine of two modes
-        would state its fleet twice.
+        would state its fleet twice and name its own field twice.
         """
-        fleet = {turbine.technology: turbine.capacity_mw for turbine in self.turbines}
-        return sum(fleet.values())
+        first: dict[str, TurbineDraw] = {}
+        for turbine in self.turbines:
+            first.setdefault(turbine.technology, turbine)
+        return tuple(first.values())
+
+    @property
+    def turbine_capacity_mw(self) -> float:
+        """The fleet of every turbine that draws on the reservoir."""
+        return sum(turbine.capacity_mw for turbine in self.turbine_fleet)
 
     def build_source(self, stated: StatedField) -> SourceField:
         """The Sienna field of this reservoir that an event names."""
@@ -263,7 +270,7 @@ class ReservoirRow(NamedTuple):
                 value=turbine.capacity_mw,
                 unit=UNIT_MW,
             )
-            for turbine in self.turbines
+            for turbine in self.turbine_fleet
         )
 
 

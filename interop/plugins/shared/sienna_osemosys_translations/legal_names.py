@@ -34,7 +34,12 @@ from interop.plugins.shared.osemosys_canonical.canonical_stage import (
     list_destination_canonical_tables,
     set_destination_canonical_table,
 )
-from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL, TableKind
+from interop.plugins.shared.osemosys_canonical.constants import (
+    DAY_TYPE,
+    SEASON,
+    VALUE_COL,
+    TableKind,
+)
 from interop.plugins.shared.osemosys_canonical.schema import CanonicalSchema, load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     MEMBER_NAME_SEPARATOR,
@@ -56,6 +61,10 @@ _ILLEGAL_CHARACTERS = re.compile(r"[^A-Za-z0-9_]")
 _MATHPROG_NUMBER = re.compile(r"[0-9]+([eE][+-]?[0-9]+)?")
 # The longest name that GNU MathProg reads. A longer one stops `glpsol` with "symbol too long".
 MAX_NAME_LENGTH = 100
+# The sets whose members the OSeMOSYS model file counts, so each must stay a number.
+_SHARED_NUMBER_SETS = frozenset({SEASON, DAY_TYPE})
+# What marks a name that states a number with an exponent, such as `1e3`.
+_EXPONENT = "e"
 _RECORD_KIND = "name"
 _FIELD = "name"
 _DERIVATION = "the name that GNU MathProg can read, which holds letters, digits and underscores"
@@ -102,6 +111,15 @@ def normalise_member_name(name: str) -> str:
     return legal
 
 
+def is_mathprog_number(name: str) -> bool:
+    """Whether GNU MathProg reads this name as a number, and not as a symbolic name.
+
+    It reads a name of digits, with an exponent or without one. A decimal point and an
+    underscore are not digits, so `1e3` is a number and `1_5` is a name.
+    """
+    return _MATHPROG_NUMBER.fullmatch(name) is not None
+
+
 def build_read_name(name: str) -> str:
     """One name as GNU MathProg reads it, which reads a name of digits alone as a double.
 
@@ -127,6 +145,40 @@ def build_legal_names(members: Sequence[str]) -> dict[str, str]:
         legal_names[member] = chosen
         taken.add(build_read_name(chosen))
     return legal_names
+
+
+def build_shared_legal_names(members: Sequence[str]) -> dict[str, str]:
+    """The name of each member, where two members of one number take one name.
+
+    GNU MathProg reads a member of these sets as a number, so a numbered name such as `01_2`
+    is no number and a model that holds a storage does not generate. So two spellings of one
+    number take the plainer of the two names, and the set holds one member for the pair. The
+    rows of the other then repeat a key of that member, which `drop_repeated_keys` drops and
+    reports.
+    """
+    held: dict[str, str] = {}
+    for member in dict.fromkeys(members):
+        chosen = normalise_member_name(member)
+        read = build_read_name(chosen)
+        if read not in held or _is_plainer(chosen, held[read]):
+            held[read] = chosen
+    return {
+        member: held[build_read_name(normalise_member_name(member))]
+        for member in dict.fromkeys(members)
+    }
+
+
+def _is_plainer(name: str, held: str) -> bool:
+    """Whether this spelling of one number is the plainer of the two."""
+    return _build_plainness(name) < _build_plainness(held)
+
+
+def _build_plainness(name: str) -> tuple[bool, int, str]:
+    """How plain one spelling of a number is: a name of digits alone first, then the shortest.
+
+    `1000` is plainer than `1e3`, and `1` is plainer than `01`.
+    """
+    return (_EXPONENT in name.lower(), len(name), name)
 
 
 def _list_legal_first(members: Sequence[str]) -> list[str]:
@@ -167,13 +219,25 @@ def _list_renames(state: State) -> list[_Rename]:
         if canonical.kind is not TableKind.SET:
             continue
         members = canonical.table.collect()[VALUE_COL].to_list()
-        legal_names = build_legal_names(members)
+        legal_names = _build_set_names(canonical.name, members)
         renames.extend(
             _Rename(canonical.name, member, legal)
             for member, legal in legal_names.items()
             if member != legal
         )
     return renames
+
+
+def _build_set_names(set_name: str, members: Sequence[str]) -> dict[str, str]:
+    """The name of each member of one set in the written model.
+
+    The OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, so every
+    member of those two sets must stay a number and two spellings of one number become one
+    member. Every other set keeps two members apart under two names.
+    """
+    if set_name in _SHARED_NUMBER_SETS:
+        return build_shared_legal_names(members)
+    return build_legal_names(members)
 
 
 def _build_maps_by_set(renames: Sequence[_Rename]) -> dict[str, dict[str, str]]:
@@ -198,9 +262,16 @@ def _build_renamed_table(
     columns = _build_renamed_columns(schema, canonical, maps)
     if not columns:
         return None
-    return CanonicalTable(
-        canonical.kind, canonical.name, canonical.table.with_columns(list(columns))
-    )
+    renamed = canonical.table.with_columns(list(columns))
+    kept = _drop_repeated_members(canonical, renamed)
+    return CanonicalTable(canonical.kind, canonical.name, kept)
+
+
+def _drop_repeated_members(canonical: CanonicalTable, renamed: pl.LazyFrame) -> pl.LazyFrame:
+    """One row of each member of a set, because two spellings of one number take one name."""
+    if canonical.kind is not TableKind.SET:
+        return renamed
+    return renamed.unique(subset=[VALUE_COL], keep="first", maintain_order=True)
 
 
 def _build_renamed_columns(

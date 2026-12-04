@@ -326,6 +326,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the log contains "year(s) of the sidecar sit outside the range that a canonical table holds"
     And the log contains "value(s) of the group hold in a year that no canonical table keys"
     And the file "decisions.md" contains "GNU MathProg reads the name of a year as a double"
+    And the file "decisions.md" contains "`sienna.generator.GAS.year` = 9007199254740993"
 
   Scenario: the day structure weighs each daily time bracket as one step of the series
     OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
@@ -439,7 +440,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the log contains "state a season or a day type that is no whole number"
-    And the file "decisions.md" contains "which is no whole number"
+    And the file "decisions.md" contains "the written model holds no whole number of it"
 
   Scenario: a record whose season the set holds no season below is reported
     `S9_and_S10_StorageLevelSeasonStart` reads season ls-1 for every season above the lowest,
@@ -492,6 +493,46 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "`osemosys.DaySplit.1` = 0.00011415525114155251"
     And the file "decisions.md" contains "one daily time bracket covers one step of the series"
     And the file "decisions.md" contains "`osemosys.DaysInDayType.1/1` = 2190.0"
+
+  Scenario: two records that state one season number reach one member of the SEASON set
+    GNU MathProg reads a member of the SEASON set as a number, and the OSeMOSYS model file
+    subtracts 1 from a season, so every member of that set must stay a number. The records
+    "1" and "01" state one number, so the set holds one member for the two of them and the
+    rows of the second repeat a key of the first.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "01"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" states the values:
+      | TIMESLICE | SEASON | VALUE |
+      | A_1       | 1      | 1     |
+      | B_1       | 1      | 1     |
+    And the log contains "that another record already states as the same number, so the set holds one member for the two"
+    And the file "decisions.md" contains "the rename pass gives both records the plainer of the two names"
+
+  Scenario: a season that states an exponent is the number that GNU MathProg reads
+    GNU MathProg reads a name of digits as a number, with an exponent or without one. So the
+    season 1e3 is the number 1000, which sits one above the season 999, so the check that
+    carries the level of a storage finds no gap and no member that it cannot read.
+    Given the system has a representative period "P" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "P" with "season" set to "999"
+    And the system has a representative_period extension record "P" with "day_type" set to "1"
+    And the system has a representative period "Q" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "Q" with "season" set to "1e3"
+    And the system has a representative_period extension record "Q" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" does not contain "the written model holds no whole number of it"
+    And the file "decisions.md" does not contain "the set holds no season"
 
   Scenario: a daily time bracket of two dates covers one hour of one date
     A daily time bracket is a step inside one day, so the leg reads the step from two hours of
@@ -612,7 +653,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the log contains "state a season or a day type that is no whole number"
-    And the file "decisions.md" contains "which is no whole number"
+    And the file "decisions.md" contains "the written model holds no whole number of it"
 
   Scenario: the audit trail names the record that states each member of the calendar
     `decisions.md` must name the representative period that states a season, a day type and a
