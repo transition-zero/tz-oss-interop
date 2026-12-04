@@ -106,7 +106,7 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     written = _list_written_parameters(schema, origins)
     taken = _build_taken_stems(schema, sets, written)
     own = _build_own_extensions(held[TableKind.EXTENSION], taken)
-    declared = _list_declared_sets(schema, written) | _list_extension_sets(schema, own.tables)
+    declared = _build_declared_sets(schema, written) | _build_extension_sets(schema, own.tables)
     wants_second_region = origins != CORE_ORIGINS
     files = [
         *_build_set_files(schema, sets, declared),
@@ -327,7 +327,7 @@ def _build_empty_set_table() -> pl.LazyFrame:
     return pl.LazyFrame(schema={VALUE_COL: pl.Utf8})
 
 
-def _list_declared_sets(schema: CanonicalSchema, written: Sequence[str]) -> frozenset[str]:
+def _build_declared_sets(schema: CanonicalSchema, written: Sequence[str]) -> frozenset[str]:
     """Each set that a parameter the model declares keys by, whether this model fills it or not."""
     return frozenset(
         schema.parameters[name].get_column_set(column)
@@ -336,7 +336,7 @@ def _list_declared_sets(schema: CanonicalSchema, written: Sequence[str]) -> froz
     )
 
 
-def _list_extension_sets(
+def _build_extension_sets(
     schema: CanonicalSchema, extensions: dict[str, pl.LazyFrame]
 ) -> frozenset[str]:
     """Each set that an extension table of the stage keys by, which the run writes whole.

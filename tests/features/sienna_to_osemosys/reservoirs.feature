@@ -204,6 +204,35 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the file "decisions.md" contains "DAM"
     And the log contains "1 reservoir(s) state a level that is not energy"
 
+  Scenario: a reservoir whose inflow technology name another component holds is left out
+    The leg names the technology that puts the inflow of a reservoir into its storage
+    `<reservoir>_inflow`, and no Sienna field states that name, so a generator can already hold
+    it. One technology of both components would take the inflow rows of the reservoir and the
+    output rows of the generator, and no row of the written model shows that.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 5
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    And the system contains a ThermalStandard "DAM_inflow" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
+    And the file "decisions.md" contains "another component of the system already holds that name"
+    And the log contains "1 reservoir(s) take a technology name that another component of the system holds"
+
+  Scenario: a reservoir whose inflow follows a series is reported
+    The written model holds the inflow of a reservoir as the fleet of one technology, and it
+    states no share of each timeslice for that technology. So a run refills the storage at the
+    inflow of the component in every timeslice, whatever shape the series states.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 30
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    And the HydroReservoir "DAM" has an inflow series 10.0 30.0 10.0 10.0 in "MW"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" has 1 rows
+    And the log contains "1 reservoir(s) state an inflow that follows a series"
+    And the file "decisions.md" contains "refills the storage at the peak of the series in every timeslice"
+
   Scenario: a reservoir that no turbine draws on is left out
     OSeMOSYS keys a storage by its region, and the bus of a turbine of the reservoir is what
     states that region, so a reservoir that feeds no turbine has no region and nothing that

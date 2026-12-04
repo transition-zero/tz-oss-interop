@@ -10,9 +10,9 @@ The source stages each of these, so the leg reports each one rather than the sou
 in silence. Each report names at most three components and counts the rest.
 
 PowerSystems.jl names a component once for each concrete type, so two components of two types
-can share one name. OSeMOSYS holds one flat `TECHNOLOGY` set and one flat `FUEL` set, so the
-written model cannot tell those two apart and the rows of one key join the other. The leg
-reports each shared name, because the written model is wrong in a way no row of it shows.
+can share one name. OSeMOSYS holds one flat `TECHNOLOGY` set, so the written model cannot
+tell those two apart and the rows of one key join the other. The leg reports each shared name,
+because the written model is wrong in a way no row of it shows.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from interop.plugins.shared.sienna_osemosys_translations.storage_members import 
     build_charge_technology,
     build_discharge_technology,
     build_inflow_technology,
+    list_taken_technology_names,
 )
 from interop.plugins.shared.warning_text import name_a_few
 
@@ -104,16 +105,22 @@ def report_unheld(state: State, recorder: ScopedRecorder) -> None:
     _report_shared_names(state, recorder)
 
 
-def _list_technology_members(name: str, table_key: str) -> list[str]:
-    """The technologies that one component reaches: its own name, or the ones the leg names."""
+def _list_technology_members(name: str, table_key: str, taken: frozenset[str]) -> list[str]:
+    """The technologies that one component reaches: its own name, or the ones the leg names.
+
+    A storage whose invented name another component holds reaches none of them, because the
+    storage group leaves that storage out and reports it.
+    """
     if table_key == SiennaTable.STORAGE:
-        return [build_charge_technology(name), build_discharge_technology(name)]
-    if table_key == SiennaTable.RESERVOIRS:
-        return [build_inflow_technology(name)]
-    return [name]
+        invented = [build_charge_technology(name), build_discharge_technology(name)]
+    elif table_key == SiennaTable.RESERVOIRS:
+        invented = [build_inflow_technology(name)]
+    else:
+        return [name]
+    return [] if any(one in taken for one in invented) else invented
 
 
-def _list_own_name(name: str, _table_key: str) -> list[str]:
+def _list_own_name(name: str, _table_key: str, _taken: frozenset[str]) -> list[str]:
     """The one member that a component reaches under its own name."""
     return [name]
 
@@ -129,7 +136,7 @@ class _NamedSet(NamedTuple):
 
     kind: str
     tables: tuple[str, ...]
-    build_members: Callable[[str, str], list[str]]
+    build_members: Callable[[str, str, frozenset[str]], list[str]]
 
 
 # Each kind of member that two Sienna components can reach at once. A demand is keyed by the
@@ -158,10 +165,11 @@ def _report_shared_names(state: State, recorder: ScopedRecorder) -> None:
     share every row of every parameter that keys by that member. Two components that reach
     two different sets collide in nothing, so a load and a generator of one name are no clash.
     """
+    taken = list_taken_technology_names(state)
     shared = [
         (named.kind, name, held)
         for named in _NAMED_SETS
-        for name, held in sorted(_build_components_by_name(state, named).items())
+        for name, held in sorted(_build_components_by_name(state, named, taken).items())
         if held.components > 1
     ]
     for set_name, name, held in shared:
@@ -190,7 +198,9 @@ class _HeldMember(NamedTuple):
         return _HeldMember(self.components + 1, (*self.types, sienna_type))
 
 
-def _build_components_by_name(state: State, named: _NamedSet) -> dict[str, _HeldMember]:
+def _build_components_by_name(
+    state: State, named: _NamedSet, taken: frozenset[str]
+) -> dict[str, _HeldMember]:
     """The components behind each member that the tables of `named` reach, by its name.
 
     The count is of components and not of types, because two components of one type and one
@@ -203,7 +213,7 @@ def _build_components_by_name(state: State, named: _NamedSet) -> dict[str, _Held
             if name is None:
                 continue
             found = str(row.get(SiennaGeneratorCol.SIENNA_TYPE) or table_key)
-            for member in named.build_members(str(name), table_key):
+            for member in named.build_members(str(name), table_key, taken):
                 held[member] = held.get(member, _HeldMember(0, ())).build_with_type(found)
     return held
 

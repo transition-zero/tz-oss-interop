@@ -378,9 +378,9 @@ def _list_absent(policies: Sequence[PolicyRow]) -> Iterator[AbsentValue]:
         if parameter is not None:
             yield AbsentValue(
                 policy.build_source(StatedField(LIMITS_FIELD, None, "")),
-                _EXOGENOUS_NOTE.format(parameter=_read_osemosys_name(parameter)),
+                _EXOGENOUS_NOTE.format(parameter=_get_osemosys_name(parameter)),
             )
 
 
-def _read_osemosys_name(parameter: str) -> str:
+def _get_osemosys_name(parameter: str) -> str:
     return load_canonical_schema().parameters[parameter].osemosys_name

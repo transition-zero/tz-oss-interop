@@ -1025,7 +1025,7 @@ Sienna storage becomes one `STORAGE` member and two technologies, in the region 
 
 The forward leg kept neither the name nor the mode of the charging technology and of the
 discharging technology, so the leg invents both. The charging technology takes the name of the
-storage, a `/` and `charge`; the discharging technology takes `discharge` in the same place.
+storage, an `_` and `charge`; the discharging technology takes `discharge` in the same place.
 Each one runs one mode, which the leg names 1.
 
 #### Each efficiency is the activity ratio of its own technology
@@ -1129,7 +1129,7 @@ turbines can deliver, so the `efficiency` of the turbine has no part in the link
 #### The inflow gets a charging technology of its own
 
 No Sienna component puts the inflow into a reservoir, so the group writes one technology for
-it, named `<reservoir>/inflow`, running mode 1. Its storage link is 1 and its fleet is the
+it, named `<reservoir>_inflow`, running mode 1. Its storage link is 1 and its fleet is the
 megawatts of the inflow, and it takes in no fuel. One unit of its activity therefore stores one
 megawatt hour of the energy of the reservoir, and the inflow bounds the energy that it can
 store in each timeslice. The solve can leave that technology idle, which is the spillage of the
@@ -1447,10 +1447,10 @@ technologies of one region that emit the pollutant, which is why the members ans
 | `RegionGroupREMinProductionTarget` (`region_group_generation_fraction_requirement`) | The least share of the tagged production of the region group, in one year | A `limits` entry of the span `year` |
 | `ReserveMargin` (`reserve_margin`) | The ratio of the tagged capacity to the tagged peak demand of the region, in one year | A `limits` entry of the span `year` |
 | `RegionGroupTagRegion` (`region_group_tag_region`) | 1, in each year of the model | A `members` entry of class `region` |
-| `RETagTechnology` (`renewable_tag_technology`) | The share of the production of the technology that counts as renewable, in each year of the model | A `members` entry of class `technology` of a renewable target |
-| `RETagFuel` (`renewable_tag_fuel`) | The share of the production of the fuel that counts toward the target, in each year of the model | A `members` entry of class `fuel` of a renewable target |
+| `RETagTechnology` (`renewable_tag_technology`) | 1 where the production of the technology counts as renewable, in each year of the model | A `members` entry of class `technology` of a renewable target |
+| `RETagFuel` (`renewable_tag_fuel`) | 1 where the production of the fuel counts toward the target, in each year of the model | A `members` entry of class `fuel` of a renewable target |
 | `ReserveMarginTagTechnology` (`reserve_margin_tag_technology`) | The share of the capacity of the technology that counts toward the margin, in each year of the model | A `members` entry of class `technology` of a reserve margin |
-| `ReserveMarginTagFuel` (`reserve_margin_tag_fuel`) | The share of the demand for the fuel that needs the margin, in each year of the model | A `members` entry of class `fuel` of a reserve margin |
+| `ReserveMarginTagFuel` (`reserve_margin_tag_fuel`) | 1 where the demand for the fuel needs the margin, in each year of the model | A `members` entry of class `fuel` of a reserve margin |
 
 **A limit of one year holds in the year that it names.** The `investment_period` of the entry
 names that year, and the leg writes one row in that year alone. A limit of the span `year` that
@@ -1475,6 +1475,19 @@ the written model already states for that technology.
 **A member that the record does not weight counts whole.** The record names such a member
 without a coefficient, so the tag takes the whole share of 1. A member of class `region` always
 takes 1, because OSeMOSYS states a membership as a flag.
+
+#### Three tags hold 0 or 1 alone
+
+The OSeMOSYS model file declares `RETagTechnology`, `RETagFuel` and `ReserveMarginTagFuel` as
+`binary`, and GNU MathProg refuses a datafile that gives such a parameter another number. So the
+leg writes 1 for a coefficient above 0 and 0 for a coefficient below it, and the whole of the
+member counts toward the policy. A tag of 0 equals the default of the parameter, so it writes no
+row.
+
+The coefficient of the record reaches no parameter this way. `decisions.md` carries one
+`NOT_MAPPED` event against each member that states a coefficient other than 0 or 1, and the leg
+writes one warning that names a few of them. `ReserveMarginTagTechnology` is not binary, so a
+member of a reserve margin keeps the share of its capacity.
 
 **The exogenous emission reaches no row.** The forward leg wrote the limit less the exogenous
 emission as one number, so no Sienna field states the exogenous emission on its own. The
@@ -1545,13 +1558,17 @@ ones that a later component group reads.
 | The `marginal_cost_series` of a `generator` record | OSeMOSYS prices a technology by the year and not by the hour. |
 | The `operation_cost` of a storage | OSeMOSYS prices the activity of the charging technology and of the discharging technology as a `VariableCost` of each. A later rung can write both from the charge cost and the discharge cost of the `StorageCost`: about 40 lines in this leg. `decisions.md` records neither cost today. |
 | The `prime_mover_type`, the `storage_technology_type`, the `rating`, the `active_power`, the `reactive_power`, the `conversion_factor` and the `cycle_limits` of a storage | OSeMOSYS holds no electrical data and no storage technology, and it states the energy of a storage in megawatt hours, so the conversion factor of 1 that the forward leg wrote has no home. |
+| The `self_discharge` and the `standing_loss` of a storage | OSeMOSYS states no loss of a level that a storage holds, so the written model keeps the whole level from one timeslice to the next. A storage that loses 1 percent of its level each hour therefore holds more energy in the written model than the source model gives it. |
+| The `available`, the `energy_units`, the `dynamic_injector`, the `ramp_limits` and the `reactive_power_limits` of a storage | OSeMOSYS states no availability of a storage, no unit commitment data and no electrical data, so the leg writes the storage of every row. It reads `storage_capacity` as hours of the base power, as every other leg of this translator does, and it reads no `energy_units`. |
 | The `storage_level_limits.max` and the `storage_target` of a storage | OSeMOSYS holds the highest level of a storage at its capacity and states no end of horizon target, which the forward leg read from `StorageBalanceYear`, `StorageBalanceSeason` and `StorageBalanceDay`. |
 | The `duration_max_hours`, the `cyclic_state_of_charge_per_period`, the `cyclic_state_of_charge_per_season`, the `cyclic_state_of_charge_per_day` and the `charge_fom_cost` of a `storage` record | `StorageMaxHours` and the three storage balance flags come from tz-osemosys v0.4.1 and not from core OSeMOSYS v1.0.1, and `FixedCost` charges the capacity of the charging technology. A later rung can write all five: about 60 lines in this leg. |
 | The `max_hours`, the `state_of_charge_initial`, the `inflow_mw` and the `inflow_series` of the `storage` record of a hydro generator | The reservoir of a hydro generator reaches an OSeMOSYS storage only where the system holds it as a `HydroReservoir` component. A `storage` record of a hydro generator states the same three values, and this leg reads none of them: about 40 lines in this leg would read the record into the same rows that the reservoir group writes. |
 | The `outflow` of a reservoir | OSeMOSYS states no outflow that a storage must release, so the written model holds the energy of the reservoir and not the water that leaves it. `decisions.md` carries one `NOT_MAPPED` event for each reservoir that states a non-zero outflow, and one warning names three of them. |
 | The `spillage_limits` and the `evaporative_loss` of a reservoir | OSeMOSYS states neither. The solve can leave the inflow technology idle, which spills the whole inflow, and nothing bounds that spillage or takes a standing loss off the level. |
+| The `inflow` series of a reservoir | The written model holds the inflow as the fleet of the inflow technology, and it states no `CapacityFactor` for that technology, so `CapacityFactor` takes its default of 1 and a run refills the storage at the inflow of the component in every timeslice. The PLEXOS leg writes the `inflow` field as the peak of the Natural Inflow profile, so a model that came that way refills at the peak. A series whose mean is 10 MW and whose peak is 30 MW therefore gives the model three times the water of a year. `decisions.md` carries one `NOT_MAPPED` event for each such reservoir, and the leg writes one warning. To write one `CapacityFactor` row for each timeslice from the series is about 60 to 80 lines in this leg. |
+| One HydroTurbine that two reservoirs name in `downstream_turbines` | The turbine gains a storage link of 1 against each reservoir, so each megawatt hour that it makes draws one megawatt hour from both. The written model then holds less energy for the turbine than the source model gives it. OSeMOSYS states no link that spends either of two storages, so no row of the written model holds that choice. |
 | The `level_targets` of a reservoir | OSeMOSYS states no end of horizon target for a storage, as it states none for an `EnergyReservoirStorage`. |
-| The `available`, the `intake_elevation`, the `head_to_volume_factor` and the `upstream_reservoirs` of a reservoir | OSeMOSYS holds no cascade and no water, so a chain of reservoirs reaches one storage for each reservoir and no flow between them. |
+| The `available`, the `intake_elevation`, the `head_to_volume_factor`, the `upstream_reservoirs` and the `upstream_turbines` of a reservoir | OSeMOSYS holds no cascade and no water, so a chain of reservoirs reaches one storage for each reservoir and no flow between them. |
 | The `operation_cost` of a reservoir | OSeMOSYS prices the activity of a technology and the capacity of a storage, and it prices neither a level shortage, nor a level surplus, nor spillage. |
 | The `efficiency`, the `conversion_factor`, the `outflow_limits`, the `travel_time` and the `powerhouse_elevation` of a `HydroTurbine` | The level of an energy reservoir is already the energy that its turbines can deliver, so the storage link of a turbine is 1 and its efficiency has no part in it. OSeMOSYS holds no water and no travel time. |
 | The `r`, the `x`, the `b`, the `g`, the `angle_limits` and the `parameter_units` of a `Line` | OSeMOSYS holds no electrical network, so a written model is a transport model with no impedance. |
