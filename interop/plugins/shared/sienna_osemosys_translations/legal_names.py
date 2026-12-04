@@ -8,6 +8,11 @@ member already holds takes a number after it. GNU MathProg reads a name of digit
 double, so `001` and `1` are one member of the written model and one of the two takes a number
 too.
 
+Two further rules come from `glpsol` itself. It reads a name of 100 characters and refuses a
+longer one, so a long name loses its tail. It reads a name of digits alone as a double and
+refuses a number above the largest double, so a name such as `1e309` takes an underscore
+before it, which makes `glpsol` read it as a name.
+
 The rename runs over the sets and the parameter tables together, after every component group
 has written its rows, so one member keeps one name everywhere in the written model.
 """
@@ -15,8 +20,9 @@ has written its rows, so one member keeps one name everywhere in the written mod
 from __future__ import annotations
 
 import logging
+import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 import polars as pl
@@ -48,15 +54,25 @@ _ILLEGAL_CHARACTERS = re.compile(r"[^A-Za-z0-9_]")
 # A name that GNU MathProg reads as a number and not as a symbolic name. A name that a point
 # or a sign holds is not one, because the normaliser writes an underscore in place of each.
 _MATHPROG_NUMBER = re.compile(r"[0-9]+([eE][+-]?[0-9]+)?")
+# The longest name that GNU MathProg reads. A longer one stops `glpsol` with "symbol too long".
+MAX_NAME_LENGTH = 100
 _RECORD_KIND = "name"
 _FIELD = "name"
 _DERIVATION = "the name that GNU MathProg can read, which holds letters, digits and underscores"
 _UNIQUE_DERIVATION = (
     "the name that GNU MathProg can read, with a number because another member took it first"
 )
-_WARNING = (
+_CHARACTER_WARNING = (
     "%s: %d member name(s) hold a character that GNU MathProg cannot read, so each one is "
     "renamed. Members: %s"
+)
+_LENGTH_WARNING = (
+    "%s: %d member name(s) hold more than 100 characters, which GNU MathProg refuses, so each "
+    "one loses its tail. Members: %s"
+)
+_RANGE_WARNING = (
+    "%s: %d member name(s) state a number above the largest double, which GNU MathProg refuses, "
+    "so each one takes an underscore before it. Members: %s"
 )
 _NUMBER_WARNING = (
     "%s: %d member name(s) state a number that another member of the same set states too, and "
@@ -74,8 +90,16 @@ class _Rename(NamedTuple):
 
 
 def normalise_member_name(name: str) -> str:
-    """One name with an underscore in place of each character that GNU MathProg cannot read."""
-    return _ILLEGAL_CHARACTERS.sub(MEMBER_NAME_SEPARATOR, name)
+    """One name that GNU MathProg reads, in place of one that it cannot.
+
+    Each character that a symbolic name cannot hold becomes an underscore, a name of more than
+    `MAX_NAME_LENGTH` characters loses its tail, and a name that states a number above the
+    largest double takes an underscore before it.
+    """
+    legal = _ILLEGAL_CHARACTERS.sub(MEMBER_NAME_SEPARATOR, name)[:MAX_NAME_LENGTH]
+    if _is_unholdable_number(legal):
+        return f"{MEMBER_NAME_SEPARATOR}{legal}"[:MAX_NAME_LENGTH]
+    return legal
 
 
 def build_read_name(name: str) -> str:
@@ -116,9 +140,15 @@ def _choose_free_name(wanted: str, taken: set[str]) -> str:
     if build_read_name(wanted) not in taken:
         return wanted
     number = 2
-    while build_read_name(f"{wanted}{MEMBER_NAME_SEPARATOR}{number}") in taken:
+    while build_read_name(_build_numbered_name(wanted, number)) in taken:
         number += 1
-    return f"{wanted}{MEMBER_NAME_SEPARATOR}{number}"
+    return _build_numbered_name(wanted, number)
+
+
+def _build_numbered_name(wanted: str, number: int) -> str:
+    """The name and a number after it, within the longest name that GNU MathProg reads."""
+    suffix = f"{MEMBER_NAME_SEPARATOR}{number}"
+    return f"{wanted[: MAX_NAME_LENGTH - len(suffix)]}{suffix}"
 
 
 def set_legal_member_names(state: State, recorder: ScopedRecorder) -> None:
@@ -204,8 +234,49 @@ def _report_renames(renames: Sequence[_Rename], recorder: ScopedRecorder) -> Non
         source = build_sienna_source(_RECORD_KIND, rename.source, _FIELD, rename.source)
         destination = build_osemosys_member(rename.set_name, rename.legal)
         recorder.append(build_derived([source], [destination], _build_derivation(rename)))
-    _warn_about_renames([r for r in renames if not _is_legal(r.source)], _WARNING)
-    _warn_about_renames([r for r in renames if _is_legal(r.source)], _NUMBER_WARNING)
+    _warn_about_faults(renames)
+
+
+class _NameFault(NamedTuple):
+    """One reason that GNU MathProg cannot read a Sienna name, and the warning that says so."""
+
+    is_faulty: Callable[[str], bool]
+    warning: str
+
+
+def _is_long(name: str) -> bool:
+    """Whether the name holds more characters than GNU MathProg reads."""
+    return len(name) > MAX_NAME_LENGTH
+
+
+def _is_unholdable_number(name: str) -> bool:
+    """Whether GNU MathProg reads the name as a number that no double holds."""
+    return _MATHPROG_NUMBER.fullmatch(name) is not None and not math.isfinite(float(name))
+
+
+def _has_illegal_character(name: str) -> bool:
+    """Whether the name holds a character that a symbolic name cannot hold."""
+    return _ILLEGAL_CHARACTERS.search(name) is not None
+
+
+_NAME_FAULTS: tuple[_NameFault, ...] = (
+    _NameFault(_is_long, _LENGTH_WARNING),
+    _NameFault(_is_unholdable_number, _RANGE_WARNING),
+    _NameFault(_has_illegal_character, _CHARACTER_WARNING),
+)
+
+
+def _choose_fault(name: str) -> _NameFault | None:
+    """The reason that GNU MathProg cannot read this name, or None where it reads it."""
+    return next((fault for fault in _NAME_FAULTS if fault.is_faulty(name)), None)
+
+
+def _warn_about_faults(renames: Sequence[_Rename]) -> None:
+    """One warning for each reason that a member of the lot took a new name."""
+    for fault in _NAME_FAULTS:
+        held = [r for r in renames if _choose_fault(r.source) is fault]
+        _warn_about_renames(held, fault.warning)
+    _warn_about_renames([r for r in renames if _choose_fault(r.source) is None], _NUMBER_WARNING)
 
 
 def _warn_about_renames(renames: Sequence[_Rename], warning: str) -> None:

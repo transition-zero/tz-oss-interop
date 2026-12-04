@@ -144,6 +144,7 @@ KIND_BY_SIENNA_TYPE = {
     "RenewableDispatch": "generator",
     "RenewableNonDispatch": "generator",
     "HydroDispatch": "generator",
+    "HydroTurbine": "generator",
     "PowerLoad": "load",
     "Line": "line",
     "TwoWindingTransformer": "transformer",

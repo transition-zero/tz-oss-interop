@@ -64,3 +64,25 @@ Feature: sienna-to-osemosys-csv writes a name that GNU MathProg can read
       | R1     | 001        | 2020 | 50    |
       | R1     | 1_2        | 2020 | 100   |
     And the log contains "member name(s) state a number that another member of the same set states too"
+
+  Scenario: a name of more than 100 characters loses its tail
+    GNU MathProg reads a name of 100 characters and refuses a longer one, so the leg writes the
+    first 100 characters of a longer name.
+    Given the system contains a ThermalStandard "GENERATORAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
+      | VALUE |
+      | GENERATORAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA |
+    And the log contains "member name(s) hold more than 100 characters"
+
+  Scenario: a name that states a number above the largest double takes an underscore
+    GNU MathProg reads a name of digits alone as a double and refuses a number that no double
+    holds, so such a name takes an underscore before it and reads as a name.
+    Given the system contains a ThermalStandard "1e309" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
+      | VALUE  |
+      | _1e309 |
+    And the log contains "member name(s) state a number above the largest double"

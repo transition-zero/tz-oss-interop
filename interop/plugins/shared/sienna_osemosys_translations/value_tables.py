@@ -21,7 +21,7 @@ only a later value that states a different number.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 from interop.core.pipeline import State
@@ -44,11 +44,16 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     LARGEST_VALUE,
+    UNHELD_YEAR_NOTE,
+    UNHELD_YEAR_WARNING,
+    UNWRITABLE_NOTE,
+    UNWRITABLE_WARNING,
     AbsentValue,
     WrittenValue,
     WrittenValues,
     is_writable_number,
 )
+from interop.plugins.shared.sienna_osemosys_translations.years import is_year_held
 from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
@@ -63,15 +68,6 @@ _SUMMED_PARAMETERS: frozenset[str] = frozenset(
     {FlowParameter.INPUT_ACTIVITY_RATIO, FlowParameter.OUTPUT_ACTIVITY_RATIO}
 )
 _ABSENT_WARNING = "%s: %d value(s) reach no row of the written model: %s. Each one: %s"
-_UNWRITABLE_NOTE = (
-    "the value of {parameter} comes to {value}, and a value above {largest} overflows the "
-    "model file, which multiplies a capacity by the 8760 of CapacityToActivityUnit, so the "
-    "written model holds no row for this key"
-)
-_UNWRITABLE_WARNING = (
-    "%s: %d value(s) of the group come to a number that the written model cannot hold, so it "
-    "holds no row for each: %s"
-)
 _REPEATED_WARNING = (
     "%s: %d value(s) state another number for a key of a parameter that a value of the group "
     "already states, so the written model keeps the first of each: %s"
@@ -82,8 +78,7 @@ def set_value_tables(
     state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
-    _report_unwritable(sources.values, recorder)
-    written = [value for value in sources.values if _is_writable(value)]
+    written = _drop_faulty(sources.values, recorder)
     for parameter in _list_parameters(written):
         stated = [value for value in written if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
@@ -92,32 +87,67 @@ def set_value_tables(
     _report_absent(sources, recorder)
 
 
-def _report_unwritable(values: Sequence[WrittenValue], recorder: ScopedRecorder) -> None:
-    """Say so where a value comes to no finite number, which no datafile holds.
+class _ValueFault(NamedTuple):
+    """One reason that the written model holds no row of a value, and what a report says."""
 
-    A Sienna field can state a number whose own units reach the written model as a number that
-    no datafile holds, so the leg leaves that one value out and keeps every other value of its
-    component.
+    is_faulty: Callable[[WrittenValue], bool]
+    build_note: Callable[[WrittenValue], str]
+    warning: str
+
+
+def _is_unwritable(value: WrittenValue) -> bool:
+    """A Sienna field can state a number whose own units reach the written model as a number
+    that no datafile holds."""
+    return not is_writable_number(value.value)
+
+
+def _build_unwritable_note(value: WrittenValue) -> str:
+    return UNWRITABLE_NOTE.format(
+        parameter=value.parameter, value=value.value, largest=LARGEST_VALUE
+    )
+
+
+def _is_year_unheld(value: WrittenValue) -> bool:
+    """The year column of a canonical table is an `Int64`, so a wider year reaches no table."""
+    return not is_year_held(value.year)
+
+
+def _build_unheld_year_note(value: WrittenValue) -> str:
+    return UNHELD_YEAR_NOTE.format(parameter=value.parameter, year=value.year)
+
+
+_VALUE_FAULTS: tuple[_ValueFault, ...] = (
+    _ValueFault(_is_unwritable, _build_unwritable_note, UNWRITABLE_WARNING),
+    _ValueFault(_is_year_unheld, _build_unheld_year_note, UNHELD_YEAR_WARNING),
+)
+
+
+def _drop_faulty(values: Sequence[WrittenValue], recorder: ScopedRecorder) -> list[WrittenValue]:
+    """Each value that the written model holds a row of, with a report for each other value.
+
+    The leg leaves one faulty value out and keeps every other value of its component.
     """
-    unwritable = [value for value in values if not _is_writable(value)]
-    for value in unwritable:
-        note = _UNWRITABLE_NOTE.format(
-            parameter=value.parameter, value=value.value, largest=LARGEST_VALUE
-        )
-        recorder.append(build_not_mapped(value.sources, note))
-    _warn_unwritable(unwritable)
+    found = [(value, _find_fault(value)) for value in values]
+    for fault in _VALUE_FAULTS:
+        _report_fault([value for value, held in found if held is fault], fault, recorder)
+    return [value for value, held in found if held is None]
 
 
-def _is_writable(value: WrittenValue) -> bool:
-    return is_writable_number(value.value)
+def _find_fault(value: WrittenValue) -> _ValueFault | None:
+    """The first reason that the written model holds no row of the value, where one holds."""
+    return next((fault for fault in _VALUE_FAULTS if fault.is_faulty(value)), None)
 
 
-def _warn_unwritable(unwritable: Sequence[WrittenValue]) -> None:
-    """One warning naming a few of the values, where the list holds any."""
-    if not unwritable:
+def _report_fault(
+    faulty: Sequence[WrittenValue], fault: _ValueFault, recorder: ScopedRecorder
+) -> None:
+    """One `NOT_MAPPED` event for each value of one fault, and one warning for the lot."""
+    if not faulty:
         return
-    names = [f"{value.parameter} {_build_name(value)}" for value in unwritable]
-    log.warning(_UNWRITABLE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    for value in faulty:
+        recorder.append(build_not_mapped(value.sources, fault.build_note(value)))
+    names = [f"{value.parameter} {_build_name(value)}" for value in faulty]
+    log.warning(fault.warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _list_parameters(values: Sequence[WrittenValue]) -> list[str]:

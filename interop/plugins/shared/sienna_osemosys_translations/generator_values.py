@@ -57,6 +57,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_modes import 
     list_mode_records,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
+from interop.plugins.shared.sienna_osemosys_translations.years import is_year_held
 
 # The unit that an event states for the value of the row.
 UNIT = "unit"
@@ -134,7 +135,18 @@ _COST_FIELD = "variable_cost"
 _RATES_FIELD = "emission_rates"
 
 
-def build_generator_values(sources: GeneratorSources) -> pl.DataFrame:
+class GeneratorValues(NamedTuple):
+    """Each value of each technology, and each value that no canonical table keys.
+
+    A canonical table keys its years in an `Int64` column, so a value of a wider year reaches
+    no table at all and travels outside the table. `set_generator_value_tables` reports it.
+    """
+
+    held: pl.DataFrame
+    unheld: tuple[dict[str, Any], ...]
+
+
+def build_generator_values(sources: GeneratorSources) -> GeneratorValues:
     """One row for each cost, each emission rate and each bound of each technology."""
     rows = [
         _build_row(row, value)
@@ -143,7 +155,9 @@ def build_generator_values(sources: GeneratorSources) -> pl.DataFrame:
             row, sources.records.get_fields(row[TECHNOLOGY], VALUE_MAPPED_FIELDS)
         )
     ]
-    return pl.DataFrame(rows, schema=VALUES_SCHEMA)
+    held = [row for row in rows if is_year_held(row[YEAR])]
+    unheld = tuple(row for row in rows if not is_year_held(row[YEAR]))
+    return GeneratorValues(pl.DataFrame(held, schema=VALUES_SCHEMA), unheld)
 
 
 def _build_row(generator: dict[str, Any], value: _Value) -> dict[str, Any]:

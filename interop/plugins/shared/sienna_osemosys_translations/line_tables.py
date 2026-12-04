@@ -51,7 +51,7 @@ from interop.plugins.shared.sienna_osemosys_translations.line_columns import (
     SOURCE_COMPONENT,
 )
 from interop.plugins.shared.sienna_osemosys_translations.lines import LineSources
-from interop.plugins.shared.sienna_osemosys_translations.series import list_short_series
+from interop.plugins.shared.sienna_osemosys_translations.series import build_short_series
 from interop.plugins.shared.sienna_osemosys_translations.value_tables import set_value_tables
 from interop.plugins.shared.warning_text import name_a_few
 
@@ -127,7 +127,7 @@ def _drop_short_series(
     stated = _find_companion_series(state)
     if stated is None:
         return None
-    short = list_short_series(stated, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
+    short = build_short_series(stated, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
     if not short:
         return stated
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()

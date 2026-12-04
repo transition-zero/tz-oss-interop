@@ -66,8 +66,9 @@ _INVENTED_YEAR_SPLIT_NOTE = (
 )
 _DAYS_DERIVATION = "the days_in_day_type of the representative period, as it stands"
 _INVENTED_DAYS_NOTE = (
-    "no representative period states the day structure of the calendar, so each season of it "
-    "holds one day and no Sienna field states the days of that day type"
+    "no representative period states the day structure of the calendar, so the days of this "
+    "day type are the weight of its timeslice over the step that one daily time bracket "
+    "covers, and no Sienna field states them"
 )
 
 

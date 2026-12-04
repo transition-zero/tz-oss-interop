@@ -24,6 +24,29 @@ FIRST_MODE = "1"
 LARGEST_VALUE = sys.float_info.max / CAPACITY_TO_ACTIVITY
 
 
+# What a report says against one value that the written model cannot hold.
+UNWRITABLE_NOTE = (
+    "the value of {parameter} comes to {value}, and a value above {largest} overflows the "
+    "model file, which multiplies a capacity by the 8760 of CapacityToActivityUnit, so the "
+    "written model holds no row for this key"
+)
+UNWRITABLE_WARNING = (
+    "%s: %d value(s) of the group come to a number that the written model cannot hold, so it "
+    "holds no row for each: %s"
+)
+
+# What a report says against one value that no canonical table keys by its own year.
+UNHELD_YEAR_NOTE = (
+    "the value of {parameter} holds in the year {year}, and the year column of a canonical "
+    "table is an Int64, so a year outside that range reaches no table at all and the written "
+    "model holds no row for this key"
+)
+UNHELD_YEAR_WARNING = (
+    "%s: %d value(s) of the group hold in a year that no canonical table keys, so the written "
+    "model holds no row for each: %s"
+)
+
+
 def is_writable_number(number: float) -> bool:
     """Whether the written model holds this number, which the model file must still multiply."""
     return math.isfinite(number) and abs(number) <= LARGEST_VALUE

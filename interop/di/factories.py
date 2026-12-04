@@ -132,10 +132,13 @@ def make_validator_factory(
     return factory
 
 
-def make_sink_factory(registry: Registry, fs: FilesystemPort) -> SinkFactory:
+def make_sink_factory(
+    registry: Registry, fs: FilesystemPort, recorder: EventRecorder
+) -> SinkFactory:
     def factory(name: str) -> Sink:
         cls = _resolve(registry, Category.SINKS, name)
-        instance: Sink = _instantiate(cls, fs=fs)
+        scoped = ScopedRecorder(recorder, step=name)
+        instance: Sink = _instantiate(cls, fs=fs, recorder=scoped)
         return instance
 
     return factory

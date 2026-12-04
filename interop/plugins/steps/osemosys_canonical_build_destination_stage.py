@@ -36,13 +36,13 @@ class OsemosysCanonicalBuildDestinationStage(TranslationStep):
             set_destination_canonical_table(state, canonical)
         defaults = _find_destination_defaults(state)
         if defaults is not None:
-            keyed = _list_keyed_parameters(state)
+            keyed = _build_keyed_parameters(state)
             resolved = build_resolved_defaults(defaults.table.collect(), keyed, self._recorder)
             set_destination_canonical_table(state, defaults._replace(table=resolved.lazy()))
         return state
 
 
-def _list_keyed_parameters(state: State) -> frozenset[str]:
+def _build_keyed_parameters(state: State) -> frozenset[str]:
     """Each parameter whose own table states a row, which its default does not hold."""
     return frozenset(
         canonical.name

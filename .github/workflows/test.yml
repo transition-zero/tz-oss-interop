@@ -13,11 +13,7 @@ jobs:
   test:
     needs: versions
     runs-on: ${{ matrix.os }}
-    # The Windows runner runs this suite in about half again the time the Linux one takes, and
-    # the suite grows with each pipeline. A cap of 30 minutes cancelled a Windows job whose
-    # tests had already passed, in the step that writes the coverage report, so the Windows
-    # legs get a cap of their own. Each cap still catches a hang, which would otherwise hold a
-    # runner for six hours.
+    # A cap of 30 minutes cancelled a Windows job whose tests had already passed.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 50 || 30 }}
     strategy:
       fail-fast: false

@@ -6,7 +6,9 @@ that member states a storage link. So each reservoir becomes one `STORAGE` membe
 turbine that the reservoir feeds gains the link that spends its energy.
 
 The generator group already wrote each turbine as a technology, so this group joins to the
-table of that group and writes no second technology for a turbine. The inflow of the reservoir
+table of that group and writes no second technology for a turbine. A turbine draws on its
+reservoir in every mode that it runs in, so each mode of it gains a link: a mode with no link
+would put energy on the bus and take none out of the reservoir. The inflow of the reservoir
 has no Sienna technology behind it, so the group writes one charging technology of its own,
 named `<reservoir>_inflow`, whose fleet is the megawatts of the inflow.
 
@@ -18,14 +20,17 @@ reservoir is left out.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+import logging
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, NamedTuple
 
 import polars as pl
 
+from interop.core.extensions import ExtensionLookup, GeneratorExtension
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import (
+    EXTENSIONS_PREFIX,
     UNIT_MW,
     UNIT_MWH,
     UNIT_MWH_PER_YEAR,
@@ -59,11 +64,17 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
     NO_INVESTMENT,
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
-from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
+from interop.plugins.shared.sienna_osemosys_translations.events import (
+    build_not_mapped,
+    build_sienna_source,
+)
 from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
     CAPACITY_ATTRIBUTE,
     CAPACITY_MW,
     HELD_MODE,
+)
+from interop.plugins.shared.sienna_osemosys_translations.generator_modes import (
+    list_mode_records,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
@@ -86,7 +97,10 @@ from interop.plugins.shared.translation_runner import (
     drop_skipped,
     report_not_mapped,
 )
+from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
+
+log = logging.getLogger(__name__)
 
 # The integer id that a reservoir names one of its downstream turbines under.
 TURBINE_ID = "turbine_id"
@@ -111,6 +125,16 @@ _DRAW_DERIVATION = (
     "1, because one unit of the activity of the turbine spends one MWh of the energy of the "
     "reservoir"
 )
+_MODE_LINK_NOTE = (
+    "no Sienna field states the storage link of the mode {mode} of this turbine, so the leg "
+    "writes 1 and one unit of the activity of that mode draws one MWh of the reservoir, "
+    "whatever ratio the mode states"
+)
+_MODE_LINK_WARNING = (
+    "%s: %d turbine mode(s) state no storage link of their own, so each one draws one MWh of "
+    "its reservoir for one unit of its activity: %s"
+)
+_MODES_FIELDS = ("operating_modes",)
 _INFLOW_LINK_DERIVATION = (
     "1, because one unit of the activity of the inflow technology stores one MWh of the energy "
     "of the reservoir"
@@ -174,14 +198,18 @@ class SkippedAttribute(NamedTuple):
 
 
 class TurbineDraw(NamedTuple):
-    """One turbine that draws on a reservoir: the technology, its region, its mode and its
-    fleet."""
+    """One mode of one turbine that draws on a reservoir, and the fleet of that turbine.
+
+    `is_held` says that the mode is the one the Sienna component itself runs. Every other mode
+    comes from the `operating_modes` of the record, which states no storage link.
+    """
 
     technology: str
     region: str
     mode: str
     capacity_mw: float
     capacity_attribute: str
+    is_held: bool = True
 
 
 class ReservoirRow(NamedTuple):
@@ -253,14 +281,40 @@ def _list_reservoirs(
     staged = state.source_topology.get(SiennaTable.RESERVOIRS)
     if staged is None:
         return []
-    taken = list_taken_technology_names(state)
+    taken = list_taken_technology_names(state, recorder)
     rules = _list_level_rules(taken)
     read = drop_skipped(_enrich_stated_fields(staged.collect()), rules, recorder)
     draws = _build_turbine_draws(state, read, generators.table)
     kept = drop_skipped(_enrich_draw_counts(read, draws), _list_turbine_rules(), recorder)
     _report_outflow(kept, recorder)
     _report_inflow_series(state, kept, recorder)
-    return [_build_reservoir(row, draws) for row in kept.iter_rows(named=True)]
+    built = [_build_reservoir(row, draws, generators.records) for row in kept.iter_rows(named=True)]
+    _report_mode_links(built, recorder)
+    return built
+
+
+def _report_mode_links(reservoirs: Sequence[ReservoirRow], recorder: ScopedRecorder) -> None:
+    """One `NOT_MAPPED` event for each turbine mode whose storage link no Sienna field states."""
+    named = [
+        (reservoir, turbine)
+        for reservoir in reservoirs
+        for turbine in reservoir.turbines
+        if not turbine.is_held
+    ]
+    for reservoir, turbine in named:
+        attribute = f"{EXTENSIONS_PREFIX}operating_modes.{turbine.mode}"
+        stated = StatedField(attribute, WHOLE_LINK, UNIT_PER_UNIT)
+        note = _MODE_LINK_NOTE.format(mode=turbine.mode)
+        recorder.append(build_not_mapped([reservoir.build_source(stated)], note))
+    _warn_mode_links(named)
+
+
+def _warn_mode_links(named: Sequence[tuple[ReservoirRow, TurbineDraw]]) -> None:
+    """One warning naming a few of the modes, where the system holds any."""
+    if not named:
+        return
+    labels = [f"{turbine.technology}/{turbine.mode}" for _, turbine in named]
+    log.warning(_MODE_LINK_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(labels), name_a_few(labels))
 
 
 def _enrich_stated_fields(table: pl.DataFrame) -> pl.DataFrame:
@@ -330,7 +384,9 @@ def _enrich_draw_counts(reservoirs: pl.DataFrame, draws: pl.DataFrame) -> pl.Dat
     )
 
 
-def _build_reservoir(row: dict[str, Any], draws: pl.DataFrame) -> ReservoirRow:
+def _build_reservoir(
+    row: dict[str, Any], draws: pl.DataFrame, records: ExtensionLookup[GeneratorExtension]
+) -> ReservoirRow:
     limits = row[SiennaHydroReservoirCol.STORAGE_LEVEL_LIMITS] or {}
     return ReservoirRow(
         name=row[SiennaHydroReservoirCol.NAME],
@@ -339,23 +395,37 @@ def _build_reservoir(row: dict[str, Any], draws: pl.DataFrame) -> ReservoirRow:
         initial_level_mwh=float(row[SiennaHydroReservoirCol.INITIAL_LEVEL]),
         lowest_level_mwh=float(limits[SiennaStructField.MIN] or 0.0),
         inflow_mw=float(row[SiennaHydroReservoirCol.INFLOW]),
-        turbines=_list_turbine_draws(row[SiennaHydroReservoirCol.NAME], draws),
+        turbines=_list_turbine_draws(row[SiennaHydroReservoirCol.NAME], draws, records),
     )
 
 
-def _list_turbine_draws(name: str, draws: pl.DataFrame) -> tuple[TurbineDraw, ...]:
-    """Each turbine of one reservoir, in the order that the reservoir names them."""
+def _list_turbine_draws(
+    name: str, draws: pl.DataFrame, records: ExtensionLookup[GeneratorExtension]
+) -> tuple[TurbineDraw, ...]:
+    """Each turbine of one reservoir, once for each mode that it runs in."""
     rows = draws.filter(pl.col(SiennaHydroReservoirCol.NAME) == name)
     return tuple(
         TurbineDraw(
             row[TECHNOLOGY],
             row[REGION],
-            row[HELD_MODE],
+            mode,
             float(row[CAPACITY_MW]),
             row[CAPACITY_ATTRIBUTE],
+            is_held=mode == str(row[HELD_MODE]),
         )
         for row in rows.iter_rows(named=True)
+        for mode in _list_turbine_modes(row, records)
     )
+
+
+def _list_turbine_modes(
+    row: dict[str, Any], records: ExtensionLookup[GeneratorExtension]
+) -> list[str]:
+    """The mode that the Sienna turbine runs, and each other mode that its record states."""
+    held = str(row[HELD_MODE])
+    record = records.get_fields(row[TECHNOLOGY], _MODES_FIELDS)
+    others = [mode.mode for mode in list_mode_records(record) if mode.mode != held]
+    return [held, *dict.fromkeys(others)]
 
 
 # --- the values of one reservoir ------------------------------------------------

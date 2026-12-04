@@ -69,7 +69,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_flows import 
     build_generator_flows,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
-from interop.plugins.shared.sienna_osemosys_translations.series import list_short_series
+from interop.plugins.shared.sienna_osemosys_translations.series import build_short_series
 from interop.plugins.shared.sienna_osemosys_translations.written_values import LARGEST_VALUE
 from interop.plugins.shared.translation_runner import SkipReport, filter_component
 from interop.plugins.shared.warning_text import name_a_few
@@ -144,12 +144,9 @@ def set_generator_tables(
     recorder: ScopedRecorder,
 ) -> None:
     """Write the fleet, the flows and the hourly share of each technology, over every year."""
-    if sources.table.height == 0:
-        return
-    held = _drop_unwritable_capacity(sources.table, recorder)
+    held = sources.table
     if held.height == 0:
         return
-    sources = replace(sources, table=held)
     flows = build_generator_flows(sources, recorder)
     _set_residual_capacity(state, held, years, recorder)
     _set_no_investment(state, held, years, recorder)
@@ -161,7 +158,7 @@ def set_generator_tables(
 # --- the fleet ------------------------------------------------------------------
 
 
-def _drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
     """Each generator whose base power the written model holds as a number.
 
     `CAa4_Constraint_Capacity` multiplies a capacity by `CapacityToActivityUnit`, so a
@@ -321,7 +318,7 @@ def _report_short_series(
     the written model would let the technology run at its whole fleet in it. The leg writes a
     share of 0 in each such timeslice and says what that costs.
     """
-    short = list_short_series(sources.series, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
+    short = build_short_series(sources.series, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
     if not short:
         return []
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
@@ -333,11 +330,21 @@ def _report_short_series(
         source = _build_source(row, row[CAPACITY_ATTRIBUTE], row[CAPACITY_MW], UNIT_MW)
         note = _SHORT_SERIES_NOTE.format(covered=covered, whole=whole)
         recorder.append(build_not_mapped([source], note))
-    names = sorted(short)
+    _warn_about_short_series([name for name in sorted(short) if name in behind], whole)
+    return sorted(short)
+
+
+def _warn_about_short_series(reported: Sequence[str], whole: int) -> None:
+    """One warning naming the technologies that the report names, and no other series."""
+    if not reported:
+        return
     log.warning(
-        _SHORT_SERIES_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), whole, name_a_few(names)
+        _SHORT_SERIES_WARNING,
+        SIENNA_TO_OSEMOSYS_PIPELINE,
+        len(reported),
+        whole,
+        name_a_few(reported),
     )
-    return names
 
 
 def _build_shares(

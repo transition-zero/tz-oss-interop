@@ -6,12 +6,15 @@ the operating modes of a technology, keys yearly values too, so the walk goes in
 
 A nested record can also name one year as a field of its own: the limit of a constraint record
 states the year that it holds in, so that year is a year of the model too.
+
+A canonical table holds its years in an `Int64` column, so a year above that range stops the
+table itself. The reader therefore gives such a year back on its own, and the caller reports it.
 """
 
 from __future__ import annotations
 
 import functools
-from typing import get_args, get_origin
+from typing import NamedTuple, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -21,15 +24,36 @@ from interop.core.extensions import ExtensionReader, Extensions
 _YEAR_KEYED = (ByYear, FlagByYear)
 # The field that a nested record names one year of its own under.
 _STATED_YEAR_FIELD = "investment_period"
+# The widest year that a canonical table holds, because its year column is an `Int64`.
+LARGEST_YEAR = 2**63 - 1
+SMALLEST_YEAR = -(2**63)
 
 
-def list_sidecar_years(reader: ExtensionReader) -> list[int]:
+class SidecarYears(NamedTuple):
+    """The years that the sidecar names: the ones a canonical table holds, and the rest."""
+
+    held: list[int]
+    unheld: list[int]
+
+
+def list_sidecar_years(reader: ExtensionReader) -> SidecarYears:
     """The years of the whole sidecar, in order. Reading them marks no record as read."""
     years: set[int] = set()
     for model in _list_record_models():
         for record in reader.read(model).list_records():
             years |= _list_record_years(record)
-    return sorted(years)
+    return SidecarYears(
+        sorted(year for year in years if is_year_held(year)),
+        sorted(year for year in years if not is_year_held(year)),
+    )
+
+
+def is_year_held(year: int | None) -> bool:
+    """Whether the year column of a canonical table holds this year.
+
+    A value with no year of its own holds in every year of the model, so every table keys it.
+    """
+    return year is None or SMALLEST_YEAR <= year <= LARGEST_YEAR
 
 
 def _list_record_models() -> tuple[type[ExtensionRecord], ...]:

@@ -24,6 +24,7 @@ from typing import Any, NamedTuple
 
 import polars as pl
 
+from interop.core.extensions import ExtensionKind
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.osemosys_canonical.constants import STORAGE, TECHNOLOGY
@@ -38,6 +39,9 @@ from interop.plugins.shared.sienna_constants import (
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
+from interop.plugins.shared.sienna_osemosys_translations.conversions import (
+    list_conversion_technologies,
+)
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_component_skipped,
     build_not_mapped,
@@ -48,6 +52,7 @@ from interop.plugins.shared.sienna_osemosys_translations.storage_members import 
     build_discharge_technology,
     build_inflow_technology,
     list_taken_technology_names,
+    read_conversion_records,
 )
 from interop.plugins.shared.warning_text import name_a_few
 
@@ -165,11 +170,12 @@ def _report_shared_names(state: State, recorder: ScopedRecorder) -> None:
     share every row of every parameter that keys by that member. Two components that reach
     two different sets collide in nothing, so a load and a generator of one name are no clash.
     """
-    taken = list_taken_technology_names(state)
+    taken = list_taken_technology_names(state, recorder)
+    records = list_conversion_technologies(state, read_conversion_records(state, recorder))
     shared = [
         (named.kind, name, held)
         for named in _NAMED_SETS
-        for name, held in sorted(_build_components_by_name(state, named, taken).items())
+        for name, held in sorted(_build_components_by_name(state, named, taken, records).items())
         if held.components > 1
     ]
     for set_name, name, held in shared:
@@ -199,14 +205,15 @@ class _HeldMember(NamedTuple):
 
 
 def _build_components_by_name(
-    state: State, named: _NamedSet, taken: frozenset[str]
+    state: State, named: _NamedSet, taken: frozenset[str], records: frozenset[str]
 ) -> dict[str, _HeldMember]:
     """The components behind each member that the tables of `named` reach, by its name.
 
     The count is of components and not of types, because two components of one type and one
-    name reach one member too.
+    name reach one member too. A `conversion` record of the sidecar names a technology that no
+    staged table holds, so it counts as a component of that member.
     """
-    held: dict[str, _HeldMember] = {}
+    held: dict[str, _HeldMember] = _build_record_members(named, records)
     for table_key in named.tables:
         for row in _list_rows(state, table_key, SIENNA_NAME_COLUMN):
             name = row.get(SIENNA_NAME_COLUMN)
@@ -216,6 +223,14 @@ def _build_components_by_name(
             for member in named.build_members(str(name), table_key, taken):
                 held[member] = held.get(member, _HeldMember(0, ())).build_with_type(found)
     return held
+
+
+def _build_record_members(named: _NamedSet, records: frozenset[str]) -> dict[str, _HeldMember]:
+    """Each technology that a `conversion` record of the sidecar names, by its name."""
+    if named.kind != TECHNOLOGY:
+        return {}
+    kind = ExtensionKind.CONVERSION.value
+    return {name: _HeldMember(1, (kind,)) for name in sorted(records)}
 
 
 def _report_transformers(state: State, recorder: ScopedRecorder) -> None:

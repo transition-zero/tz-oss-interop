@@ -173,7 +173,7 @@ class PluginProvider(Provider):
 
     @provide
     def sink_factory_builder(self, registry: Registry) -> SinkFactoryBuilder:
-        return lambda fs: make_sink_factory(registry, fs)
+        return lambda fs, recorder: make_sink_factory(registry, fs, recorder)
 
     @provide
     def validator_factory_builder(self, registry: Registry) -> ValidatorFactoryBuilder:

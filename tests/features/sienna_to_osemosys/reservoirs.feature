@@ -34,6 +34,23 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
       | R1     | DAM_G      | DAM     | 1                 | 1     |
     And the file "decisions.md" contains "ResidualStorageCapacity"
 
+  Scenario: every mode of a turbine draws on the reservoir that feeds it
+    A record states the other modes of a turbine, and the leg writes an activity ratio for
+    each one, so a mode with no storage link would put energy on the bus and take none out of
+    the reservoir.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 0
+    And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
+    And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
+    And the HydroTurbine "DAM_G" has ext "operating_modes" set to [{"mode": "2", "variable_cost": 5.0, "output_ratios": {"electricity": 0.8}}]
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TechnologyFromStorage.csv" states the values:
+      | REGION | TECHNOLOGY | STORAGE | MODE_OF_OPERATION | VALUE |
+      | R1     | DAM_G      | DAM     | 1                 | 1     |
+      | R1     | DAM_G      | DAM     | 2                 | 1     |
+    And the log contains "turbine mode(s) state no storage link of their own"
+    And the file "decisions.md" contains "no Sienna field states the storage link of the mode 2"
+
   Scenario: the reservoir states the rate at which it can charge and discharge
     `SC6_MaxDischargeConstraint` bounds the discharge of every member of the STORAGE set, and
     the default of `StorageMaxDischargeRate` is 0, so a reservoir with no rate stops its own

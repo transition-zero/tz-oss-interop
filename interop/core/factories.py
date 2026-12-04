@@ -18,7 +18,7 @@ SourceFactory: TypeAlias = Callable[[str], Source]
 StepFactory: TypeAlias = Callable[[str, PipelineSteps], TranslationStep]
 SinkFactory: TypeAlias = Callable[[str], Sink]
 ValidatorFactory: TypeAlias = Callable[[str], Validator]
-SinkFactoryBuilder: TypeAlias = Callable[[FilesystemPort], SinkFactory]
+SinkFactoryBuilder: TypeAlias = Callable[[FilesystemPort, EventRecorder], SinkFactory]
 # Do not collapse this into a plain factory. A composed run binds each leg's source to the
 # filesystem that end of the chain uses, so there is no one process-wide port to bake in.
 SourceFactoryBuilder: TypeAlias = Callable[

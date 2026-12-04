@@ -12,9 +12,14 @@ from typing import Any
 
 import polars as pl
 
+from interop.core.extensions import ConversionExtension, ExtensionLookup
 from interop.core.pipeline import State
+from interop.core.reporting import EventRecorder
 from interop.plugins.shared.sienna_constants import SIENNA_NAME_COLUMN, SiennaTable
 from interop.plugins.shared.sienna_osemosys_translations.constants import MEMBER_NAME_SEPARATOR
+from interop.plugins.shared.sienna_osemosys_translations.conversions import (
+    list_conversion_technologies,
+)
 
 # What a warning of the storage group counts, and what one of the reservoir group counts.
 STORAGE_COUNTED_NOUN = "storage(s)"
@@ -51,14 +56,26 @@ TAKEN_NAME_TABLES: tuple[str, ...] = (
 )
 
 
-def list_taken_technology_names(state: State) -> frozenset[str]:
-    """Each name that a component of the system gives a technology of the written model."""
-    return frozenset(
+def list_taken_technology_names(state: State, recorder: EventRecorder) -> frozenset[str]:
+    """Each name that a component or a sidecar record gives a technology of the written model.
+
+    A `conversion` record names a technology that no Sienna component holds, so an invented
+    name that such a record already holds is taken too.
+    """
+    staged = frozenset(
         str(name)
         for table_key in TAKEN_NAME_TABLES
         for name in _list_names(state, table_key)
         if name is not None
     )
+    return staged | list_conversion_technologies(state, read_conversion_records(state, recorder))
+
+
+def read_conversion_records(
+    state: State, recorder: EventRecorder
+) -> ExtensionLookup[ConversionExtension]:
+    """The `conversion` records of the sidecar, under a reader of the asking step."""
+    return state.extension_reader(recorder).read(ConversionExtension)
 
 
 def _list_names(state: State, table_key: str) -> list[Any]:

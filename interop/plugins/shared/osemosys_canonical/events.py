@@ -50,6 +50,20 @@ def record_value_derived(
     )
 
 
+def record_unwritten_table(recorder: EventRecorder, kind: TableKind, name: str, note: str) -> None:
+    """One `NOT_MAPPED` event for a canonical table that the written model holds no file of.
+
+    The sink writes the model, so it is the one place that knows which table reached no file.
+    """
+    recorder.append(
+        TranslationEvent(
+            kind=EventKind.NOT_MAPPED,
+            sources=[SourceField(framework=CANONICAL_FRAMEWORK, component=kind.value, name=name)],
+            note=note,
+        )
+    )
+
+
 class AppliedDefault(NamedTuple):
     """`attribute` is the column of the defaults table that the stage fills, and `value` its
     value."""

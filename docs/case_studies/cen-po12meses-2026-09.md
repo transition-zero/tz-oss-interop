@@ -453,7 +453,7 @@ technologies. `VariableCost` holds a cost for 620 technologies.
 | The build cost of a storage | 144 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 144 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row |
-| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` got no row in this run. The leg now writes a day structure of the series where the system holds a storage, so a new run writes all five. |
 
 **28 of the 140 regions that hold a demand hold no supply.** A region of this written model
 supplies electricity only where a generator or a storage sits on its bus. Every line is out,

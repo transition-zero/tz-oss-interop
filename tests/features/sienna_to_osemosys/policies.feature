@@ -305,6 +305,8 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     Then the pipeline exit code is 0
     And the file "outputs/model/csv/REGIONGROUP.csv" does not exist
     And the file "outputs/model/csv/AnnualEmissionLimitRegionGroup.csv" does not exist
+    And the log contains "come from outside the core OSeMOSYS parameter set"
+    And the file "decisions.md" contains "and not from the core OSeMOSYS parameter set"
 
   Scenario: a member of a class that no key column holds is reported
     OSeMOSYS keys a tag of a policy by a region, a fuel or a technology, so a member of

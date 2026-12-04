@@ -25,6 +25,12 @@ _SHORT_NAME_KEY = "short_name"
 MAX_NAME_LENGTH = 31
 # What a word of a table name looks like, where a capital letter opens each word.
 _WORD_PATTERN = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
+# A digit of a table name, which a short name must not carry.
+_DIGIT_PATTERN = re.compile(r"[0-9]")
+# The word that stands for a table name of digits alone, which leaves no word behind.
+_DIGITLESS_WORD = "Table"
+# The letter that marks apart two names that the walk over the endings leaves the same.
+_CLASH_LETTER = "X"
 # A table name becomes a file name in the staging directory, so it must not leave it.
 _UNSAFE_NAME_PARTS = ("/", "\\", "..")
 
@@ -110,11 +116,15 @@ def build_short_names(names: Sequence[str]) -> dict[str, str]:
     """The short name of each name that is too long for otoole, where no two names share one.
 
     otoole refuses a configuration that names a table in more than `MAX_NAME_LENGTH`
-    characters and states no `short_name`, and it refuses a short name that holds a digit. No
-    canonical parameter name holds a digit, so a name built of the whole words of one holds
-    none either: the last word of the name, after as many of its first words as fit. Two names
-    of one family differ in their last words, such as `LowerLimit` against `UpperLimit`, so a
-    name that another name takes keeps one more word of its end.
+    characters and states no `short_name`, and it refuses a short name that holds a digit. So
+    the short name is built of the whole words of the long name, with every digit taken out:
+    the last word of the name, after as many of its first words as fit. Two names of one
+    family differ in their last words, such as `LowerLimit` against `UpperLimit`, so a name
+    that another name takes keeps one more word of its end.
+
+    An extension table carries a publisher's own name, which can hold a digit and can hold no
+    word boundary at all, so the walk over the endings can leave two names the same and can
+    leave one name empty. `_build_unique_names` settles both.
     """
     taken = {name for name in names if len(name) <= MAX_NAME_LENGTH}
     endings = {name: 1 for name in sorted(names) if len(name) > MAX_NAME_LENGTH}
@@ -122,11 +132,37 @@ def build_short_names(names: Sequence[str]) -> dict[str, str]:
     for _ in range(MAX_NAME_LENGTH):
         clashing = _list_clashing(short_names, taken)
         if not clashing:
-            return short_names
+            break
         for name in clashing:
             endings[name] += 1
         short_names = _build_names_by_ending(endings)
-    return short_names
+    return _build_unique_names(short_names, taken)
+
+
+def _build_unique_names(short_names: Mapping[str, str], taken: set[str]) -> dict[str, str]:
+    """One short name for each name, where no two are the same and none is empty.
+
+    The walk over the endings separates two names of one family. It cannot separate two names
+    that hold one word each, so a name that another name still takes grows a tail of letters.
+    """
+    held = set(taken)
+    unique = {}
+    for name, short in sorted(short_names.items()):
+        chosen = short or _DIGITLESS_WORD
+        for letters in range(1, MAX_NAME_LENGTH):
+            if chosen not in held:
+                break
+            chosen = _build_lettered_name(short or _DIGITLESS_WORD, letters)
+        held.add(chosen)
+        unique[name] = chosen
+    return unique
+
+
+def _build_lettered_name(short: str, letters: int) -> str:
+    """The short name again, under a tail that marks it apart from the name that it clashed
+    with. otoole refuses a short name that holds a digit, so the tail holds letters alone."""
+    tail = _CLASH_LETTER * letters
+    return f"{short[: MAX_NAME_LENGTH - len(tail)]}{tail}"
 
 
 def _build_names_by_ending(endings: Mapping[str, int]) -> dict[str, str]:
@@ -140,19 +176,26 @@ def _list_clashing(short_names: Mapping[str, str], taken: set[str]) -> list[str]
 
 
 def _list_words(name: str) -> list[str]:
-    """The words of a name that joins each word to the next with a capital letter."""
-    return _WORD_PATTERN.findall(name) or [name]
+    """The words of a name that joins each word to the next with a capital letter.
+
+    otoole refuses a short name that holds a digit, so no digit of the name reaches a word.
+    """
+    digitless = _DIGIT_PATTERN.sub("", name)
+    return _WORD_PATTERN.findall(digitless) or [digitless]
 
 
 def _build_short_name(words: Sequence[str], ending: int) -> str:
-    """The last `ending` words of the name, after as many of its first words as fit."""
+    """The last `ending` words of the name, after as many of its first words as fit.
+
+    A name of one long word leaves no head and no tail, so the name itself stands in for both.
+    """
     tail = "".join(words[max(len(words) - ending, 1) :])
     head = ""
     for word in words[: max(len(words) - ending, 1)]:
         if len(head) + len(word) + len(tail) > MAX_NAME_LENGTH:
             break
         head += word
-    return f"{head}{tail}"[:MAX_NAME_LENGTH]
+    return f"{head}{tail}"[:MAX_NAME_LENGTH] or "".join(words)[:MAX_NAME_LENGTH]
 
 
 def _build_entry_order(entry: OtooleTableEntry) -> tuple[bool, str]:

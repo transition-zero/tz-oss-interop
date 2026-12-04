@@ -237,6 +237,22 @@ def build_conversion_sources(
     return WrittenValues(tuple(values), tuple(absent))
 
 
+def list_conversion_technologies(
+    state: State, records: ExtensionLookup[ConversionExtension]
+) -> frozenset[str]:
+    """Each name that a `conversion` record gives a technology of the written model.
+
+    A record whose two buses balance in two regions is a trade route and names no technology,
+    and a record that states no `bus0` reaches no row, so neither name is taken.
+    """
+    placed = build_bus_members_by_name(find_bus_members(state))
+    return frozenset(
+        record.name
+        for record in records.list_records()
+        if record.bus0 is not None and not is_trade_route(record, placed)
+    )
+
+
 def _build_bus_field(bus_field: str, bus: object) -> StatedField:
     """The record field of one port, whose value is the bus that the field names."""
     return StatedField(bus_field, str(bus), "")

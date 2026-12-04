@@ -105,7 +105,7 @@ def list_series_snapshots(state: State) -> list[datetime]:
     return snapshots[StagedTimeSeriesCol.SNAPSHOT].to_list()
 
 
-def list_short_series(
+def build_short_series(
     series: pl.LazyFrame, hours: pl.DataFrame, component: str, timeslice: str
 ) -> dict[str, int]:
     """Each component of `series` that states an hour for fewer timeslices than `hours` holds.
