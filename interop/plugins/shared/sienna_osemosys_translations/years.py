@@ -31,23 +31,38 @@ LARGEST_YEAR = 2**53
 SMALLEST_YEAR = -(2**53)
 
 
+class UnheldYear(NamedTuple):
+    """One year that the written model holds no row of, and the record that states it."""
+
+    kind: str
+    name: str
+    year: int
+
+
 class SidecarYears(NamedTuple):
-    """The years that the sidecar names: the ones a canonical table holds, and the rest."""
+    """The years that the sidecar names: the ones the written model holds, and the rest."""
 
     held: list[int]
-    unheld: list[int]
+    unheld: list[UnheldYear]
 
 
 def list_sidecar_years(reader: ExtensionReader) -> SidecarYears:
     """The years of the whole sidecar, in order. Reading them marks no record as read."""
-    years: set[int] = set()
-    for model in _list_record_models():
+    held: set[int] = set()
+    unheld: list[UnheldYear] = []
+    for kind, model in _build_models_by_kind().items():
         for record in reader.read(model).list_records():
-            years |= _list_record_years(record)
-    return SidecarYears(
-        sorted(year for year in years if is_year_held(year)),
-        sorted(year for year in years if not is_year_held(year)),
-    )
+            for year in sorted(_list_record_years(record)):
+                _add_year(year, UnheldYear(kind, record.name, year), held, unheld)
+    return SidecarYears(sorted(held), unheld)
+
+
+def _add_year(year: int, unheld_year: UnheldYear, held: set[int], unheld: list[UnheldYear]) -> None:
+    """Put the year with the ones the written model holds, or with the ones it does not."""
+    if is_year_held(year):
+        held.add(year)
+    else:
+        unheld.append(unheld_year)
 
 
 def is_year_held(year: int | None) -> bool:
@@ -58,8 +73,11 @@ def is_year_held(year: int | None) -> bool:
     return year is None or SMALLEST_YEAR <= year <= LARGEST_YEAR
 
 
-def _list_record_models() -> tuple[type[ExtensionRecord], ...]:
-    return tuple(_get_item_model(field.annotation) for field in Extensions.model_fields.values())
+def _build_models_by_kind() -> dict[str, type[ExtensionRecord]]:
+    """The record model of each kind of the sidecar, by the name of that kind."""
+    return {
+        kind: _get_item_model(field.annotation) for kind, field in Extensions.model_fields.items()
+    }
 
 
 def _get_item_model(annotation: object) -> type[ExtensionRecord]:

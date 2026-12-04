@@ -56,6 +56,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.sienna_osemosys_translations.years import (
     LARGEST_YEAR,
+    UnheldYear,
     list_sidecar_years,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -137,17 +138,18 @@ def build_model_years(
     return [_build_undated_year(records, window, recorder)]
 
 
-def _report_unheld_years(unheld: list[int], recorder: ScopedRecorder) -> None:
+def _report_unheld_years(unheld: list[UnheldYear], recorder: ScopedRecorder) -> None:
     """One `NOT_MAPPED` event for each year that the written model holds no row of.
 
-    The leg leaves that one year out and keeps every other year.
+    The leg leaves that one year out and keeps every other year. The event names the record
+    that states the year, because every kind of record keys a value by a year of its own.
     """
     if not unheld:
         return
-    for year in unheld:
-        source = build_sienna_source(RECORD_KIND, ALL_COMPONENTS, _YEAR_FIELD, year)
+    for stated in unheld:
+        source = build_sienna_source(stated.kind, stated.name, _YEAR_FIELD, stated.year)
         recorder.append(build_not_mapped([source], _UNHELD_YEAR_NOTE.format(largest=LARGEST_YEAR)))
-    names = [str(year) for year in unheld]
+    names = [f"{stated.name} {stated.year}" for stated in unheld]
     log.warning(_UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 

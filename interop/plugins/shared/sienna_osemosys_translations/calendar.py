@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import NamedTuple
@@ -47,6 +46,9 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_member,
     build_sienna_source,
 )
+from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
+    is_mathprog_number,
+)
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
@@ -57,8 +59,6 @@ _HOURS_FIELD = "hours"
 _TIMESTAMP_FIELD = "first_timestamp"
 # A member of SEASON or of DAYTYPE reaches the model file as a double, because the file writes
 # `ls-1`, and no double holds a number of more than 308 digits.
-_WHOLE_NUMBER = re.compile(r"[0-9]{1,308}")
-
 _UNUSABLE_REASON = (
     "states {hours} hour(s), which is no span of a whole number of hours above 0, so the leg "
     "leaves it out"
@@ -110,18 +110,19 @@ _WINDOW_WARNING = (
 _WINDOW_TOLERANCE_HOURS = 1e-6
 _MEMBER_DERIVATION = "the {field} of the representative period, as the record states it"
 _UNREADABLE_MEMBER_NOTE = (
-    "the {field} of the representative period is {value}, which is no whole number that a "
-    "double holds. A member of this set holds digits alone and states no more than 308 of "
-    "them, because the written model holds a member of letters, digits and underscores alone, "
-    "a decimal point reaches it as an underscore, and GNU MathProg reads such a member as a "
-    "double. The OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, "
-    "so a model that holds a storage and this member does not generate"
+    "the {field} of the representative period is {value}, and the written model holds no "
+    "whole number of it. GNU MathProg reads a name of digits as a number, with an exponent or "
+    "without one, and the written model holds a member of letters, digits and underscores "
+    "alone, so a decimal point reaches it as an underscore and no number. The OSeMOSYS model "
+    "file subtracts 1 from a season and takes the lowest day type, so a model that holds a "
+    "storage and this member does not generate"
 )
 _ALIASED_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, and another record states {held}, "
     "which is the same number. GNU MathProg reads a member of this set as a number, because "
     "the OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, so the "
-    "set holds one member for the two records and the written model states that {field} twice"
+    "set holds one member for the two records, the rename pass gives both records the plainer "
+    "of the two names, and the rows of this record repeat a key of the other one"
 )
 _ALIASED_MEMBER_WARNING = (
     "%s: %d representative period record(s) state a season or a day type that another record "
@@ -504,18 +505,18 @@ def _record_member_fault(member: _Member, note: str, recorder: ScopedRecorder) -
 
 
 def _is_number(member: str) -> bool:
-    """Whether the member reaches the written model as a number the model file reads.
+    """Whether the written model holds the member as a whole number the model file reads.
 
-    `float` reads `1_0` and `1e3` as numbers and GNU MathProg reads neither, and the rename of
-    the written model turns a decimal point into an underscore, so a member of digits alone is
-    the one member that arrives as the number that the record states.
+    `is_mathprog_number` states what GNU MathProg reads as a number, so `1e3` is the number
+    1000. The rename of the written model turns a decimal point into an underscore, so `1.5`
+    reaches the model as the name `1_5` and no number at all.
     """
-    return _WHOLE_NUMBER.fullmatch(member) is not None
+    return is_mathprog_number(member) and float(member).is_integer()
 
 
 def _parse_number(member: str) -> int:
     """The member as the number that the model file reads it as."""
-    return int(member)
+    return int(float(member))
 
 
 def _report_broken_sequence(calendar: Calendar, recorder: ScopedRecorder) -> None:

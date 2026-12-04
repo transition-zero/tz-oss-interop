@@ -53,6 +53,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
       | REGION | STORAGE | VALUE  |
       | R1     | DAM     | 438000 |
+    And the file "decisions.md" does not contain "`sienna.HydroTurbine.DAM_G.base_power` = 50.0 MW<br>`sienna.HydroTurbine.DAM_G.base_power`"
 
   Scenario: the reservoir states the rate at which it can charge and discharge
     `SC6_MaxDischargeConstraint` bounds the discharge of every member of the STORAGE set, and

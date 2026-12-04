@@ -186,6 +186,18 @@ to the model as `<name>_mode<mode>`.
 - It reads a name of digits alone as a double and refuses a number above the largest double, so
   a name such as `1e309` takes an underscore before it and reads as a name.
 
+### Two spellings of one season number reach one member
+
+GNU MathProg reads a member of the `SEASON` and the `DAYTYPE` sets as a number, because the
+OSeMOSYS model file subtracts 1 from a season and takes the lowest day type. So every member of
+those two sets must stay a number, and a numbered name such as `01_2` would stop the model.
+
+Two records that state one number therefore reach one member. The written model holds the plainer
+of the two names, which is the name of digits alone and then the shorter: `1` and not `01`, and
+`1000` and not `1e3`. The rows of the second record then repeat a key of the first, which the
+repeated key pass drops and reports. Every other set keeps two members apart under two names, as
+the rule above states.
+
 The name that a `conversion` record of the sidecar states is a technology of the written model
 too, so an invented name that such a record already holds is a name that the system takes. A
 storage whose `<storage>_charge` meets one of those names is left out, and a `conversion` record
@@ -610,8 +622,8 @@ discharge energy that nothing charged. The timestamp of each snapshot states all
 | `Conversionls` (`timeslice_in_season`) | 1 for each timeslice and the position of the date of its snapshot among the dates of the series, counting from 1 |
 | `Conversionld` (`timeslice_in_day_type`) | 1 for each timeslice and the day type `1`, because a series states one kind of day and no other |
 | `Conversionlh` (`timeslice_in_daily_time_bracket`) | 1 for each timeslice and the position of its snapshot in its own date, counting from 1 |
-| `DaysInDayType` (`days_in_day_type`) | 1 for each season, because each date of the series occurs one time |
-| `DaySplit` (`day_split`) | The `YearSplit` of one timeslice, for each daily time bracket and each year |
+| `DaysInDayType` (`days_in_day_type`) | For each season, the weight of one timeslice over the hours that one daily time bracket covers |
+| `DaySplit` (`day_split`) | For each daily time bracket and each year, the hours that one bracket covers over the 8760 hours of a year |
 
 A series of 8,760 hourly snapshots gives 365 seasons, 1 day type and 24 daily time brackets. A
 series of 17,520 half hourly snapshots gives 365 seasons, 1 day type and 48 brackets.
@@ -635,7 +647,7 @@ because the member does reach the written model.
 `S4_NetChargeWithinDay` reads it as the length of one step of the day. OSeMOSYS reads `YearSplit`
 for the level at the start of a season and `DaySplit` times `DaysInDayType` for the level at the
 start of a day type, so the product of the two must be the `YearSplit` of the timeslice. A day
-structure over dated hours gives one bracket to one step of the series, so `DaySplit` is that
+structure over dated hours gives one bracket to one step inside one date, so `DaySplit` is that
 step over the 8760 hours of a year and `DaysInDayType` holds the steps that the weight of the
 timeslice states. An hourly series of four snapshots that the leg stretches over a year
 therefore states a `DaySplit` of 1 over 8760 and a `DaysInDayType` of 2190.
