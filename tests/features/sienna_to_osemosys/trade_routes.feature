@@ -42,6 +42,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of two regio
     And the otoole config "outputs/model/config.yaml" declares the parameter "TradeRoute" indexed by "REGION FUEL YEAR" with default 0
     And the otoole config "outputs/model/config.yaml" declares nothing called "_REGION"
     And the log contains "key by two regions"
+    And the file "decisions.md" contains "the parameter keys by two regions"
 
   Scenario: a year that the record closes the route in gets no TradeRoute row
     The default of the parameter closes a route, so OSeMOSYS reads a year with no row as a

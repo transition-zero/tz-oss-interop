@@ -310,8 +310,27 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | GAS        | 2020 | 100   |
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
+      | VALUE |
+      | GAS   |
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
+      | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS        | 1                 | 2020 | 25    |
     And the log contains "generators state a base power above"
     And the file "decisions.md" contains "the model file multiplies a capacity by CapacityToActivityUnit"
+
+  Scenario: a cost that the model file cannot hold writes no row and keeps the generator
+    A Sienna field can state a cost whose number no datafile holds. The leg leaves that one
+    value out, and the generator keeps its capacity and every other value.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 1e308 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 100   |
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" holds no row
+    And the log contains "value(s) of the group come to a number that the written model cannot hold"
+    And the file "decisions.md" contains "the value of variable_operation_cost comes to 1e+308"
 
   Scenario: a cost curve of fuel states no cost, so the technology reaches none
     A `FUEL` curve states how much fuel one MWh of the activity burns, such as 10 MMBtu for

@@ -39,6 +39,7 @@ from interop.plugins.shared.sienna_osemosys_translations.frame import (
     set_units_table,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generator_tables import (
+    drop_unwritable_capacity,
     set_generator_tables,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generator_value_tables import (
@@ -110,6 +111,7 @@ __all__ = [
     "set_demand_tables",
     "set_derived_set_tables",
     "set_legal_member_names",
+    "drop_unwritable_capacity",
     "set_generator_tables",
     "set_generator_value_tables",
     "set_line_tables",

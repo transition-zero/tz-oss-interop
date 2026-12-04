@@ -17,6 +17,13 @@ brackets are its timeslices. The level equations then balance the storage over t
 which is the one span that such a calendar holds. A system that states no series reaches that
 reading, because it holds one timeslice and no hour.
 
+`DaySplit` states what one occurrence of a daily time bracket covers, and `S4_NetChargeWithinDay`
+reads it as the length of one step of the day. So a dated calendar writes the real step of the
+series, which is one hour for an hourly series, and the days of the day type carry the weight of
+the timeslice. An undated calendar gives one bracket to a whole timeslice, so its bracket covers
+the `YearSplit` of that timeslice and its day type holds one day. Either way the product of the
+two is the `YearSplit` of the timeslice, which `S3_NetChargeWithinYear` reads.
+
 `_is_structure_wanted` states every calendar that comes back unchanged.
 `report_calendar_faults` names each hour that such a calendar leaves outside the storage
 equations.
@@ -28,6 +35,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from typing import NamedTuple
 
+from interop.plugins.shared.constants import HOURS_PER_YEAR, SECONDS_PER_HOUR
 from interop.plugins.shared.sienna_osemosys_translations.calendar import (
     BracketLength,
     Calendar,
@@ -39,8 +47,8 @@ from interop.plugins.shared.sienna_osemosys_translations.calendar import (
 _ONE_DAY_TYPE = "1"
 # A calendar that no snapshot dates holds one season, because a storage needs a season.
 _ONE_SEASON = "1"
-# Each date of the series occurs one time, so its day type holds one day.
-_DAYS_IN_ONE_DATE = 1.0
+# A series of one snapshot covers one hour, so one step of it is that one hour.
+_ONE_SNAPSHOT_HOURS = 1.0
 _DATED_STRUCTURE_NOTE = (
     "no representative period states the day structure of the calendar, so the leg wrote the "
     "season, the day type and the daily time bracket of each timeslice from the hour that the "
@@ -53,7 +61,12 @@ _UNDATED_STRUCTURE_NOTE = (
     "date every timeslice of it, so the leg wrote one season of one day whose daily time "
     "brackets are the timeslices themselves"
 )
-_BRACKET_NOTE = (
+_DATED_BRACKET_NOTE = (
+    "one daily time bracket covers one step of the series, so it covers that many of the 8760 "
+    "hours of a year and the days of its day type carry the weight of the timeslice. No Sienna "
+    "field states the length of the bracket"
+)
+_UNDATED_BRACKET_NOTE = (
     "one timeslice covers one step of the calendar, so a daily time bracket covers the share "
     "of the year that its timeslice covers and no Sienna field states its length"
 )
@@ -67,10 +80,16 @@ class _DayMember(NamedTuple):
 
 
 class _DayStructure(NamedTuple):
-    """The season and the bracket of each timeslice, and why the leg wrote them."""
+    """The season and the bracket of each timeslice, and why the leg wrote them.
+
+    `step_hours` is the hours that one occurrence of a daily time bracket covers: one step of
+    the series for a dated calendar, and a whole timeslice for an undated one.
+    """
 
     members: list[_DayMember]
+    step_hours: float
     note: str
+    bracket: BracketLength
 
 
 def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Calendar:
@@ -85,8 +104,8 @@ def build_day_calendar(calendar: Calendar, snapshots: Sequence[datetime]) -> Cal
     timeslices = _build_dated_timeslices(calendar, structure.members)
     return Calendar(
         timeslices,
-        _build_day_type_days(timeslices),
-        _build_bracket(timeslices),
+        _build_day_type_days(timeslices, structure.step_hours),
+        structure.bracket,
         day_structure_note=structure.note,
     )
 
@@ -159,9 +178,39 @@ def _build_day_structure(
     """
     hours = _find_timeslice_hours(timeslices, snapshots)
     if hours is None:
-        steps = [_DayMember(_ONE_SEASON, str(step)) for step in range(1, len(timeslices) + 1)]
-        return _DayStructure(steps, _UNDATED_STRUCTURE_NOTE)
-    return _DayStructure(_build_day_members(hours), _DATED_STRUCTURE_NOTE)
+        return _build_undated_structure(timeslices)
+    return _build_dated_structure(hours)
+
+
+def _build_undated_structure(timeslices: Sequence[Timeslice]) -> _DayStructure:
+    """One season of one day whose daily time brackets are the timeslices themselves.
+
+    One occurrence of such a bracket covers the whole weight of its timeslice, so the bracket
+    covers the `YearSplit` of that timeslice and the day type holds one day.
+    """
+    first = timeslices[0]
+    steps = [_DayMember(_ONE_SEASON, str(step)) for step in range(1, len(timeslices) + 1)]
+    bracket = BracketLength(first.year_split, _UNDATED_BRACKET_NOTE, first.record, first.weight)
+    return _DayStructure(steps, first.weight, _UNDATED_STRUCTURE_NOTE, bracket)
+
+
+def _build_dated_structure(hours: Sequence[datetime]) -> _DayStructure:
+    """One season for each date of the series, and one bracket for each step of a date."""
+    step_hours = _build_step_hours(hours)
+    bracket = BracketLength(step_hours / HOURS_PER_YEAR, _DATED_BRACKET_NOTE)
+    return _DayStructure(_build_day_members(hours), step_hours, _DATED_STRUCTURE_NOTE, bracket)
+
+
+def _build_step_hours(hours: Sequence[datetime]) -> float:
+    """The hours from one hour of the series to the next, which one bracket covers.
+
+    A series of one hour covers that one hour, as the series window reads such a series too.
+    """
+    ordered = sorted(set(hours))
+    if len(ordered) < 2:
+        return _ONE_SNAPSHOT_HOURS
+    span = (ordered[-1] - ordered[0]).total_seconds() / SECONDS_PER_HOUR
+    return span / (len(ordered) - 1)
 
 
 def _find_timeslice_hours(
@@ -204,19 +253,16 @@ def _build_dated_timeslice(timeslice: Timeslice, member: _DayMember) -> Timeslic
     return timeslice._replace(season=member.season, day_type=_ONE_DAY_TYPE, bracket=member.bracket)
 
 
-def _build_day_type_days(timeslices: Sequence[Timeslice]) -> tuple[DayTypeDays, ...]:
-    """One day in the day type of each season, because each date of the calendar occurs once."""
+def _build_day_type_days(
+    timeslices: Sequence[Timeslice], step_hours: float
+) -> tuple[DayTypeDays, ...]:
+    """The days that each season holds, which carry the weight of one timeslice of it.
+
+    One occurrence of a daily time bracket covers one step, and the timeslice of that bracket
+    weighs more than one step, so the day type holds the steps that its weight states.
+    """
     seasons = dict.fromkeys(
         timeslice.season for timeslice in timeslices if timeslice.season is not None
     )
-    return tuple(DayTypeDays(season, _ONE_DAY_TYPE, _DAYS_IN_ONE_DATE) for season in seasons)
-
-
-def _build_bracket(timeslices: Sequence[Timeslice]) -> BracketLength:
-    """The share of the year that one bracket covers, which its timeslice covers too.
-
-    Every invented timeslice takes an equal share of the year, so every bracket of such a
-    calendar covers the same share and `DaysInDayType` is 1.
-    """
-    first = timeslices[0]
-    return BracketLength(first.year_split, _BRACKET_NOTE, first.record, first.weight)
+    days = timeslices[0].weight / step_hours
+    return tuple(DayTypeDays(season, _ONE_DAY_TYPE, days) for season in seasons)

@@ -148,13 +148,13 @@ def then_sign_off_sits_above_comments(message_file: Path) -> None:
 
 @then("the DCO check passes")
 def then_dco_check_passes(repository: Path) -> None:
-    finished = _check_dco(repository)
+    finished = _run_dco(repository)
     assert finished.returncode == 0, f"expected a pass, got {finished.stderr!r}"
 
 
 @then("the DCO check fails")
 def then_dco_check_fails(repository: Path) -> None:
-    finished = _check_dco(repository)
+    finished = _run_dco(repository)
     assert finished.returncode == 1, f"expected a failure, got {finished.stdout!r}"
     assert "is not signed off by its author" in finished.stderr
 
@@ -167,7 +167,7 @@ def _git(repository: Path, *arguments: str) -> None:
     _run(["git", "-C", str(repository), *arguments], repository, {})
 
 
-def _check_dco(repository: Path) -> subprocess.CompletedProcess[str]:
+def _run_dco(repository: Path) -> subprocess.CompletedProcess[str]:
     """The checker over the one commit that the branch adds, which never raises."""
     return subprocess.run(
         ["bash", str(DCO_CHECK), "HEAD~", "HEAD"],

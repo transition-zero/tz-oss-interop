@@ -228,7 +228,7 @@ class TranslateUsingPipeline(TranslateUseCase):
                 run.track(leg.reads_handoff_from), recorder, user_mappings_lookup
             ),
             self._factories.step(recorder, user_mappings_lookup),
-            self._factories.sink(run.track(leg.writes_handoff_to)),
+            self._factories.sink(run.track(leg.writes_handoff_to), recorder),
             self._factories.validator(user_mappings_lookup),
             keep_staging=run.keep_staging,
             on_validators_complete=lambda found: self._validation_report.render(

@@ -307,7 +307,7 @@ a file that will not parse, a missing required parameter, a programming error.
 
 These apply to every component translation ticket (buses, generators, loads, lines, …).
 
-- **Sink makes no decisions.** `emit_system_json` only formats data from intermediate tables, no translation events should be emitted.
+- **Sink makes no decisions.** `emit_system_json` only formats data from intermediate tables, no translation events should be emitted. The one exception is a table that the sink itself leaves out of the written model: the sink is the only place that knows which table reached no file, so it records a `NOT_MAPPED` beside its warning. `emit_osemosys_csv` does this for the four rules that drop a table, and it takes an `EventRecorder` for it. A sink that writes every table it receives takes none.
 - **Per-event emission within a single loop.** Each step uses one `iter_rows()` pass, selecting only the columns needed. One event = one row in the translation mapping table, keeping each transformation auditable against the doc.
 - **Full computation graph.** Never collapse event chains: if a value flows X→Y→Z, emit two events (X→Y and Y→Z), not one (X→Z).
 - **No magic strings.** Use constants or enums from `interop/plugins/shared/pypsa_sienna_constants.py` instead of bare string literals for component names, column names, table keys, framework names, and numeric thresholds. Add a new constant to the shared file rather than repeating a value.

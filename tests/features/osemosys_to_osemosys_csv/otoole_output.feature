@@ -78,6 +78,27 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityLowerLimit" to "TotalTechnologyAnnualLowerLimit"
     And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityUpperLimit" to "TotalTechnologyAnnualUpperLimit"
 
+  Scenario: the short name of an extension table holds no digit and stands apart from the rest
+    An extension table carries a publisher's own name, which can hold a digit and can hold no
+    word boundary at all. A short name built of such a name must still hold no digit, must
+    hold at least one letter, and must stand apart from every other name of the configuration.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole parameter "averyveryverylongsinglewordtablenameone" keyed by "REGION YEAR" with default 0 has the rows:
+      | REGION | YEAR | VALUE |
+      | R1     | 2030 | 11    |
+    And the otoole parameter "averyveryverylongsinglewordtablenametwo" keyed by "REGION YEAR" with default 0 has the rows:
+      | REGION | YEAR | VALUE |
+      | R1     | 2030 | 22    |
+    And the otoole parameter "TotalAnnualMaxCapacity2030InvestmentLimit" keyed by "REGION YEAR" with default 0 has the rows:
+      | REGION | YEAR | VALUE |
+      | R1     | 2030 | 33    |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalAnnualMaxCapacity2030InvestmentLimit" to "TotalAnnualMaxCapacityLimit"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "averyveryverylongsinglewordtablenameone" to "averyveryverylongsinglewordtabl"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "averyveryverylongsinglewordtablenametwo" to "averyveryverylongsinglewordtabX"
+
   Scenario: an extension table comes out under its raw name with its own columns
     Given the otoole set "REGION" holds "R1"
     And the otoole set "YEAR" holds "2030"
@@ -115,6 +136,23 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | R1     | GAS        | 2030 | 700   |
     And the log contains "extension table(s) take the name of a canonical table"
 
+  Scenario: an extension table that the name of the generated second region set takes is left out
+    The leg writes the set of the second region beside the canonical tables of the stage, so an
+    extension table of that name would overwrite the set file.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole parameter "_REGION" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 700   |
+    When I write the otoole model back out to "outputs/model" asking for every parameter
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/_REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+    And the log contains "extension table(s) take the name of a canonical table"
+    And the file "decisions.md" contains "a set of the written model"
+
   Scenario: an extension table that a canonical name takes declares no set of its own
     An extension table that the model leaves out states no symbol of the datafile, so the sets
     of its own columns reach no declaration. GNU MathProg refuses a datafile that names a
@@ -137,6 +175,7 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     Then the pipeline exit code is 0
     And the otoole config "outputs/model/config.yaml" declares nothing called "REGIONGROUP"
     And the log contains "extension table(s) take the name of a canonical table"
+    And the file "decisions.md" contains "the extension table takes the name of the canonical table"
 
   Scenario: the default run declares no parameter whose default the model file states itself
     The OSeMOSYS model file declares `DiscountRateIdv` with a default that it reads from
@@ -157,6 +196,7 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     And the otoole config "outputs/model/config.yaml" declares nothing called "DiscountRateIdv"
     And the file "outputs/model/csv/DiscountRateIdv.csv" does not exist
     And the log contains "take their default from another parameter"
+    And the file "decisions.md" contains "the parameter takes its default from another parameter"
     And the file "decisions.md" contains "takes this default from DiscountRate"
     And the file "decisions.md" contains "`osemosys.parameter.DiscountRateIdv.default` = 0.07"
 

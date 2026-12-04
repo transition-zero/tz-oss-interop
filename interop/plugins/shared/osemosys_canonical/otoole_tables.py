@@ -104,13 +104,14 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     parameters = held[TableKind.PARAMETER]
     sets = held[TableKind.SET]
     written = _list_written_parameters(schema, origins)
-    taken = _build_taken_stems(schema, sets, written)
+    wants_second_region = origins != CORE_ORIGINS
+    generated = _build_second_region_files(sets, wants_second_region)
+    taken = {**_build_taken_stems(schema, sets, written), **_build_generated_stems(generated)}
     own = _build_own_extensions(held[TableKind.EXTENSION], taken)
     declared = _build_declared_sets(schema, written) | _build_extension_sets(schema, own.tables)
-    wants_second_region = origins != CORE_ORIGINS
     files = [
         *_build_set_files(schema, sets, declared),
-        *_build_second_region_files(sets, wants_second_region),
+        *generated,
         *_build_parameter_files(schema, defaults, parameters, written, wants_second_region),
         *_build_extension_files(schema, defaults, own.tables),
     ]
@@ -272,6 +273,15 @@ def _build_taken_stems(
         for name in written
     }
     return {**set_stems, **parameter_stems}
+
+
+def _build_generated_stems(files: Sequence[OtooleFile]) -> dict[str, str]:
+    """The name of each file that the leg writes beside the canonical tables of the stage.
+
+    The set of the second region is such a file, so an extension table of that name would
+    overwrite it.
+    """
+    return {_build_clash_key(file.stem): _SET_HOLDER for file in files}
 
 
 def _build_tables_by_kind(tables: Sequence[CanonicalTable]) -> HeldTables:

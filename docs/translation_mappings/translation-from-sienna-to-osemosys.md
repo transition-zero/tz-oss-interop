@@ -124,6 +124,14 @@ states what happens then. Set the sink parameter `wants_every_parameter` to writ
 parameters, which a tz-osemosys model file or an OSeMOSYS MUIO model file declares. The run
 warns and names each parameter that it leaves out, with its origin.
 
+The sink leaves a table out under four rules: a parameter from outside the asked set, a
+parameter that keys by two regions, a parameter that takes its default from another parameter,
+and an extension table that a canonical table already writes a file of. It records a
+`NOT_MAPPED` against the canonical table of each one, beside the warning, so `decisions.md`
+names every table that reached no file. The sink writes no value of its own, and it is the one
+place that knows which table reached no file, so these four events come from the sink and every
+other event comes from a step.
+
 ### The units
 
 The written model states the units of the `metadata/units` table of the canonical stage, and the
@@ -171,6 +179,21 @@ A round trip meets that rule often: the `osemosys-csv-to-sienna` leg names a Sie
 a mode that travels as a record of its own, `<name>/mode<mode>`, and the rename step writes it
 to the model as `<name>_mode<mode>`.
 
+`glpsol` states two further limits on a name, and the rename step holds both.
+
+- It reads a name of 100 characters and refuses a longer one with "symbol too long", so a longer
+  name loses its tail.
+- It reads a name of digits alone as a double and refuses a number above the largest double, so
+  a name such as `1e309` takes an underscore before it and reads as a name.
+
+The name that a `conversion` record of the sidecar states is a technology of the written model
+too, so an invented name that such a record already holds is a name that the system takes. A
+storage whose `<storage>_charge` meets one of those names is left out, and a `conversion` record
+that shares a name with a component of the system reaches the shared name report. A record whose
+two buses balance in two regions is a trade route and names no technology, so its name is free.
+The rule reads the staged table of each other component, so a component that a later rule leaves
+out still holds its name and an invented name that meets it is taken.
+
 ### The configuration names every parameter of the asked set
 
 OSeMOSYS v1.0.1 declares 55 parameters and gives a default to 2 of them. GNU MathProg needs a
@@ -186,10 +209,17 @@ declared parameter keys by writes a file the same way.
 otoole refuses a configuration that names a table in more than 31 characters and states no
 `short_name`, and it refuses a `short_name` that holds a digit.
 
-The configuration states a short name built of whole words of the long name: the last word, after
-as many of the first words as fit. Two names of one family differ in their last words, such as
-`LowerLimit` against `UpperLimit`, so a name that another name takes keeps one more word of its
-end. `TotalTechnologyAnnualActivityLowerLimit` becomes `TotalTechnologyAnnualLowerLimit`.
+The configuration states a short name built of whole words of the long name, with every digit
+taken out: the last word, after as many of the first words as fit. Two names of one family differ
+in their last words, such as `LowerLimit` against `UpperLimit`, so a name that another name takes
+keeps one more word of its end. `TotalTechnologyAnnualActivityLowerLimit` becomes
+`TotalTechnologyAnnualLowerLimit`.
+
+An extension table carries a publisher's own name, which can hold a digit and can hold no word
+boundary at all, so three further rules hold. A name of one long word keeps its first 31
+characters, because it leaves no words to drop. A name of digits alone becomes `Table`, because
+every word of it goes. A name that another short name still takes grows a tail of the letter `X`,
+because the walk over the words cannot separate two names of one word.
 
 ### A capacity factor states one value for each timeslice
 
@@ -383,6 +413,10 @@ the same hours. Each percentage is the difference against the PyPSA dispatch.
 | SEM | +0.4% | +0.4% | +8.3% | -1.8% | 0.0 GWh |
 | CAISO | +1.4% | +3.7% | +64.2% | +70.8% | 4,484.0 GWh |
 | AEMO | +0.5% | -0.1% | +24.9% | +21.6% | 292.3 GWh |
+
+These runs read a `DaySplit` of the whole `YearSplit` of a timeslice and a `DaysInDayType` of 1.
+The leg now writes the step of the series and carries the weight on the day count, which changes
+what `S4_NetChargeWithinDay` bounds, so a new run of the same models gives other storage numbers.
 
 Five facts explain the table:
 
@@ -595,12 +629,14 @@ writes it as the record states it and reports it: one event against the member t
 and one warning that names a few of them. The event is a `VALUE_DERIVED` and not a `NOT_MAPPED`,
 because the member does reach the written model.
 
-`DaySplit` takes the `YearSplit` of a timeslice because an invented season is one date of one
-week. OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
-`DaysInDayType` for the level at the start of a day type, and a season repeats over the weeks
-that it holds, so `YearSplit` is `DaySplit` times `DaysInDayType` times the weeks of the season.
-An invented season holds one day of one week, so `DaysInDayType` is 1 and `DaySplit` is the
-`YearSplit` of the timeslice.
+`DaySplit` states what one occurrence of a daily time bracket covers, and
+`S4_NetChargeWithinDay` reads it as the length of one step of the day. OSeMOSYS reads `YearSplit`
+for the level at the start of a season and `DaySplit` times `DaysInDayType` for the level at the
+start of a day type, so the product of the two must be the `YearSplit` of the timeslice. A day
+structure over dated hours gives one bracket to one step of the series, so `DaySplit` is that
+step over the 8760 hours of a year and `DaysInDayType` holds the steps that the weight of the
+timeslice states. An hourly series of four snapshots that the leg stretches over a year
+therefore states a `DaySplit` of 1 over 8760 and a `DaysInDayType` of 2190.
 
 **The leg writes this day structure only where no record states one.** A representative period
 states its own season and its own day type, so a set of records that states either keeps what it
@@ -620,13 +656,14 @@ whatever window the series covers. An invented timeslice states no hour of its o
 hour of the snapshot that sits at its own place in the series.
 
 **A day structure that the leg writes gives one daily time bracket to each hour of a date.**
-`DaySplit` is then the share of the year that one timeslice covers, and `DaysInDayType` is 1. A
-record of one hour states that share for one hour, which is the record that the OSeMOSYS to
-Sienna leg writes, so a round trip reads back what it wrote. A record of four hours and a weight
-of 2190 states a quarter of a year for each of its hours, so one daily time bracket of that
-model stands for 2190 hours in a row. A storage of such a model cannot cycle inside the four
-hours that the record repeats. OSeMOSYS holds the repeats of a day in `DaysInDayType` and in the
-weeks of a season, and no Sienna field states either, so the leg writes no such cycle.
+`DaySplit` is then one step of the series over the 8760 hours of a year, and `DaysInDayType`
+carries the weight of the timeslice. A record of one hour and a weight of one hour states one
+hour in both, which is the record that the OSeMOSYS to Sienna leg writes, so a round trip reads
+back what it wrote. A record of four hours and a weight of 2190 states one hour for its bracket
+and 2190 days for its day type, so one daily time bracket of that model repeats 2190 times. A
+storage of such a model cannot cycle inside the four hours that the record repeats. OSeMOSYS
+holds the repeats of a day in `DaysInDayType` and in the weeks of a season, and no Sienna field
+states either, so the leg writes no such cycle.
 
 **The leg reports each timeslice that reaches the written model in no slot.** `TIMESLICEofSDB` is
 the intersection of the three memberships, so a timeslice that states fewer than three sits in no
@@ -683,13 +720,20 @@ datafile holds at all. So the writer of the values drops each value above that l
 `NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
 Every other value of the same component still reaches the written model.
 
-**The `DaySplit` of a day structure that the leg writes over records comes from a record.** One
-timeslice of such a structure covers one daily time bracket, so the share of the bracket is the
-share of the timeslice, which is the weight of its record over the 8760 hours of a year. The
-event is a `VALUE_DERIVED` that names that weight. Two other calendars state no such weight, and
-their events stay translator defaults: a calendar that the leg invents states no record, and a
-calendar that keeps the structure of its records covers one hour for each timeslice, so its
-`DaySplit` is 1 over 8760.
+**A year that no canonical table keys reaches no row of the written model.** A canonical table
+keys its years in an `Int64` column, so a sidecar year outside that range stops the table that
+would carry it and stops the translation with it. A `ByYear` field of a sidecar states its own
+year, and nothing bounds that number, so the leg drops the `YEAR` member of such a year and
+drops each value that holds in it. Each drop records a `NOT_MAPPED` against the Sienna field
+behind it and writes one warning that names a few. Every other year of the sidecar, and every
+other value of the same component, still reaches the written model.
+
+**The `DaySplit` of a day structure that the leg writes is a translator default.** One bracket of
+such a structure covers one step of the series, and the snapshots of the series state that step,
+so no Sienna field states the share. The event is a translator default whichever calendar the leg
+holds: a calendar that the leg invents states no record, a calendar that the leg writes over
+records reads the hours of those records and not their weights, and a calendar that keeps the
+structure of its records covers one hour for each timeslice, so its `DaySplit` is 1 over 8760.
 
 **A system that holds no storage takes no day structure of its own.** The three sets index
 every storage equation that carries a level through the year, and each one multiplies the rows
@@ -1118,8 +1162,13 @@ The generator group already wrote each `HydroTurbine` as a technology of its own
 fleet that its base power states and an electricity output ratio of 1. So this group writes no
 second technology for a turbine: it joins the `downstream_turbines` of the reservoir to the
 table of the generator group, by the integer id that the reservoir names each turbine under,
-and writes one `TechnologyFromStorage` row for each pair. The row takes the operating mode that
-the generator group read for that turbine.
+and writes one row of `TechnologyFromStorage` for each pair and each mode that the turbine runs
+in. The first mode is the one that the generator group read, and each other mode comes from the
+`operating_modes` of the record of the turbine. The leg writes a row for every one of them,
+because the generator group writes an activity ratio for every one of them, and a mode with no
+link would put energy on the bus and take none out of the reservoir. No Sienna field states the
+link of a mode that a record states, so the leg writes 1 and records a `NOT_MAPPED` against that
+mode.
 
 `TechnologyFromStorage` and the electricity `OutputActivityRatio` of the turbine are both 1, so
 one unit of the activity of the turbine draws one megawatt hour from the reservoir and sends
@@ -1148,7 +1197,7 @@ OSeMOSYS keys a storage by one region.
 | `ResidualStorageCapacity` (`residual_storage_capacity`) | The energy that the reservoir holds, in MWh, for each year of the model | `storage_level_limits.max` |
 | `StorageLevelStart` (`storage_level_start`) | The energy in the reservoir at the start of the model period, in MWh | `initial_level` |
 | `MinStorageCharge` (`min_storage_charge`) | The lowest level of the reservoir, as a share of its energy, for each year | `storage_level_limits.min` / `storage_level_limits.max` |
-| `TechnologyFromStorage` (`technology_from_storage`) | 1, for each turbine of the reservoir at the mode that the generator group read | `downstream_turbines` |
+| `TechnologyFromStorage` (`technology_from_storage`) | 1, for each turbine of the reservoir at each mode that the turbine runs in | `downstream_turbines` |
 | `TechnologyToStorage` (`technology_to_storage`) | 1, for the inflow technology at mode 1 | `inflow` |
 | `ResidualCapacity` (`residual_capacity`) | The fleet of the inflow technology, in MW, for each year | `inflow` |
 | `StorageMaxDischargeRate` (`storage_max_discharge_rate`) | The fleet of every turbine of the reservoir x `CapacityToActivityUnit`, in MWh of a year | `downstream_turbines`, each turbine's fleet x 8760 |
@@ -1454,8 +1503,9 @@ technologies of one region that emit the pollutant, which is why the members ans
 
 **A limit of one year holds in the year that it names.** The `investment_period` of the entry
 names that year, and the leg writes one row in that year alone. A limit of the span `year` that
-names no year holds in each year of the model. A limit of the span `horizon` takes no year,
-because `ModelPeriodEmissionLimit` is keyed by the region and the pollutant alone.
+names no year states no year to hold in, so it reaches no parameter and the leg reports it. A
+limit of the span `horizon` takes no year, because `ModelPeriodEmissionLimit` is keyed by the
+region and the pollutant alone.
 
 **The year of a limit is a year of the model.** The years of the model are the years that the
 sidecar names, and the `investment_period` of a limit names one, so a sidecar that holds a

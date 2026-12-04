@@ -11,6 +11,7 @@ the default of the parameter, which every region and every technology takes.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import datetime
 from typing import NamedTuple
@@ -36,6 +37,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
     EMISSIONS_UNIT,
     ENERGY_UNIT,
     RECORD_KIND,
+    SIENNA_TO_OSEMOSYS_PIPELINE,
     UNDATED_YEAR,
 )
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
@@ -45,19 +47,35 @@ from interop.plugins.shared.sienna_osemosys_translations.destination import (
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_defaulted,
     build_derived,
+    build_not_mapped,
     build_osemosys_member,
     build_osemosys_metadata,
     build_osemosys_parameter,
     build_sienna_source,
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
-from interop.plugins.shared.sienna_osemosys_translations.years import list_sidecar_years
+from interop.plugins.shared.sienna_osemosys_translations.years import (
+    LARGEST_YEAR,
+    list_sidecar_years,
+)
+from interop.plugins.shared.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
 
 DISCOUNT_RATE = "discount_rate"
 CAPACITY_TO_ACTIVITY_UNIT = "capacity_to_activity_unit"
 
 _SERIES_KIND = "time_series"
 _SNAPSHOT_FIELD = "snapshot"
+_YEAR_FIELD = "year"
+_UNHELD_YEAR_NOTE = (
+    "the year column of a canonical table is an Int64, so a year above {largest} stops the "
+    "table that would carry it, and the written model holds no row of this year"
+)
+_UNHELD_YEAR_WARNING = (
+    "%s: %d year(s) of the sidecar sit outside the range that a canonical table holds, so the "
+    "written model holds no row of each: %s"
+)
 
 
 class _YearSource(NamedTuple):
@@ -112,7 +130,25 @@ def build_model_years(
     and the earliest of them is the earliest of a set that compares.
     """
     named = list_sidecar_years(reader)
-    return named if named else [_build_undated_year(records, window, recorder)]
+    _report_unheld_years(named.unheld, recorder)
+    if named.held:
+        return named.held
+    return [_build_undated_year(records, window, recorder)]
+
+
+def _report_unheld_years(unheld: list[int], recorder: ScopedRecorder) -> None:
+    """One `NOT_MAPPED` event for each year that no canonical table holds.
+
+    The year column of a canonical table is an `Int64`, so a year outside that range stops the
+    table that would carry it. The leg leaves that one year out and keeps every other year.
+    """
+    if not unheld:
+        return
+    for year in unheld:
+        source = build_sienna_source(RECORD_KIND, ALL_COMPONENTS, _YEAR_FIELD, year)
+        recorder.append(build_not_mapped([source], _UNHELD_YEAR_NOTE.format(largest=LARGEST_YEAR)))
+    names = [str(year) for year in unheld]
+    log.warning(_UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _build_undated_year(

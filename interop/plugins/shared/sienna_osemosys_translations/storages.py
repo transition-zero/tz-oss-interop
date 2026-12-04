@@ -251,7 +251,7 @@ def _list_storages(state: State, recorder: ScopedRecorder) -> list[StorageRow]:
     staged = state.source_topology.get(SiennaTable.STORAGE)
     if members is None or staged is None:
         return []
-    taken = list_taken_technology_names(state)
+    taken = list_taken_technology_names(state, recorder)
     kept = drop_skipped(staged.collect(), _list_skip_rules(taken), recorder)
     keyed = kept.join(_build_bus_keys(state, members), on=SiennaStorageCol.BUS, how="inner")
     return [_build_storage(row) for row in keyed.iter_rows(named=True)]

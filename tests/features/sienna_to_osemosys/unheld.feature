@@ -90,3 +90,27 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     Then the pipeline exit code is 0
     And the log does not contain "member(s) of a set of the written model are reached by more than one Sienna component"
     And the log contains "1 storage(s) take a technology name that another component of the system holds"
+
+  Scenario: a conversion record and a generator of one name are reported
+    A `conversion` record of the sidecar states a technology that no Sienna component holds, so
+    a generator of the name of such a record reaches the same member of the one flat set of
+    technologies.
+    Given the system contains a ThermalStandard "GASIFIER" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a conversion extension record "GASIFIER" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "GASIFIER" with "bus1" set to "R1/gas"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "1 member(s) of a set of the written model are reached by more than one Sienna component"
+    And the file "decisions.md" contains "reach this technology of the written model"
+
+  Scenario: a conversion record that holds the derived name of a storage leaves the storage out
+    The leg names the charging technology of a storage `<storage>_charge`, and a `conversion`
+    record of that name already states a technology of the written model, so the storage group
+    leaves that storage out and this report names no clash.
+    Given the system contains an EnergyReservoirStorage "B" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the system has a conversion extension record "B_charge" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "B_charge" with "bus1" set to "R1/gas"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "1 storage(s) take a technology name that another component of the system holds"
+    And the log does not contain "member(s) of a set of the written model are reached by more than one Sienna component"
