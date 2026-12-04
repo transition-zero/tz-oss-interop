@@ -7,8 +7,9 @@ the operating modes of a technology, keys yearly values too, so the walk goes in
 A nested record can also name one year as a field of its own: the limit of a constraint record
 states the year that it holds in, so that year is a year of the model too.
 
-A canonical table holds its years in an `Int64` column, so a year above that range stops the
-table itself. The reader therefore gives such a year back on its own, and the caller reports it.
+A canonical table holds its years in an `Int64` column, and GNU MathProg reads the name of a
+year as a double, so a year that no double states exactly takes the name of its neighbour. The
+reader therefore gives a year outside the exact range back on its own, and the caller reports it.
 """
 
 from __future__ import annotations
@@ -24,9 +25,10 @@ from interop.core.extensions import ExtensionReader, Extensions
 _YEAR_KEYED = (ByYear, FlagByYear)
 # The field that a nested record names one year of its own under.
 _STATED_YEAR_FIELD = "investment_period"
-# The widest year that a canonical table holds, because its year column is an `Int64`.
-LARGEST_YEAR = 2**63 - 1
-SMALLEST_YEAR = -(2**63)
+# The widest year that the written model holds. GNU MathProg reads the name of a year as a
+# double, and two years above this one take one name, which the rename pass cannot settle.
+LARGEST_YEAR = 2**53
+SMALLEST_YEAR = -(2**53)
 
 
 class SidecarYears(NamedTuple):
@@ -49,7 +51,7 @@ def list_sidecar_years(reader: ExtensionReader) -> SidecarYears:
 
 
 def is_year_held(year: int | None) -> bool:
-    """Whether the year column of a canonical table holds this year.
+    """Whether the written model holds this year under a name of its own.
 
     A value with no year of its own holds in every year of the model, so every table keys it.
     """

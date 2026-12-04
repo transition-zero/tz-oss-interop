@@ -106,7 +106,7 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     written = _list_written_parameters(schema, origins)
     wants_second_region = origins != CORE_ORIGINS
     generated = _build_second_region_files(sets, wants_second_region)
-    taken = {**_build_taken_stems(schema, sets, written), **_build_generated_stems(generated)}
+    taken = {**_build_taken_stems(schema, written), **_build_generated_stems(generated)}
     own = _build_own_extensions(held[TableKind.EXTENSION], taken)
     declared = _build_declared_sets(schema, written) | _build_extension_sets(schema, own.tables)
     files = [
@@ -257,17 +257,17 @@ def _build_clash_key(stem: str) -> str:
     return stem.casefold()
 
 
-def _build_taken_stems(
-    schema: CanonicalSchema, sets: dict[str, pl.LazyFrame], written: Sequence[str]
-) -> dict[str, str]:
+def _build_taken_stems(schema: CanonicalSchema, written: Sequence[str]) -> dict[str, str]:
     """The name of each file that a canonical table can write, and what writes it.
 
-    Every canonical set of the stage takes its name, and not only the sets that a parameter of
-    the run keys by. A set that an extension table keys by is declared too, so a set that the
-    parameters leave out can still write a file, and the extensions that decide it are the ones
-    that this reader has not chosen yet.
+    Every canonical set of the schema takes its name, and not only the sets of the stage. A
+    parameter of the run and an extension table both declare the sets that they key by, and a
+    declared set writes a file even where no table of the stage fills it, so the name of every
+    set of the schema can reach a file of the written model.
     """
-    set_stems = {_build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER for name in sets}
+    set_stems = {
+        _build_clash_key(schema.get_osemosys_set_name(name)): _SET_HOLDER for name in schema.sets
+    }
     parameter_stems = {
         _build_clash_key(schema.parameters[name].osemosys_name): _PARAMETER_HOLDER
         for name in written

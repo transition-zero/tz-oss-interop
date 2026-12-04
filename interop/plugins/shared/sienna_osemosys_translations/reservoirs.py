@@ -235,8 +235,13 @@ class ReservoirRow(NamedTuple):
 
     @property
     def turbine_capacity_mw(self) -> float:
-        """The fleet of every turbine that draws on the reservoir."""
-        return sum(turbine.capacity_mw for turbine in self.turbines)
+        """The fleet of every turbine that draws on the reservoir, counted once for each one.
+
+        `turbines` holds one draw for each mode of each turbine, so a turbine of two modes
+        would state its fleet twice.
+        """
+        fleet = {turbine.technology: turbine.capacity_mw for turbine in self.turbines}
+        return sum(fleet.values())
 
     def build_source(self, stated: StatedField) -> SourceField:
         """The Sienna field of this reservoir that an event names."""

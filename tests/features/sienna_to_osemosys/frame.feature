@@ -306,22 +306,26 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | 3         | 3                | 1     |
       | 4         | 4                | 1     |
 
-  Scenario: a year that no canonical table holds is reported and left out
-    The year column of a canonical table is an Int64, so a year above that range stops the
-    table that would carry it. The leg leaves that one year out and keeps every other year.
+  Scenario: a year that the written model holds no row of is reported and left out
+    The year column of a canonical table is an Int64, and GNU MathProg reads the name of a year
+    as a double. So a year above 9007199254740992 takes the name of its neighbour, and a year
+    above the Int64 range stops the table itself. The leg keeps every year up to that one and
+    leaves the rest out.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
-    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1000.0, "99999999999999999999": 2000.0}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1000.0, "9007199254740992": 2000.0, "9007199254740993": 3000.0}
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows:
-      | VALUE |
-      | 2020  |
+      | VALUE            |
+      | 2020             |
+      | 9007199254740992 |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
-      | REGION | TECHNOLOGY | YEAR | VALUE  |
-      | R1     | GAS        | 2020 | 1000.0 |
+      | REGION | TECHNOLOGY | YEAR             | VALUE  |
+      | R1     | GAS        | 2020             | 1000.0 |
+      | R1     | GAS        | 9007199254740992 | 2000.0 |
     And the log contains "year(s) of the sidecar sit outside the range that a canonical table holds"
     And the log contains "value(s) of the group hold in a year that no canonical table keys"
-    And the file "decisions.md" contains "the year column of a canonical table is an Int64"
+    And the file "decisions.md" contains "GNU MathProg reads the name of a year as a double"
 
   Scenario: the day structure weighs each daily time bracket as one step of the series
     OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
@@ -488,6 +492,27 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "`osemosys.DaySplit.1` = 0.00011415525114155251"
     And the file "decisions.md" contains "one daily time bracket covers one step of the series"
     And the file "decisions.md" contains "`osemosys.DaysInDayType.1/1` = 2190.0"
+
+  Scenario: a daily time bracket of two dates covers one hour of one date
+    A daily time bracket is a step inside one day, so the leg reads the step from two hours of
+    one date and never from two hours of two dates. Two records of one hour, on 1 January and
+    on 1 July, state one bracket of one hour, and not one bracket of the half year between
+    them.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the file "decisions.md" contains "`osemosys.DaySplit.1` = 0.00011415525114155251"
+    And the file "decisions.md" contains "`osemosys.DaysInDayType.1/1` = 4380.0"
+    And the file "decisions.md" contains "`osemosys.DaysInDayType.2/1` = 4380.0"
 
   Scenario: two records of one slot share one storage rate
     `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one season, day type and

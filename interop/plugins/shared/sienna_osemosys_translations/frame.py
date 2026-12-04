@@ -69,8 +69,9 @@ _SERIES_KIND = "time_series"
 _SNAPSHOT_FIELD = "snapshot"
 _YEAR_FIELD = "year"
 _UNHELD_YEAR_NOTE = (
-    "the year column of a canonical table is an Int64, so a year above {largest} stops the "
-    "table that would carry it, and the written model holds no row of this year"
+    "the year column of a canonical table is an Int64 and GNU MathProg reads the name of a "
+    "year as a double, so a year above {largest} reaches no row of its own, and the written "
+    "model holds no row of this year"
 )
 _UNHELD_YEAR_WARNING = (
     "%s: %d year(s) of the sidecar sit outside the range that a canonical table holds, so the "
@@ -137,10 +138,9 @@ def build_model_years(
 
 
 def _report_unheld_years(unheld: list[int], recorder: ScopedRecorder) -> None:
-    """One `NOT_MAPPED` event for each year that no canonical table holds.
+    """One `NOT_MAPPED` event for each year that the written model holds no row of.
 
-    The year column of a canonical table is an `Int64`, so a year outside that range stops the
-    table that would carry it. The leg leaves that one year out and keeps every other year.
+    The leg leaves that one year out and keeps every other year.
     """
     if not unheld:
         return

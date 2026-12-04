@@ -82,6 +82,8 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     An extension table carries a publisher's own name, which can hold a digit and can hold no
     word boundary at all. A short name built of such a name must still hold no digit, must
     hold at least one letter, and must stand apart from every other name of the configuration.
+    Three names of one word take one short name between them, so the second and the third each
+    grow a tail of the letters of the alphabet.
     Given the otoole set "REGION" holds "R1"
     And the otoole set "YEAR" holds "2030"
     And the otoole parameter "averyveryverylongsinglewordtablenameone" keyed by "REGION YEAR" with default 0 has the rows:
@@ -90,6 +92,9 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     And the otoole parameter "averyveryverylongsinglewordtablenametwo" keyed by "REGION YEAR" with default 0 has the rows:
       | REGION | YEAR | VALUE |
       | R1     | 2030 | 22    |
+    And the otoole parameter "averyveryverylongsinglewordtablenamesix" keyed by "REGION YEAR" with default 0 has the rows:
+      | REGION | YEAR | VALUE |
+      | R1     | 2030 | 66    |
     And the otoole parameter "TotalAnnualMaxCapacity2030InvestmentLimit" keyed by "REGION YEAR" with default 0 has the rows:
       | REGION | YEAR | VALUE |
       | R1     | 2030 | 33    |
@@ -97,7 +102,8 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     Then the pipeline exit code is 0
     And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalAnnualMaxCapacity2030InvestmentLimit" to "TotalAnnualMaxCapacityLimit"
     And the otoole config "outputs/model/config.yaml" shortens the parameter "averyveryverylongsinglewordtablenameone" to "averyveryverylongsinglewordtabl"
-    And the otoole config "outputs/model/config.yaml" shortens the parameter "averyveryverylongsinglewordtablenametwo" to "averyveryverylongsinglewordtabX"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "averyveryverylongsinglewordtablenamesix" to "averyveryverylongsinglewordtabA"
+    And the otoole config "outputs/model/config.yaml" shortens the parameter "averyveryverylongsinglewordtablenametwo" to "averyveryverylongsinglewordtabB"
 
   Scenario: an extension table comes out under its raw name with its own columns
     Given the otoole set "REGION" holds "R1"
@@ -135,6 +141,22 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | GAS        | 2030 | 700   |
     And the log contains "extension table(s) take the name of a canonical table"
+
+  Scenario: an extension table that the name of an empty canonical set takes is left out
+    A parameter of the written model keys by its sets, so a set that this model holds no member
+    of still writes a file of its own name. An extension table of that name would overwrite the
+    set file on a filesystem that reads two names of one spelling as one file.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "TECHNOLOGY" holds "GAS"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole parameter "emission" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 700   |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/EMISSION.csv" holds no row
+    And the log contains "extension table(s) take the name of a canonical table"
+    And the file "decisions.md" contains "a set of the written model"
 
   Scenario: an extension table that the name of the generated second region set takes is left out
     The leg writes the set of the second region beside the canonical tables of the stage, so an
