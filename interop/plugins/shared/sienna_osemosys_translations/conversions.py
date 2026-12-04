@@ -415,7 +415,9 @@ def _build_no_investment_value(row: ConversionRow) -> WrittenValue:
 
     `p_nom` is the fleet of the technology, and the written model prices no new capacity of
     one, so a technology that a model could build would move its fuel at no cost. A record
-    that states `p_nom_extendable` true builds instead, and reaches no limit at all.
+    that states `p_nom_extendable` true is one that the source model builds itself, either the
+    producer that the forward leg relayed or a technology that the source model builds at no
+    cost, so that one builds and reaches no limit at all.
     """
     stated = StatedField("p_nom", row.record.p_nom, UNIT_MW)
     return WrittenValue(

@@ -190,8 +190,9 @@ def _set_no_investment(
 
     The leg writes a dispatch model, and `CapitalCost` takes its default of 0 where no record
     states a cost, so a model that could build a generator would build it at no cost. A record
-    that states `p_nom_extendable` true is the producer that the forward leg relayed because
-    its own model cannot run it, so that one builds and takes no limit.
+    that states `p_nom_extendable` true is one that the source model builds itself, either the
+    producer that the forward leg relayed or a technology that the source model builds at no
+    cost, so that one builds and takes no limit.
     """
     held = generators.filter(~pl.col(IS_BUILT))
     rows = [

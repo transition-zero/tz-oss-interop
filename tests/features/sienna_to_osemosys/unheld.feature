@@ -58,6 +58,7 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the log contains "value(s) repeat a key that another component of the system already wrote"
     And the file "decisions.md" contains "the written model gives one key one value"
     And the file "decisions.md" contains "already wrote 100.0 at this key of residual_capacity"
+    And the file "decisions.md" contains "osemosys.ResidualCapacity.R1/UNIT/2020` = 50.0"
 
   Scenario: a load and a generator of one name reach two kinds of member and are no clash
     A demand is keyed by the region and the fuel of its bus, so the name of a load reaches no

@@ -50,6 +50,9 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
       | R1     | DAM_G      | DAM     | 2                 | 1     |
     And the log contains "turbine mode(s) state no storage link of their own"
     And the file "decisions.md" contains "no Sienna field states the storage link of the mode 2"
+    And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
+      | REGION | STORAGE | VALUE  |
+      | R1     | DAM     | 438000 |
 
   Scenario: the reservoir states the rate at which it can charge and discharge
     `SC6_MaxDischargeConstraint` bounds the discharge of every member of the STORAGE set, and

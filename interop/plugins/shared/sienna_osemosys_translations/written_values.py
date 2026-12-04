@@ -37,9 +37,8 @@ UNWRITABLE_WARNING = (
 
 # What a report says against one value that no canonical table keys by its own year.
 UNHELD_YEAR_NOTE = (
-    "the value of {parameter} holds in the year {year}, and the year column of a canonical "
-    "table is an Int64, so a year outside that range reaches no table at all and the written "
-    "model holds no row for this key"
+    "the value of {parameter} holds in the year {year}, and the written model holds no row of "
+    "that year, so it holds no row for this key"
 )
 UNHELD_YEAR_WARNING = (
     "%s: %d value(s) of the group hold in a year that no canonical table keys, so the written "

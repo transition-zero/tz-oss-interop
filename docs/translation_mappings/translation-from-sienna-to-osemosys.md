@@ -218,8 +218,8 @@ keeps one more word of its end. `TotalTechnologyAnnualActivityLowerLimit` become
 An extension table carries a publisher's own name, which can hold a digit and can hold no word
 boundary at all, so three further rules hold. A name of one long word keeps its first 31
 characters, because it leaves no words to drop. A name of digits alone becomes `Table`, because
-every word of it goes. A name that another short name still takes grows a tail of the letter `X`,
-because the walk over the words cannot separate two names of one word.
+every word of it goes. A name that another short name still takes grows a tail of the letters of the
+alphabet, `A`, then `B`, because the walk over the words cannot separate two names of one word.
 
 ### A capacity factor states one value for each timeslice
 
@@ -334,9 +334,11 @@ answer is not the dispatch of the fleet that the source model states.
 
 The leg writes `ResidualCapacity` from the rating of each component, and it writes
 `TotalAnnualMaxCapacityInvestment` of 0 for each technology and year, so a model builds nothing
-above the fleet that the source model states. The one exception is the producer that the forward
-leg relayed because its own model cannot run it: that record states `p_nom_extendable` true, and
-the written model must build it to meet the demand for its fuel, so it takes no limit.
+above the fleet that the source model states. The one exception is the record that states
+`p_nom_extendable` true, which is a record that the source model builds itself. It is the producer
+that the forward leg relayed because its own model cannot run it, and the written model must build
+that one to meet the demand for its fuel. It is also a technology that the source OSeMOSYS model
+builds at no cost. A `generator` record and a `conversion` record both take this exception.
 
 The leg writes no `TotalAnnualMaxCapacity` row, because the investment limit of 0 already holds
 the fleet.
@@ -720,17 +722,19 @@ datafile holds at all. So the writer of the values drops each value above that l
 `NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
 Every other value of the same component still reaches the written model.
 
-**A year that no canonical table keys reaches no row of the written model.** A canonical table
-keys its years in an `Int64` column, so a sidecar year outside that range stops the table that
-would carry it and stops the translation with it. A `ByYear` field of a sidecar states its own
-year, and nothing bounds that number, so the leg drops the `YEAR` member of such a year and
-drops each value that holds in it. Each drop records a `NOT_MAPPED` against the Sienna field
+**A year that the written model holds no row of reaches no row of it.** A canonical table keys
+its years in an `Int64` column, and GNU MathProg reads the name of a year as a double. So a year
+above 9007199254740992 takes the name of its neighbour, and a year above the `Int64` range stops
+the table itself. A `ByYear` field of a sidecar states its own year, and nothing bounds that
+number, so the leg drops the `YEAR` member of each year above 9007199254740992 and drops each
+value that holds in it. Each drop records a `NOT_MAPPED` against the Sienna field
 behind it and writes one warning that names a few. Every other year of the sidecar, and every
 other value of the same component, still reaches the written model.
 
 **The `DaySplit` of a day structure that the leg writes is a translator default.** One bracket of
-such a structure covers one step of the series, and the snapshots of the series state that step,
-so no Sienna field states the share. The event is a translator default whichever calendar the leg
+such a structure covers one step inside one day, which the hours of one date of the calendar
+state, so no Sienna field states the share. Two hours of two dates state no step, so a calendar
+of one hour of each date gives a bracket of one hour. The event is a translator default whichever calendar the leg
 holds: a calendar that the leg invents states no record, a calendar that the leg writes over
 records reads the hours of those records and not their weights, and a calendar that keeps the
 structure of its records covers one hour for each timeslice, so its `DaySplit` is 1 over 8760.

@@ -110,6 +110,6 @@ def _build_name(row: dict[str, Any]) -> str:
     members = [
         str(value)
         for column, value in row.items()
-        if column not in (VALUE_COL, _ROW_ORDER, _KEPT_VALUE, _PARAMETER)
+        if column not in (VALUE_COL, _ROW_ORDER, _KEPT_ORDER, _KEPT_VALUE, _PARAMETER)
     ]
     return NAME_SEPARATOR.join(members)

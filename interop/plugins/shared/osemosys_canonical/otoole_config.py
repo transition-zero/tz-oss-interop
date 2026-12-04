@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
+from string import ascii_uppercase
 from typing import Annotated, NamedTuple
 
 import yaml
@@ -29,8 +30,8 @@ _WORD_PATTERN = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
 _DIGIT_PATTERN = re.compile(r"[0-9]")
 # The word that stands for a table name of digits alone, which leaves no word behind.
 _DIGITLESS_WORD = "Table"
-# The letter that marks apart two names that the walk over the endings leaves the same.
-_CLASH_LETTER = "X"
+# The letters that mark apart two names that the walk over the endings leaves the same.
+_CLASH_LETTERS = ascii_uppercase
 # A table name becomes a file name in the staging directory, so it must not leave it.
 _UNSAFE_NAME_PARTS = ("/", "\\", "..")
 
@@ -148,21 +149,40 @@ def _build_unique_names(short_names: Mapping[str, str], taken: set[str]) -> dict
     held = set(taken)
     unique = {}
     for name, short in sorted(short_names.items()):
-        chosen = short or _DIGITLESS_WORD
-        for letters in range(1, MAX_NAME_LENGTH):
-            if chosen not in held:
-                break
-            chosen = _build_lettered_name(short or _DIGITLESS_WORD, letters)
+        chosen = _choose_free_name(short or _DIGITLESS_WORD, held)
         held.add(chosen)
         unique[name] = chosen
     return unique
 
 
-def _build_lettered_name(short: str, letters: int) -> str:
+def _choose_free_name(short: str, held: set[str]) -> str:
+    """The short name, or that name under the first tail that no other name holds.
+
+    The walk ends, because a tail of one more letter gives 26 times as many names as the last
+    one, so some length of tail gives more names than `held` holds.
+    """
+    chosen = short
+    attempt = 0
+    while chosen in held:
+        attempt += 1
+        chosen = _build_lettered_name(short, attempt)
+    return chosen
+
+
+def _build_lettered_name(short: str, attempt: int) -> str:
     """The short name again, under a tail that marks it apart from the name that it clashed
     with. otoole refuses a short name that holds a digit, so the tail holds letters alone."""
-    tail = _CLASH_LETTER * letters
+    tail = _build_letter_tail(attempt)
     return f"{short[: MAX_NAME_LENGTH - len(tail)]}{tail}"
+
+
+def _build_letter_tail(attempt: int) -> str:
+    """The number of the attempt, written in the letters of the alphabet and in no digit."""
+    tail = ""
+    while attempt > 0:
+        attempt, letter = divmod(attempt - 1, len(_CLASH_LETTERS))
+        tail = f"{_CLASH_LETTERS[letter]}{tail}"
+    return tail
 
 
 def _build_names_by_ending(endings: Mapping[str, int]) -> dict[str, str]:

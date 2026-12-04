@@ -47,7 +47,7 @@ from interop.plugins.shared.sienna_osemosys_translations.calendar import (
 _ONE_DAY_TYPE = "1"
 # A calendar that no snapshot dates holds one season, because a storage needs a season.
 _ONE_SEASON = "1"
-# A series of one snapshot covers one hour, so one step of it is that one hour.
+# A calendar that states one hour of each date covers one hour, so one step of it is that hour.
 _ONE_SNAPSHOT_HOURS = 1.0
 _DATED_STRUCTURE_NOTE = (
     "no representative period states the day structure of the calendar, so the leg wrote the "
@@ -202,15 +202,20 @@ def _build_dated_structure(hours: Sequence[datetime]) -> _DayStructure:
 
 
 def _build_step_hours(hours: Sequence[datetime]) -> float:
-    """The hours from one hour of the series to the next, which one bracket covers.
+    """The hours from one hour of a date to the next, which one daily time bracket covers.
 
-    A series of one hour covers that one hour, as the series window reads such a series too.
+    A bracket is a step inside one day, so two hours of two dates state no step and the walk
+    reads the pairs of one date alone. The shortest of those pairs is the step, because a
+    longer one would give a day of more than the hours that a day holds. A calendar that
+    states one hour of each date covers that one hour, as the series window reads it too.
     """
     ordered = sorted(set(hours))
-    if len(ordered) < 2:
-        return _ONE_SNAPSHOT_HOURS
-    span = (ordered[-1] - ordered[0]).total_seconds() / SECONDS_PER_HOUR
-    return span / (len(ordered) - 1)
+    steps = [
+        (later - earlier).total_seconds() / SECONDS_PER_HOUR
+        for earlier, later in zip(ordered, ordered[1:], strict=False)
+        if earlier.date() == later.date()
+    ]
+    return min(steps, default=_ONE_SNAPSHOT_HOURS)
 
 
 def _find_timeslice_hours(
