@@ -62,6 +62,31 @@ same result:
 | `osemosys-csv-to-sienna-investments` | `stage_osemosys_csv` | A Sienna system and a Sienna Investments Portfolio |
 | `tz-osemosys-to-sienna-investments` | `stage_tz_osemosys_json` | A Sienna system and a Sienna Investments Portfolio |
 
+Three pipelines write an otoole CSV model from the canonical stage. Each one ends in the sink
+`emit_osemosys_csv`, and the step `osemosys_canonical_build_destination_stage` runs before it:
+
+| Pipeline | Source | Reads | Writes |
+| --- | --- | --- | --- |
+| `sienna-to-osemosys-csv` | `stage_sienna_system_json` | A SiennaSchemas 0.2 system, its InfraStore sidecar, and an optional `extensions.json` sidecar | An otoole CSV model |
+| `osemosys-csv-to-osemosys-csv` | `stage_osemosys_csv` | An otoole CSV model | The same model in the canonical shape |
+| `tz-osemosys-to-osemosys-csv` | `stage_tz_osemosys_json` | A TZ-format OSeMOSYS JSON model | An otoole CSV model |
+
+`sienna-to-osemosys-csv` is the leg back. It runs the steps of
+`interop/plugins/steps/sienna_to_osemosys/`, which build one group of destination canonical
+tables for each component group of the system. It also declares the validator
+`sienna_fuel_supply`. The other two pipelines hold one step and carry a staged model straight
+across, so they are the test harness of the sink.
+
+`osemosys_canonical_build_destination_stage` ends each of the three. It copies each staged table
+to the destination side, which a format conversion run needs and a run whose own steps built the
+tables does not, and it turns the `default_from` of each parameter into a number. So the sink
+makes no decision.
+
+[Translation from Sienna to OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md)
+gives the mapping of each Sienna field, and
+[What an OSeMOSYS model loses on the way to Sienna](../translation_mappings/osemosys-to-sienna-gap-analysis.md#the-way-back-to-osemosys)
+gives what the way back loses.
+
 [Translation from OSeMOSYS to Sienna](../translation_mappings/translation-from-osemosys-to-sienna.md)
 and [Translation from OSeMOSYS to a Sienna Investments Portfolio](../translation_mappings/translation-from-osemosys-to-sienna-investments.md)
 give the mapping of each canonical name. The Sienna translation also reads the `carriers:` part
@@ -320,6 +345,14 @@ The source gives back a `State` that holds only the canonical stage:
   `metadata/defaults`.
 
 Every table stays lazy.
+
+A step that builds a model for a sink writes the destination side of `State` instead, with
+`set_destination_canonical_table`, and a sink reads it with
+`list_destination_canonical_tables`. Both calls are in
+`interop/plugins/shared/osemosys_canonical/canonical_stage.py`. A destination parameter table
+and a destination extension table go into `destination_time_series`, under the key
+`<kind>/<name>`, because `destination_time_series` takes a string key. A destination set,
+annotation or metadata table goes into `destination_tables`, under the same key.
 
 ## The canonical schema
 
@@ -778,6 +811,68 @@ The others record `NOT_MAPPED`.
 The source does not read the fields `long_name`, `description`, `otoole_cfg` and
 `defaults_otoole`.
 
+## The sinks
+
+Two sinks write the canonical stage. Each one writes every file through `self._fs`, and neither
+one makes a translation decision or records an event.
+
+### `emit_osemosys_canonical_parquet`
+
+This sink writes the stage itself, as one parquet file for each table under
+`<output_dir>/<directory of its kind>/<name>.parquet`, for example
+`parameters/capital_cost.parquet`. It reads the source side of `State`, so it ends a staging
+pipeline. Use it to examine a stage.
+
+### `emit_osemosys_csv`
+
+This sink writes an otoole CSV model from the destination side of `State`. It takes four
+parameters:
+
+| Parameter | What it names |
+| --- | --- |
+| `output_config_path` | The otoole configuration YAML file that declares each set and parameter of the model |
+| `output_csv_dir` | The directory that holds one CSV file for each set and parameter |
+| `output_mappings_path` | The mappings file that states the units of the written values |
+| `wants_every_parameter` | Write every parameter of the canonical schema, which is 82, and not the 54 of OSeMOSYS v1.0.1 alone. The default is false. |
+
+The sink writes one CSV file for each destination table: a set under its OSeMOSYS name, a
+parameter under its `osemosys_name`, and an extension table under its raw name. The
+configuration states the type, the indices, the `dtype` and the default of each file. `dtype` is
+`float` for a parameter and `str` for a set. The step `osemosys_canonical_build_destination_stage` turns
+each `default_from` of the schema into a number before the sink runs, because an otoole
+configuration states one number for each default.
+
+**`wants_every_parameter` is the parameter that asks for all 82.** GNU MathProg refuses a
+datafile that sets a parameter that its model file does not declare, and 25 of the 82 parameters
+come from tz-osemosys v0.4.1 and 3 from the OSeMOSYS MUIO model v5.7. So the default output
+states the core parameter set alone, which a stock OSeMOSYS v1.0.1 model file declares, and a
+user of tz-osemosys or of a MUIO model file asks for the rest. The filter reads the canonical
+parameters: the sink writes every extension table whatever the run asks for, so a model that
+holds one still needs a model file that declares it. The sink leaves out each parameter whose origin the run did not ask for, and writes one
+warning that names the parameter and its origin. A model file that declares a parameter still
+needs a value for it, and
+[Running the written model in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+states what GNU MathProg does when the written model states none.
+
+The mappings file that the sink writes states the units of the `metadata/units` table of the
+stage, which are the units that the written values are in. A `sienna-to-osemosys-csv` run always
+states MW, MWh, USD and tonnes there, because every value of a Sienna system is in those units.
+A format conversion run keeps the units of its own input instead, so a model that states GW and
+PJ comes out in GW and PJ. The file states nothing else, so a run that stages the written model
+into a Sienna system again needs the `objects:` and the `carriers:` parts added to it.
+
+### What the written model does not hold
+
+- **No file for a parameter that the run built no table for.** The set of files follows the run.
+- **No `short_name`, and no column order of a publisher.** Each file takes the OSeMOSYS name of
+  its parameter and the column order of the canonical schema.
+- **No result table.** The canonical stage reads no OSeMOSYS results, so no sink writes one.
+- **No extension table of the Sienna leg.** `sienna-to-osemosys-csv` builds no extension table,
+  because the forward leg reads none. The two format conversion pipelines keep each extension
+  table of their input, under its raw name.
+- **One year of values from a Sienna system.** A Sienna system holds the fleet of one year, so
+  `sienna-to-osemosys-csv` states the value of that year in each year of the `YEAR` set.
+
 ## What stops a run
 
 An error in an input of the wrong kind, or in the user mappings file, stops the run. A
@@ -822,9 +917,16 @@ and writes one warning. It does not apply this rule to an extension table.
 
 ## The reporting
 
-The engine records one event for each raw table and raw set. For each member in each region,
-it records one event for the row that annotates it, and one for its inferences. It records no
-event for a single value row, because a table can hold millions of rows.
+The engine records one event for each raw table and raw set. For each member that reaches the
+report, it records one event for the row that annotates it, and one for its inferences. It
+records no event for a single value row, because a table can hold millions of rows.
+
+An annotation table holds one row for each region and each member, and a model of many regions
+says nothing at all about nearly every pair of them. So a pair reaches the report only where a
+parameter of the model states a row for it. A member that no parameter names in any region
+sits in no region in particular, so each of its pairs reaches the report. A pair that an
+`objects:` row annotates always reaches the report, so a user reads what their own row did.
+The annotation table itself still holds a row for every pair.
 
 | Decision | Event kind |
 | --- | --- |

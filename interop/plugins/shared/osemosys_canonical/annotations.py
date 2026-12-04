@@ -49,6 +49,15 @@ _REGION_LOCATION_RULES: dict[ObjectPart, str] = {
     ObjectPart.FUELS: "a fuel takes the location of its region",
     ObjectPart.STORAGES: "a storage takes the location of its region",
 }
+# A region is a member of the model on its own, so its annotation always reaches the report. A
+# pair of a region and another member reaches the report only where a parameter of the model
+# states a row for that pair: the annotation table holds one row for each region and each
+# member, and a model of many regions says nothing at all about nearly every pair of them.
+_PAIRED_PARTS: tuple[ObjectPart, ...] = (
+    ObjectPart.FUELS,
+    ObjectPart.STORAGES,
+    ObjectPart.TECHNOLOGIES,
+)
 _NO_KIND_NOTE = (
     f"no kind fits its rows in {FlowParameter.INPUT_ACTIVITY_RATIO}, "
     f"{FlowParameter.OUTPUT_ACTIVITY_RATIO}, {FlowParameter.TECHNOLOGY_TO_STORAGE} and "
@@ -86,7 +95,7 @@ def map_annotations(
     }
     fuels = _build_fuel_annotations(annotated[ObjectPart.FUELS])
     annotated[ObjectPart.TECHNOLOGIES] = _build_technology_annotations(canonical, keys, rows, fuels)
-    _report_annotations(annotated, recorder)
+    _report_annotations(annotated, _list_named_keys(canonical), recorder)
     return {OBJECT_PART_SETS[part]: _build_table(part, found) for part, found in annotated.items()}
 
 
@@ -98,6 +107,29 @@ def _list_member_keys(canonical: dict[str, pl.LazyFrame]) -> dict[ObjectPart, li
         part: _build_member_keys(part, regions, members.get(set_name, []))
         for part, set_name in OBJECT_PART_SETS.items()
     }
+
+
+def _list_named_keys(canonical: dict[str, pl.LazyFrame]) -> dict[ObjectPart, set[MemberKey]]:
+    """Each pair of a region and a member that a parameter of the model states a row for."""
+    return {part: _list_named_pairs(canonical, OBJECT_PART_SETS[part]) for part in _PAIRED_PARTS}
+
+
+def _list_named_pairs(canonical: dict[str, pl.LazyFrame], column: str) -> set[MemberKey]:
+    """Each pair in the rows of every table that keys by a region and by `column`."""
+    tables = [table for table in canonical.values() if _has_pair_columns(table, column)]
+    if not tables:
+        return set()
+    # `vertical_relaxed` takes the supertype of a column that two tables hold under different
+    # types, because a model's data never stops a translation.
+    pairs = pl.concat(
+        [table.select(REGION, column).unique() for table in tables], how="vertical_relaxed"
+    )
+    return {MemberKey(region, member) for region, member in pairs.unique().collect().rows()}
+
+
+def _has_pair_columns(table: pl.LazyFrame, column: str) -> bool:
+    names = table.collect_schema().names()
+    return REGION in names and column in names
 
 
 def _build_member_keys(part: ObjectPart, regions: list[str], members: list[str]) -> list[MemberKey]:
@@ -176,13 +208,44 @@ def _build_technology_inferences(
 
 
 def _report_annotations(
-    annotated: dict[ObjectPart, list[MemberAnnotation]], recorder: EventRecorder
+    annotated: dict[ObjectPart, list[MemberAnnotation]],
+    named: dict[ObjectPart, set[MemberKey]],
+    recorder: EventRecorder,
 ) -> None:
-    for found in annotated.values():
+    reported = {
+        part: _list_reported_annotations(part, found, named) for part, found in annotated.items()
+    }
+    for found in reported.values():
         for annotation in found:
             _record_member_events(annotation, recorder)
-    _report_missing_kinds(annotated[ObjectPart.TECHNOLOGIES], recorder)
-    _report_unfilled_locations([found for part in annotated.values() for found in part], recorder)
+    _report_missing_kinds(reported[ObjectPart.TECHNOLOGIES], recorder)
+    _report_unfilled_locations([found for part in reported.values() for found in part], recorder)
+
+
+def _list_reported_annotations(
+    part: ObjectPart, annotations: list[MemberAnnotation], named: dict[ObjectPart, set[MemberKey]]
+) -> list[MemberAnnotation]:
+    """The annotations that reach the report. The table still holds a row for each pair."""
+    if part not in _PAIRED_PARTS:
+        return annotations
+    pairs = named[part]
+    members = {key.member for key in pairs}
+    return [found for found in annotations if _is_reported(found, pairs, members)]
+
+
+def _is_reported(annotation: MemberAnnotation, pairs: set[MemberKey], members: set[str]) -> bool:
+    """Whether one annotation of a region and another member reaches the report.
+
+    A member that a parameter names in one region is reported in that region alone, because a
+    model of many regions states nothing at all about nearly every other pair, and a report of
+    each one buries the rest. A member that no parameter names anywhere sits in no region in
+    particular, so each of its pairs is reported. A pair that an `objects:` row annotates is
+    always reported, filled or not, so the user reads what their own row did and reads the
+    report of a location that the row could not fill.
+    """
+    if annotation.key in pairs or annotation.key.member not in members:
+        return True
+    return annotation.row is not None
 
 
 def _record_member_events(annotation: MemberAnnotation, recorder: EventRecorder) -> None:

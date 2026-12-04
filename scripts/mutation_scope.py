@@ -41,9 +41,13 @@ TRANSLATION_LAYER_ONLY_COVERED_BY_SLOW = [
     "interop/plugins/sinks/_sienna_files.py",
     "interop/plugins/sinks/emit_pypsa_*",
     "interop/plugins/sinks/emit_sienna_*",
+    "interop/plugins/sinks/emit_osemosys_*",
     "interop/plugins/sinks/emit_power_simulations_*",
     "interop/plugins/sinks/emit_results_parquet.py",
     "interop/adapters/outbound/julia_solver.py",
+    # The Sienna validator reads a staged Sienna system, which only the @slow @fork_unsafe
+    # feature tests/features/validators/sienna.feature builds.
+    "interop/plugins/validators/sienna/*",
     "interop/templates/*",
     # The one method of the record base, has_any_value, runs only inside a translation step.
     "interop/core/extension_records.py",

@@ -1,0 +1,696 @@
+{
+  "carriers": [
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Bairnsdale",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Barcaldine",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Barker Inlet",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Bell Bay Three",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Bolivar Power Station",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Braemar",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Braemar 2",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Callide B & C",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Colongra",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Condamine",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Darling Downs",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Delta Coastal_Vales Point",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Delta Western",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Dry Creek",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Eraring Energy",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Gladstone",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Hallett",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Jeeralang",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Kogan Creek",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Kogan Gas",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Kurri Kurri",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Ladbroke Grove",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Laverton North",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Liquid Fuel",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "DISTILLATE_FUEL_OIL",
+      "sienna_prime_mover_type": "IC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Loy Yang A",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "LIGNITE_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Loy Yang B",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "LIGNITE_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Macquarie Generation_Bayswater",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Millmerran",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Mintaro",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Mortlake OCGT",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New Biomass",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "OTHER_BIOMASS_SOLIDS",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New CCGT NSW",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New CCGT QLD",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New CCGT SA",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New CCGT TAS",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New CCGT VIC",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New Hydrogen",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "OTHER",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New OCGT NSW",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New OCGT QLD",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New OCGT SA",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New OCGT TAS",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "New OCGT VIC",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Newport",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Oakey",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Osborne",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Pelican Point",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Quarantine",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Roma",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "SA Hydrogen Turbine",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "OTHER",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Smithfield",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Somerton",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Stanwell",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Swanbank E",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Tallawarra",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Tallawarra B",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Tamar Valley CCGT",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Tamar Valley OCGT",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CT"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Tarong",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Torrens Island",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Townsville",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Uranquinty",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Valley Power",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Yallourn",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "LIGNITE_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "fuel",
+      "plexos_name": "Yarwun",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Solar NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Solar QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Solar SA",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Solar VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Wind NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Wind QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Anticipated Wind VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Black Coal NSW",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Black Coal QLD",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "BITUMINOUS_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Brown Coal VIC",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "LIGNITE_COAL",
+      "sienna_prime_mover_type": "ST"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Solar NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Solar QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Solar SA",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Solar VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Wind NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Wind QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Wind SA",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Committed Wind VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Hydro NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "HY"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Hydro QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "HY"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Hydro TAS",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "HY"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Hydro VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "HY"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Liquid Fuel QLD",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "DISTILLATE_FUEL_OIL",
+      "sienna_prime_mover_type": "IC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Liquid Fuel SA",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "DISTILLATE_FUEL_OIL",
+      "sienna_prime_mover_type": "IC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Load Subtracters",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Natural Gas NSW",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Natural Gas QLD",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Natural Gas SA",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Natural Gas TAS",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Natural Gas VIC",
+      "sienna_component_type": "ThermalStandard",
+      "sienna_fuel_type": "NATURAL_GAS",
+      "sienna_prime_mover_type": "CC"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Solar NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Solar QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Solar SA",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Solar VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "PVe"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Wind NSW",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Wind QLD",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Wind SA",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Wind TAS",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    },
+    {
+      "plexos_concept": "category",
+      "plexos_name": "Wind VIC",
+      "sienna_component_type": "RenewableDispatch",
+      "sienna_prime_mover_type": "WT"
+    }
+  ]
+}

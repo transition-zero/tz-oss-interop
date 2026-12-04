@@ -121,6 +121,21 @@ def given_system_contains_hydro_reservoir(
     )
 
 
+@given(parsers.parse('the HydroReservoir "{name}" states "{field}" set to {value}'))
+def given_hydro_reservoir_states_field(
+    sienna_system_builder: SiennaSystemBuilder, name: str, field: str, value: str
+) -> None:
+    """One field of a HydroReservoir that the add step does not take, stated as JSON."""
+    sienna_system_builder.set_reservoir_field(name, field, json.loads(value))
+
+
+@given(parsers.parse('the HydroReservoir "{name}" feeds the HydroTurbine "{turbine}"'))
+def given_hydro_reservoir_feeds_turbine(
+    sienna_system_builder: SiennaSystemBuilder, name: str, turbine: str
+) -> None:
+    sienna_system_builder.add_reservoir_turbine(name, turbine)
+
+
 @given(parsers.parse('the HydroReservoir "{name}" has a per-unit {series} series {values}'))
 def given_hydro_reservoir_series(
     sienna_system_builder: SiennaSystemBuilder, name: str, series: str, values: str
@@ -323,6 +338,20 @@ def given_renewable_dispatch_max_active_power_series(
 ) -> None:
     values = [float(v) for v in series.split()]
     sienna_system_builder.add_time_series("RenewableDispatch", name, "max_active_power", values)
+
+
+@given(
+    parsers.parse(
+        'the RenewableDispatch "{name}" states a max_active_power series from "{start}" of {series}'
+    )
+)
+def given_renewable_dispatch_max_active_power_series_from(
+    sienna_system_builder: SiennaSystemBuilder, name: str, start: str, series: str
+) -> None:
+    values = [float(value) for value in series.split()]
+    sienna_system_builder.add_time_series_from(
+        "RenewableDispatch", name, "max_active_power", values, start
+    )
 
 
 @given(parsers.parse('the ThermalStandard "{name}" has a max_active_power series {series}'))
@@ -569,6 +598,45 @@ def given_hvdc_line_converter_ratings(
     sienna_system_builder.set_link_converter_ratings(name, rating_from, rating_to)
 
 
+@given(
+    parsers.parse(
+        'the HVDC line "{name}" carries {from_to_max:g} MW forward and {to_from_max:g} MW back'
+    )
+)
+def given_hvdc_line_flow_limit(
+    sienna_system_builder: SiennaSystemBuilder, name: str, from_to_max: float, to_from_max: float
+) -> None:
+    sienna_system_builder.set_link_flow_limit(name, from_to_max, to_from_max)
+
+
+@given(parsers.parse('the HVDC line "{name}" has a p_max_pu series {series}'))
+def given_hvdc_line_p_max_pu_series(
+    sienna_system_builder: SiennaSystemBuilder, name: str, series: str
+) -> None:
+    """The share of its capacity that the line may use in each hour, in its companion
+    parquet."""
+    sienna_system_builder.add_companion_series(
+        "TwoTerminalGenericHVDCLine",
+        name,
+        "p_max_pu_series",
+        [float(value) for value in series.split()],
+    )
+
+
+@given(parsers.parse('the HVDC line "{name}" states a p_max_pu series from "{start}" of {series}'))
+def given_hvdc_line_p_max_pu_series_from(
+    sienna_system_builder: SiennaSystemBuilder, name: str, start: str, series: str
+) -> None:
+    """The share of each hour that the companion parquet states, from the hour of `start`."""
+    sienna_system_builder.add_companion_series_from(
+        "TwoTerminalGenericHVDCLine",
+        name,
+        "p_max_pu_series",
+        [float(value) for value in series.split()],
+        start,
+    )
+
+
 @given(parsers.parse('the HVDC line "{name}" has a constant loss of {megawatts:g} MW'))
 def given_hvdc_line_constant_loss(
     sienna_system_builder: SiennaSystemBuilder, name: str, megawatts: float
@@ -632,6 +700,21 @@ def given_power_load_max_active_power_series(
 
 @given(
     parsers.parse(
+        'the PowerLoad "{name}" states a max_active_power series of {series} every {hours:d} hours'
+    )
+)
+def given_power_load_max_active_power_series_every_hours(
+    sienna_system_builder: SiennaSystemBuilder, name: str, hours: int, series: str
+) -> None:
+    """Replace the series of this load with one whose step is `hours` and not one hour."""
+    values = [float(v) for v in series.split()]
+    sienna_system_builder.set_time_series_resolution(
+        "PowerLoad", name, "max_active_power", values, hours
+    )
+
+
+@given(
+    parsers.parse(
         'the PowerLoad "{name}" states a max_active_power series from "{start}" of {series}'
     )
 )
@@ -640,6 +723,14 @@ def given_power_load_max_active_power_series_from(
 ) -> None:
     values = [float(v) for v in series.split()]
     sienna_system_builder.add_time_series_from("PowerLoad", name, "max_active_power", values, start)
+
+
+@given(parsers.parse('the EnergyReservoirStorage "{name}" states "{field}" set to {value}'))
+def given_energy_reservoir_storage_states_field(
+    sienna_system_builder: SiennaSystemBuilder, name: str, field: str, value: str
+) -> None:
+    """One field of an EnergyReservoirStorage that the add step does not take, as JSON."""
+    sienna_system_builder.set_storage_field(name, field, json.loads(value))
 
 
 @given(parsers.parse('the EnergyReservoirStorage "{name}" has a {series_name} series {series}'))
@@ -730,6 +821,41 @@ def given_system_contains_power_load(
     sienna_system_builder: SiennaSystemBuilder, name: str, bus: str, max_active_power: float
 ) -> None:
     sienna_system_builder.add_power_load(name, bus, max_active_power)
+
+
+@given(
+    parsers.parse(
+        'the {sienna_type} "{name}" prices its activity on a curve that bends by {term:g}'
+    )
+)
+def given_generator_curve_bends(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str, term: float
+) -> None:
+    """A quadratic term on the variable cost curve of a generator."""
+    sienna_system_builder.set_generator_quadratic_term(name, term)
+
+
+@given(parsers.parse('the {sienna_type} "{name}" prices its activity on a curve of fuel'))
+def given_generator_curve_is_fuel(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str
+) -> None:
+    """A curve whose proportional term is fuel for each MWh, and not dollars."""
+    sienna_system_builder.set_generator_cost_curve_field(name, "variable_cost_type", "FUEL")
+
+
+@given(parsers.parse('the {sienna_type} "{name}" prices its activity on its own base power'))
+def given_generator_curve_is_per_unit(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str
+) -> None:
+    """A curve whose proportional term is dollars for each per unit hour of the base power."""
+    sienna_system_builder.set_generator_cost_curve_field(name, "power_units", "COMPONENT_BASE")
+
+
+@given(parsers.parse('the {sienna_type} "{name}" states a vom_cost of {cost:g}'))
+def given_generator_own_cost(
+    sienna_system_builder: SiennaSystemBuilder, sienna_type: str, name: str, cost: float
+) -> None:
+    sienna_system_builder.set_generator_own_cost(name, cost)
 
 
 @given(parsers.parse('the {sienna_type} "{name}" has ext carrier "{carrier}"'))

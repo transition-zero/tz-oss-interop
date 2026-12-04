@@ -127,9 +127,15 @@ def build_output_buses_field(row: dict[str, Any]) -> dict[str, float] | None:
 
 
 def build_own_rates_field(row: dict[str, Any]) -> dict[str, float] | None:
-    if not row[FUEL_BUSES] or not row[OWN_RATES]:
+    """A plant that burns a fuel states its own rates, even where it states none at all.
+
+    The producer of the fuel carries the emission of the fuel, so a reader that counts the
+    producer and the plant would count that emission two times if the plant stated the total.
+    An empty map says that the plant itself emits nothing.
+    """
+    if not row[FUEL_BUSES]:
         return None
-    return {rate[POLLUTANT]: rate[_RATE] for rate in row[OWN_RATES]}
+    return {rate[POLLUTANT]: rate[_RATE] for rate in row[OWN_RATES] or []}
 
 
 def build_own_cost_field(row: dict[str, Any]) -> float | None:

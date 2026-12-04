@@ -21,6 +21,7 @@ flowchart LR
     sienna[Sienna]
     investments[Sienna investments]
     pypsa_out[PyPSA]
+    osemosys_out[OSeMOSYS]
 
     plexos -->|"plexos-to-sienna<br/><i>plexos-to-pypsa, part 1</i>"| sienna
     pypsa_in -->|"pypsa-to-sienna<br/>pypsa-to-sienna-ensemble"| sienna
@@ -29,6 +30,7 @@ flowchart LR
     plexos -->|plexos-to-sienna-investments| investments
     pypsa_in -->|pypsa-to-sienna-investments| investments
     osemosys -->|"osemosys-csv-to-sienna-investments<br/>tz-osemosys-to-sienna-investments"| investments
+    sienna -->|sienna-to-osemosys-csv| osemosys_out
 ```
 
 | Pipeline | From | To |
@@ -45,6 +47,9 @@ flowchart LR
 | `tz-osemosys-to-sienna-investments` | TZ-format OSeMOSYS `model.json` | Sienna system and Sienna investments portfolio over every model year |
 | `osemosys-csv-to-canonical` | otoole OSeMOSYS model | Canonical OSeMOSYS stage, as Parquet files |
 | `tz-osemosys-to-canonical` | TZ-format OSeMOSYS `model.json` | Canonical OSeMOSYS stage, as Parquet files |
+| `osemosys-csv-to-osemosys-csv` | otoole OSeMOSYS model | The same model in the canonical shape |
+| `tz-osemosys-to-osemosys-csv` | TZ-format OSeMOSYS `model.json` | otoole OSeMOSYS model |
+| `sienna-to-osemosys-csv` | Sienna system and its `extensions.json` | otoole OSeMOSYS model, as a dispatch of the years that the sidecar names |
 | `sienna-to-pypsa` | Sienna system and its `extensions.json` | PyPSA network and its `extensions.json` |
 | `sienna-to-pypsa-ensemble` | Sienna system ensemble | PyPSA network ensemble |
 | `sienna-to-power-simulations` | Sienna system | PowerSimulations.jl system, which `solve` dispatches |
@@ -133,33 +138,110 @@ At the prompt `Unserved energy?`, the answer `penalised` lets a dispatch leave l
 
 ## Case studies
 
-We ran tz-oss-interop against three published PLEXOS models and one published OSeMOSYS model.
-Each page below says where to download the model, and exactly what to answer at the prompts.
+We ran tz-oss-interop against four published PLEXOS models and one published OSeMOSYS model.
+Each page says where to download the model, what to answer at each prompt, and what we measured.
 
-| Model | Published by | Headline | Reproduce |
+| Model | Published by | Pipelines that we ran | Page |
 | --- | --- | --- | --- |
-| SEM 2024-2032 | SEM Committee | The peak demand of each year, and the rating of each of the four interconnectors, match the published report to the digit. The average wholesale price that we calculate is 8.9% below the report in 2026. In 2032 it is 10.9% below. | [sem-2024-2032.md](docs/case_studies/sem-2024-2032.md) |
-| CAISO 2026 Summer Assessment | CAISO | All five summer months reach an optimal solve. Four of the five hold each generator strictly on or off. May solves only when that rule relaxes. We also solved September with a network that can cut customer load at a price. It cut none, so the generators covered every hour of demand. | [caiso-sa26.md](docs/case_studies/caiso-sa26.md) |
-| AEMO 2024 ISP | AEMO | The translation changes no demand value. All 210,240 half-hourly values match the demand traces of the model exactly, in each of the three scenarios. The hydro does not translate: the model measures its reservoirs in water, and the translator reads energy. | [aemo-isp-2024.md](docs/case_studies/aemo-isp-2024.md) |
-| AETOS v2.0.0 | Kousoulos et al., RE-INTEGRATE project | In 2021, the PyPSA dispatch makes 4,140 TWh against 4,103 TWh published, and trades 377 TWh against 390 TWh. Its emissions are 243 Mt high. Two causes explain almost all of it: a limit between two years, and 24 gas plants outside the gas network. The Sienna dispatch makes 370 TWh less, because its solve ignores the loss of each conversion between two electricity fuels of one country. | [aetos.md](docs/case_studies/aetos.md), [aetos-comparison.md](docs/case_studies/aetos-comparison.md) |
+| SEM 2024-2032 | SEM Committee | `plexos-to-sienna`, `sienna-to-power-simulations`, `sienna-to-osemosys-csv` | [sem-2024-2032.md](docs/case_studies/sem-2024-2032.md) |
+| CAISO 2026 Summer Assessment | CAISO | `plexos-to-sienna`, `sienna-to-power-simulations`, `sienna-to-osemosys-csv` | [caiso-sa26.md](docs/case_studies/caiso-sa26.md) |
+| CEN 12-month operation programme, September 2026 | Coordinador Eléctrico Nacional | `plexos-to-sienna`, `sienna-to-osemosys-csv` | [cen-po12meses-2026-09.md](docs/case_studies/cen-po12meses-2026-09.md) |
+| AEMO 2024 ISP | AEMO | `plexos-to-sienna`, `plexos-to-sienna-investments`, `sienna-to-osemosys-csv` | [aemo-isp-2024.md](docs/case_studies/aemo-isp-2024.md) |
+| AETOS v2.0.0 | Kousoulos et al., RE-INTEGRATE project | `osemosys-csv-to-sienna`, `osemosys-csv-to-sienna-investments`, `sienna-to-pypsa`, `sienna-to-power-simulations`, `sienna-to-osemosys-csv` | [aetos.md](docs/case_studies/aetos.md), [aetos-comparison.md](docs/case_studies/aetos-comparison.md) |
 
-You can translate and solve these models from this repository. For the three PLEXOS models, we
-measured each figure that a publisher's own report gives on 2026-08-18. The tooling that took those particular measurements is not in
-this repository, so those exact figures are not reproducible here. No publisher's data is
-redistributed with tz-oss-interop: a case study page says where to download the model, and where a
-comparison needs the numbers from a report, which columns to write them out in. For AETOS, a
-script outside tz-oss-interop made the test copies, so their figures are not reproducible here.
+### How close each translation comes
 
-Two limits apply to the figures of the three PLEXOS models. The first limit also applies to AETOS.
+Each row is one translation of one published model. Each percentage is the difference between a
+run of the translated model and the reference that the third column names. The page of the model
+gives the command, the date of the run and the cause of each difference.
+
+| Translation | Model | Compared against | Installed capacity | Production | Emissions |
+| --- | --- | --- | --- | --- | --- |
+| PLEXOS to Sienna | SEM | the published report | wind within 1.8%, solar within 4.3% | not measured | not measured |
+| PLEXOS to Sienna | CAISO | the published stack model | every firm capacity category but one; Other Renewables 27.6% low | not measured | not measured |
+| PLEXOS to Sienna | AEMO | the demand traces of the model | not measured | not measured | not measured |
+| PLEXOS to Sienna | CEN | nothing published | not measured | not measured | not measured |
+| OSeMOSYS to Sienna | AETOS | the published run | +1.8% | -9.0% | -42.1% |
+| Sienna to PyPSA | AETOS | the published run | +1.8% | +0.9% | +16.7% |
+| Sienna to OSeMOSYS | SEM | a PyPSA dispatch of the same system | +0.4% | +0.4% | no emission rate |
+| Sienna to OSeMOSYS | CAISO | a PyPSA dispatch of the same system | +1.4% | +3.7% | no emission rate |
+| Sienna to OSeMOSYS | AEMO | a PyPSA dispatch of the same system | +0.5% | -0.1% | no emission rate |
+| Sienna to OSeMOSYS | AETOS | the published run, after we repaired the written model by hand | the solve builds its own | +3.0% | not measured |
+| Sienna to OSeMOSYS | CEN | nothing, because the model is too large | not measured | not measured | not measured |
+
+Six facts explain the table:
+
+- **The demand travels exactly.** The AEMO translation keeps all 210,240 half-hourly demand
+  values with no error. The SEM demand anchors equal the published report. The written OSeMOSYS
+  model of SEM, CAISO and AEMO states the demand of its own PyPSA network to the first decimal
+  place. The demand is not a column above, because no row of the table disagrees about it.
+- **A production figure needs a result on both sides.** The publisher of each of the four PLEXOS
+  models gives no dispatch as values, so a `PLEXOS to Sienna` row can compare capacity alone. The
+  publisher of AETOS gives its dispatch, so each AETOS row compares a dispatch.
+- **The two AETOS dispatch rows state one capacity measurement, not two.** The PyPSA network
+  holds 1,422.5 GW, which is the capacity of the Sienna system that it came from, so the
+  `Sienna to PyPSA` leg changes no rating.
+- **The production column of the SEM, CAISO and AEMO rows holds the generators alone**, and the
+  AETOS rows count the generators and the storages together. The storages of the three PLEXOS
+  rows run more than they run in PyPSA: 8.3% more for SEM, 64.2% more for CAISO and 24.9% more
+  for AEMO. CAISO leans on its storages because its regions cannot trade, and the cut is the most
+  likely cause for the other two.
+- **An emission figure needs an emission rate on both sides.** The four PLEXOS models carry no
+  emission rate through the translation, so no run of one reports an emission.
+- **The CEN model is too large to solve on one machine.** A one week cut of it holds about 348.7
+  million rows and needs about 402 GB, because each of its 241 Sienna buses becomes one OSeMOSYS
+  region.
+
+Four facts about a translation are known and measured:
+
+- **A written OSeMOSYS model runs in the OSeMOSYS toolchain.** otoole reads every model that
+  `sienna-to-osemosys-csv` writes, and GNU MathProg generates the SEM model and the CAISO model
+  from it with the stock OSeMOSYS v1.0.1 model file.
+  [Running the written model in OSeMOSYS](docs/translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+  states each rule of the toolchain that the leg obeys. One rule is still open: a round trip
+  loses every parameter table that the canonical schema does not name.
+- **A written OSeMOSYS model dispatches its storage.** OSeMOSYS tracks the level of a storage by
+  the season, the day type and the daily time bracket, and it bounds the flow of a storage by
+  `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose defaults are both 0. The leg writes
+  both rates for every storage that can charge and discharge. It takes the season, the day type and the daily time bracket of
+  each timeslice from the representative period records of the system, and where no record
+  states them it writes them from the dates of the series. It reports each record that states
+  one of the three and not the others, because such a record leaves its timeslice out of every
+  storage equation.
+  [Solving the written model](docs/translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
+  measures the result. The energy that reaches the storages of each model, times the efficiency
+  of their discharge, gives the energy that they put out.
+- **A line between two regions reaches no OSeMOSYS row.** Each Sienna bus is one OSeMOSYS
+  region, so the written model holds no trade. OSeMOSYS v1.0.1 bounds a trade route by no rating
+  and takes no loss off it, so the project leaves the line out rather than give it an unlimited
+  wire. In the CAISO solve that costs 4,484 GWh of unserved energy, while one region spills 12.5
+  TWh that it cannot move.
+- **The hydro of the AEMO model does not translate.** The model measures its reservoirs in
+  water, and the translator reads energy.
+
+You can translate and solve each of these models from this repository. We measured each figure
+against a publisher's own report on 2026-08-18, and each `Sienna to OSeMOSYS` figure on
+2026-12-03. The tooling that took those measurements is
+not in this repository, so those figures are not reproducible here. No publisher's data travels
+with tz-oss-interop: a case study page says where to download the model, and, where a comparison
+needs the numbers of a report, which columns to write them out in. For AETOS, a script outside
+tz-oss-interop made the test copies, so their figures are not reproducible here.
+
+Three limits apply to the figures above.
 
 - **No solve holds back reserve.** A source model keeps spare capacity in hand, to cover a
   generator that fails. The translator writes those reserve requirements to a sidecar file
   beside the network, and nothing applies them. Thus our dispatch is freer than the dispatch
   of the source model.
-- **No network can report a shortage.** None holds a generator that supplies an hour the
-  other generators cannot cover. Thus such an hour makes the solve fail, and it gives no
-  quantity for the energy that the network did not serve. The AETOS runs use the answer
-  `penalised` at the `Unserved energy?` prompt, which reports the unserved energy.
+- **A `PLEXOS to Sienna` network cannot report a shortage.** None holds a generator that
+  supplies an hour the other generators cannot cover. Thus such an hour makes the solve fail,
+  and it gives no quantity for the energy that the network did not serve. The AETOS runs use the
+  answer `penalised` at the `Unserved energy?` prompt, and each `Sienna to OSeMOSYS` solve adds
+  one technology for each fuel that holds a demand, so both report the unserved energy.
+- **The SEM, CAISO and AEMO rows cover one week or less.** A written model of a full year is too
+  large for one machine, so each solve of it keeps the first steps of the series and makes them
+  the whole year: 168 hours for SEM and for CAISO, and 96 hours for AEMO, whose step is half an
+  hour. The AETOS row solves its whole 2021 operations year.
 
 ## Extending
 
@@ -315,9 +397,9 @@ Contributions are welcome — bug reports, case studies, translation mappings, a
 | Import contracts | `uv run lint-imports` |
 | Tests (pytest-bdd) | `uv run pytest` |
 | Mutation tests | `uv run python scripts/run_mutmut.py run` (see [`docs/developer_documentation/mutation-testing.md`](docs/developer_documentation/mutation-testing.md)) |
-| Install pre-commit hook (once) | `uv run pre-commit install` |
+| Install pre-commit hooks (once) | `uv run pre-commit install` |
 
-The pre-commit hook runs ruff (autofix + format), mypy strict, `lint-imports`, a plugin-inheritance check, and basic file-hygiene checks (trailing whitespace, EOF newlines, YAML/TOML validity) on every `git commit`. Config: `.pre-commit-config.yaml`.
+The pre-commit hook runs ruff (autofix + format), mypy strict, `lint-imports`, a plugin-inheritance check, and basic file-hygiene checks (trailing whitespace, EOF newlines, YAML/TOML validity) on every `git commit`. A second hook, `prepare-commit-msg`, adds the `Signed-off-by` trailer that the DCO check requires, so `git commit -s` is not something you have to remember. Config: `.pre-commit-config.yaml`.
 
 CI runs the lint, test, and mutation suites on every push to a PR branch targeting `main` (`.github/workflows/lint.yml`, `test.yml`, `mutation.yml`). The mutation workflow builds a kill-score report, and `pr-comment.yml` posts it as a sticky comment on the PR. `pr-comment.yml` runs from `main`, so a PR from a fork gets the comment too.
 
@@ -373,7 +455,7 @@ Use cases live under `interop/core/use_cases/`, each implementing a Protocol por
 - `docs/developer_documentation/capacity-expansion.md` covers running a Sienna portfolio as a capacity expansion in PowerSystemsInvestments.jl.
 - `docs/developer_documentation/comparison.md` covers the `compare` command and the report it produces.
 - `docs/developer_documentation/extending.md` shows how to write project-local plugins, ship plugin packages, and contribute upstream plugins.
-- `docs/developer_documentation/osemosys-canonical-format.md` describes how an OSeMOSYS model stages into the canonical OSeMOSYS stage, and the user mappings file that controls it.
+- `docs/developer_documentation/osemosys-canonical-format.md` describes how an OSeMOSYS model stages into the canonical OSeMOSYS stage, the user mappings file that controls it, and the two sinks that write the stage back out.
 - `docs/tutorials/osemosys-mappings.md` is a tutorial for the `osemosys:` part of the mappings file. Each lesson changes one small OSeMOSYS model, and fixes the change with a minimal mappings file.
 - `docs/tutorials/osemosys-default-names.md` lists the default OSeMOSYS names that tz-oss-interop maps with no mappings file, and the facts that a mappings file must state.
 - `docs/translation_mappings/translation-from-pypsa-to-sienna.md` is the authoritative mapping reference for PyPSA / Sienna field translation.

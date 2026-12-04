@@ -210,10 +210,10 @@ The run takes about 5 minutes. It writes `outputs/system.json`, the time series 
 | 161 `Storage` objects | 67 `HydroReservoir`. The other 94 are below. |
 | 206 `Waterway` objects | The routes between the reservoirs, as `upstream_reservoirs` |
 | 144 `Battery` objects | 144 `EnergyReservoirStorage` |
-| 13 `Reserve` objects | 3 `OnlineReserve`, with 1,192 service associations. All 13 reach `extensions.json`. |
+| 13 `Reserve` objects | 7 `OnlineReserve`, with 3,633 service associations. All 13 reach `extensions.json`. |
 | The data files | 1,840 time series |
 
-The numbers come from tz-oss-interop with pull request #184, and Polars 2.0.0.
+The numbers come from tz-oss-interop with pull request #184, and Polars 2.0.0. The `Reserve` row is the count of the system that the run of this branch wrote, which the section below reads too.
 
 ### The PLEXOS rules that the translation applies
 
@@ -245,6 +245,236 @@ The model states its `Forced Outage Rate` and `Mean Time to Repair` only in the 
 `GeometricDistributionForcedOutage`. The `RP_base4s` models read them.
 
 ---
+
+## Write the Sienna system back as an OSeMOSYS model
+
+The `sienna-to-osemosys-csv` pipeline reads a Sienna system and its `extensions.json` sidecar
+and writes an otoole CSV model. This section writes the system of [Translate](#translate) back,
+reads the written model with `stage_osemosys_csv`, and gives the counts of what the written
+model holds.
+
+We did the runs of this section on 2026-11-29, on the branch `issue-188-emit-osemosys-csv` of
+tz-oss-interop. Get the input as [Get the input](#get-the-input) says, and write the mappings
+file as [The carrier mappings file](#the-carrier-mappings-file) says.
+
+> [!WARNING]
+> The written model does not solve. Each bus of this system is one OSeMOSYS region of its own,
+> so the leg leaves every line out, and 28 of the 140 regions that hold a demand hold no
+> technology that supplies electricity.
+> [What reaches no row](#what-reaches-no-row) states it.
+
+### Write the model
+
+Do these two commands in order. The first one writes the Sienna system, and the second one
+writes the OSeMOSYS model from it:
+
+```bash
+INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline plexos-to-sienna \
+  --override 'source.path=<repository>/case_study_inputs/cen-po12meses-2026-09/DBSEN_202609_PO12meses.xml' \
+  --override 'source.model=MT_base4s' \
+  --override 'sink[0].output_system_json_file_path=outputs/system.json' \
+  --user-mappings-path inputs/plexos_user_mappings.yaml
+```
+
+```bash
+INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemosys-csv \
+  --override 'source.system_json_path=outputs/system.json' \
+  --override 'source.time_series_h5_path=outputs/system_time_series_storage.h5' \
+  --override 'source.extensions_json_path=outputs/extensions.json' \
+  --override 'sink[0].output_config_path=outputs/round_trip/model/config.yaml' \
+  --override 'sink[0].output_csv_dir=outputs/round_trip/model/csv' \
+  --override 'sink[0].output_mappings_path=outputs/round_trip/osemosys_mappings.yaml' \
+  --override 'sink[0].wants_every_parameter=true'
+```
+
+`wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
+and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files, the otoole
+configuration and the mappings file. The CSV files are 283 MB. The sink writes a file only for
+a table that the stage holds, so a parameter with no row gets no file.
+
+The run writes the warnings of the console to `decisions.md` as well, with one event for each
+component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
+gives all of them.
+
+The validator `sienna_fuel_supply` runs before the sink and reports 28 fuels that nothing
+supplies.
+`validation-report.md` holds one row for each of the 28 fuels. Each bus of this model states no
+fuel in its name, so each bus is one OSeMOSYS region, and every line of the model joins two
+regions. The leg writes no technology for such a line, so 28 of the 140 regions that hold a
+demand hold nothing that supplies electricity. An OSeMOSYS solve of the written model is
+infeasible, and the 28 names say where to add a producer.
+[The validator of the Sienna pipeline](../translation_mappings/translation-from-sienna-to-osemosys.md#the-validator-of-the-sienna-pipeline)
+states the rule.
+
+The series covers 9,408 hours from 1 September 2026, which is 392 days and not a year. Each invented timeslice takes an equal share of a whole year, so the
+written model states those 392 days as one year.
+
+### How faithful the written model is
+
+Each row of the table is one measurement of the Sienna system, and the same measurement of the
+model that the leg wrote from it. The written model states capacity in MW, energy in MWh, cost in
+USD and emissions in t, so each pair of values compares directly.
+
+| What we measured | Sienna system | Written model | Difference |
+| --- | --- | --- | --- |
+| Generators | 1,993 | 1,993 | none |
+| Storages | 144 | 144 | none |
+| Nameplate capacity of the generators | 153,293.6 MW | 153,293.6 MW | none |
+| Energy of the storages | 1,446,772.9 MWh | 1,446,772.9 MWh | none |
+| Discharge rating of the storages | 24,766.2 MW | 24,842.7 MW | 0.31% more, by the rule below |
+| Demand of each of the 4,704 hours | the series | the demand profile | the largest difference of one hour is 0.000000 MW |
+| Demand of the highest hour | 11,349.1 MW | 11,349.1 MW | none |
+| Demand of every hour added up | 43,832.6 GWh | 43,832.6 GWh | none |
+| Rating of the lines | 273 lines, 153,675 MW in all | none | each line joins two regions |
+
+Three rules explain each difference:
+
+- **The capacity of a technology is the nameplate of the component, and `CapacityFactor` holds the
+  derating.** Every generator of this model states a rating equal to its nameplate.
+- **A storage technology states more or less than the rating of its storage.** OSeMOSYS measures
+  the activity of a discharging technology on the storage side, so its capacity must cover the
+  loss of the discharge, and the capacity of a charging technology is the rating times the charge
+  efficiency. The storage `BAT_ALFALFAL_VR1` has a rating of 10 MW and a discharge efficiency of
+  0.99295, so `BAT_ALFALFAL_VR1_discharge` states 10.071 MW and `BAT_ALFALFAL_VR1_charge` states
+  9.930 MW.
+- **A line between two regions reaches no row.** [What reaches no row](#what-reaches-no-row) gives
+  that rule and the others.
+
+The demand of one hour of the written model is the demand of the year times the demand profile of
+its timeslice, divided by the hours of that timeslice. The leg invented one timeslice for each of
+the 4,704 steps of the series, and each timeslice weighs 1.8622 hours, so `SpecifiedAnnualDemand`
+states 81,627.1 GWh for the year, which is the demand of the window spread over a whole year.
+
+### What the OSeMOSYS toolchain does with the written model
+
+**otoole reads the written model and writes a GNU MathProg data file from it.**
+
+```
+$ otoole convert csv datafile outputs/round_trip/model/csv cen.txt outputs/round_trip/model/config.yaml
+```
+
+The configuration declares the 53 core OSeMOSYS parameters that the canonical schema holds, and
+the 11 sets that they key by. This model states 4,704 timeslices and 2,281
+technologies, so the GNU MathProg model of it needs more memory than the machine of this test
+holds. We generated the SEM model and the CAISO model in full instead. [Running the written model
+in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
+states every rule of the toolchain that the leg obeys. We did this test on 2026-12-03.
+
+### Solving the written model
+
+This page states no solve of the written model, because the model is too large for one machine.
+
+[Solving the written model](../translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
+cuts each model to one week of timeslices before it solves it. A cut of this model still holds 241
+regions, 2,281 technologies and 168 timeslices. The CAISO model measures the cost of one region,
+one technology and one timeslice: it holds 6 regions, 906 technologies and 168 timeslices, and GNU
+MathProg generated 3,447,802 rows from it with the fast OSeMOSYS formulation, in 4.0 GB of memory.
+At the same cost, a one week cut of this model holds about 348.7 million rows and needs about 402
+GB. The machine of this test holds 36 GB.
+
+This model holds 241 regions because each Sienna bus becomes one OSeMOSYS region.
+[What reaches no row](#what-reaches-no-row) states that rule. A leg that wrote one region for the
+whole system would give a model of the size of the CAISO model. We did this test on 2026-12-03.
+
+### Read the written model again
+
+tz-oss-interop reads the model that it writes. This run proves that, and
+[What the OSeMOSYS toolchain does with the written model](#what-the-osemosys-toolchain-does-with-the-written-model)
+states what OSeMOSYS does with the same files:
+
+```bash
+INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline osemosys-csv-to-canonical \
+  --override 'source.config_path=outputs/round_trip/model/config.yaml' \
+  --override 'source.csv_dir=outputs/round_trip/model/csv' \
+  --override 'sink[0].output_dir=outputs/canonical_out' \
+  --user-mappings-path outputs/round_trip/osemosys_mappings.yaml
+```
+
+The run gives exit code 0, so every written file answers a canonical parameter, and it shows no
+warning.
+
+The annotation table of this read holds one row for each region and each technology of the
+model, which is 241 x 2,281 = 549,721 pairs. A parameter of the model names 2,281 of them, one
+for each technology in its own region, and each of those takes a kind. The report holds the
+2,281 pairs that the model names, and the `decisions.md` of this read is 1.8 MB.
+
+### What the written model holds
+
+| Part of the written model | Count |
+| --- | --- |
+| Sets with a file | 7 |
+| Parameters with a file | 14 |
+| Parameter rows | 6,333,999 |
+| CSV files | 21 |
+
+These are the members of each set:
+
+| Set | Members | What they are |
+| --- | --- | --- |
+| `REGION` | 241 | One region for each Sienna bus |
+| `FUEL` | 1 | `electricity` |
+| `YEAR` | 1 | 2026 |
+| `TIMESLICE` | 4,704 | One timeslice for each snapshot of the series, which steps two hours |
+| `TECHNOLOGY` | 2,281 | The components below |
+| `STORAGE` | 144 | The 144 `EnergyReservoirStorage` components |
+| `MODE_OF_OPERATION` | 1 | The one mode that each technology runs |
+
+A bus name of this model holds no `/`, so the leg reads each of the 241 buses as one region
+that balances electricity. The two `Area` components and the 16 `LoadZone` components reach no
+set, because OSeMOSYS holds no group of regions that a parameter of this leg names.
+
+The series of this system states a step of two hours and runs 4,704 steps, which is the 56
+weeks of the horizon. The invented calendar divides the year equally among the steps and reads
+no step length, so each `YearSplit` row states 1 / 4,704 and each timeslice stands for 1.8622
+hours of the year.
+
+The 2,281 technologies are the components of the Sienna system, one technology for each:
+
+- 1,993 are the Sienna generators, which are 766 `ThermalStandard`, 1,169 `RenewableDispatch`
+  and 58 `HydroTurbine`;
+- 288 are the charging technology and the discharging technology of each of the 144 storages.
+
+140 of the 241 regions hold a demand. `CapacityFactor` holds 5,664,837 rows for 1,387
+technologies. `VariableCost` holds a cost for 620 technologies.
+
+### What reaches no row
+
+| What the system states | Count | Why it reaches no row |
+| --- | --- | --- |
+| `Line` | 273, 153,675 MW of rating in all | Each bus is its own region, so each line joins two regions. OSeMOSYS keys a technology by one region, and the trade group reads a route from a `conversion` record alone. The 241 regions therefore trade nothing. |
+| `TwoWindingTransformer` and `TransformerCircuit` | 67 of each | A transformer joins two buses, so the same region rule holds. The system states no rating for one. |
+| A `constraint` record of the sidecar | 441 | The type of the record names no emission limit, no renewable target and no reserve margin |
+| `HydroReservoir` | 67 | Each one states `level_data_type` of `USABLE_VOLUME`, and OSeMOSYS states the level of a storage in megawatt hours. The 58 turbines of these reservoirs still reach a technology. |
+| `PowerLoad` | 137 of 420 | Each one asks for no energy in any hour of the calendar, so a share of its demand divides by zero |
+| An extension record that reaches no mapping | 1,072 | 420 `load`, 273 `line`, 241 `bus`, 67 `transformer`, 58 `storage` and 13 `reserve` records. The seven `OnlineReserve` components reach no row for the same reason. |
+| A field of a `generator` record | 6,449 | No mapping maps it and none relays it |
+| A field of a `storage` record | 487 | The same cause |
+| The `base_power` of a generator | 1,993 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
+| The build cost of a storage | 144 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
+| The life of a storage | 144 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
+| The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row |
+| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+
+**28 of the 140 regions that hold a demand hold no supply.** A region of this written model
+supplies electricity only where a generator or a storage sits on its bus. Every line is out,
+so no region draws on another. 44 further regions hold neither a demand nor a supply. An
+OSeMOSYS solve of this model is therefore infeasible. The validator `sienna_fuel_supply` names
+each of the 28 before the sink writes anything, which [Write the model](#write-the-model)
+shows.
+
+`decisions.md` groups every event of the run:
+
+| Group | Events |
+| --- | --- |
+| Values derived | 10,625 |
+| Translator defaults applied | 2,013 |
+| Components skipped | 918 |
+| Fields not mapped | 10,289 |
+
+The 918 `COMPONENT_SKIPPED` events are the 441 constraint records, the 273 lines, the 137 loads
+and the 67 reservoirs. The 10,289 `NOT_MAPPED` events are the 6,936 dropped record fields, the
+1,993 generator ratings, the 288 storage build and life values, and one event for each of the
+1,072 whole records that reach no mapping.
 
 ## What Sienna has no home for
 

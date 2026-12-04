@@ -1,0 +1,768 @@
+@slow @fork_unsafe
+Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and the buses
+  A Sienna system holds no OSeMOSYS set and no OSeMOSYS calendar. The bus group reads the
+  region and the fuel of each bus, because a bus is named `<region>/<fuel>`. The calendar group
+  reads each `representative_period` record of the sidecar and gives one timeslice to each hour
+  of each record. `sienna_to_osemosys_relate_components` then derives each set that only a
+  parameter key names, so no such set holds a member that no parameter table names.
+
+  The `extensions.json` sidecar is an optional input, so a system from PLEXOS or from PyPSA
+  reaches OSeMOSYS. With no `representative_period` record the leg gives one timeslice to each
+  hour of the series, and records each value that it invents.
+
+  Background:
+    Given a Sienna system
+    And the system contains an area "R1"
+    And the system contains a bus "R1/electricity" in area "R1"
+    And the system contains a PowerLoad "L1" on bus "R1/electricity" with max_active_power 100
+    And the PowerLoad "L1" has a max_active_power series 10 20 30 40
+
+  Scenario: a bus gives one region member and one fuel member
+    A bus is named `<region>/<fuel>`, because each fuel balances in its region. So the name of
+    one bus states one member of the `REGION` set and one member of the `FUEL` set.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+    And the otoole CSV file "outputs/model/csv/FUEL.csv" has the rows:
+      | VALUE       |
+      | electricity |
+
+  Scenario: a bus whose name states no fuel is a region of its own, and the leg says so
+    A system from PLEXOS or from PyPSA names a bus for the node alone. Each such bus becomes one
+    region that balances electricity, so no two buses merge into one balance.
+    Given the system contains a bus "Node2" in area "R1"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+      | Node2 |
+    And the file "decisions.md" contains "states no fuel"
+
+  Scenario: a bus that only a record holds gives its region and its fuel
+    A fuel that is not electricity has no Sienna component, so its bus travels as a `bus`
+    record. The record states the region as its location, which is exact where the name of the
+    fuel holds the separator too.
+    Given the system has a bus extension record "R1/gas/lng" with "location" set to "R1"
+    And the system has a bus extension record "R1/gas/lng" with "carrier" set to "gas"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+    And the otoole CSV file "outputs/model/csv/FUEL.csv" has the rows:
+      | VALUE       |
+      | electricity |
+      | gas_lng     |
+
+  Scenario: a bus of the topology that a record also holds takes the location of that record
+    A bus of the system can carry a `bus` record too, and the location of that record is the
+    region. The name alone would read the part after the last separator as the fuel, so a
+    fuel whose name holds a separator would reach the wrong region and the wrong fuel.
+    Given the system contains a bus "R1/gas/lng" in area "R1"
+    And the system has a bus extension record "R1/gas/lng" with "location" set to "R1"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+    And the otoole CSV file "outputs/model/csv/FUEL.csv" has the rows:
+      | VALUE       |
+      | electricity |
+      | gas_lng     |
+
+  Scenario: the YearSplit of a stated period names the record that states its weight
+    A timeslice of the written model is named after the record and its hour, and the record
+    is what states the weight, so the event names the record and not the timeslice.
+    Given the system has a representative period "day" from "2030-01-01T00:00:00" of 24 hours with weight 365
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "`sienna.representative_period.day.weight` = 365.0"
+    And the file "decisions.md" does not contain "`sienna.representative_period.day/1.weight`"
+
+  Scenario: a representative period that states no usable span of hours is left out
+    A model's data never stops a translation, so a record of no hours or of no weight is left
+    out, the leg reports it and the records that do state a span still give the calendar.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight 365
+    And the system has a representative period "S1/D2" from "2030-01-02T00:00:00" of 0 hours with weight 10
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
+    And the file "decisions.md" contains "so the leg leaves it out"
+    And the log contains "no span of the year that the leg can read"
+
+  Scenario: a representative period that states a time zone is left out
+    The snapshots of the series state no time zone, so a timestamp that states one cannot be
+    compared with them. A model's data never stops a translation, so the record goes out with
+    a report and the leg invents the calendar from the series instead.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00Z" of 24 hours with weight 365
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "states the time zone of"
+    And the log contains "no span of the year that the leg can read"
+
+  Scenario: representative periods that cover part of a year are reported
+    OSeMOSYS reads `YearSplit` as the share of the year that a timeslice covers, so the
+    shares of one year must sum to 1. A record of 24 hours and a weight of 1 covers 24 hours
+    of the year, so the leg writes the weight that the record states and says what it costs.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight 1
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
+    And the log contains "cover 24 hour(s), and not the 8760 hours of a year"
+    And the file "decisions.md" contains "does not sum to 1"
+
+  Scenario: a timeslice whose hour the series does not state is reported
+    The demand and the capacity factor of a timeslice read the series at the hour that the
+    timeslice covers. A record that names an hour outside the series reads nothing there, so
+    the leg reports that timeslice rather than writing a demand of no hours.
+    Given the system has a representative period "S1/D1" from "2031-06-01T00:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the series states no snapshot at the hour of 2 timeslice(s)"
+    And the file "decisions.md" contains "no snapshot of the series states the hour"
+
+  Scenario: a representative period of a weight that is not a number is left out
+    A span of the year needs a finite weight, and a weight that is not a number states none.
+    A model's data never stops a translation, so the record goes out with a report.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight nan
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "`sienna.representative_period.S1/D1.weight` = nan"
+    And the file "decisions.md" contains "which is no share of a year above 0"
+    And the log contains "no span of the year that the leg can read"
+
+  Scenario: a representative period whose last hour no calendar can hold is left out
+    A span of 2 hours from the last hour of the last year that a timestamp can state has no
+    second hour. A model's data never stops a translation, so the record goes out with a
+    report and the leg invents the calendar from the series instead.
+    Given the system has a representative period "S1/D1" from "9999-12-31T23:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "the last of them is no timestamp that a calendar can hold"
+    And the log contains "no span of the year that the leg can read"
+
+  Scenario: a day count that is not a finite number above 0 reaches no DaysInDayType row
+    OSeMOSYS counts the days of a day type in one week of a season, so a count of 0 or below
+    is no count of days and reaches no row. The record still gives its hours as timeslices.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
+    And the system has a representative_period extension record "S1/D1" with "days_in_day_type" set to -1
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 2 rows
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
+
+  Scenario: two records of one season and one day type that disagree keep the first value
+    `DaysInDayType` is keyed by the season, the day type and the year, so two records of one
+    season and one day type state one value between them.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
+    And the system has a representative_period extension record "S1/D1" with "days_in_day_type" set to 7
+    And the system has a representative period "S1/D1 again" from "2030-01-02T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1 again" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1 again" with "day_type" set to "D1"
+    And the system has a representative_period extension record "S1/D1 again" with "days_in_day_type" set to 5
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | S1     | D1      | 2030 | 7     |
+    And the file "decisions.md" contains "S1/D1 again.days_in_day_type"
+    And the file "decisions.md" contains "states 7.0 days in the day type"
+
+  Scenario: each representative period gives its hours as timeslices, and YearSplit sums to 1
+    One timeslice covers one hour of one representative period, and its share of the year is the
+    weight of the period divided by the 8760 hours of a year. Two records of 24 hours that
+    together stand for a whole year give 48 timeslices whose shares sum to 1 in each year.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight 182.5
+    And the system has a representative period "S1/D2" from "2030-01-02T00:00:00" of 24 hours with weight 182.5
+    And the system has a technology extension record "GAS" with "p_nom" set to {"2030": 100.0, "2035": 120.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 48 rows
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" sums the VALUE column to 1 for each "YEAR"
+
+  Scenario: the season, the day type and the daily time bracket come from the record
+    The record states the season, the day type and the days of the day type. The daily time
+    bracket is the hour of the period, because one timeslice covers one hour.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
+    And the system has a representative_period extension record "S1/D1" with "days_in_day_type" set to 7
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | S1    |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | D1    |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
+      | TIMESLICE | SEASON | VALUE |
+      | S1_D1_1   | S1     | 1     |
+      | S1_D1_2   | S1     | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionld.csv" has the rows:
+      | TIMESLICE | DAYTYPE | VALUE |
+      | S1_D1_1   | D1      | 1     |
+      | S1_D1_2   | D1      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionlh.csv" has the rows:
+      | TIMESLICE | DAILYTIMEBRACKET | VALUE |
+      | S1_D1_1   | 1                | 1     |
+      | S1_D1_2   | 2                | 1     |
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | S1     | D1      | 2030 | 7     |
+    And the otoole CSV file "outputs/model/csv/DaySplit.csv" has the rows:
+      | DAILYTIMEBRACKET | YEAR | VALUE                  |
+      | 1                | 2030 | 0.00011415525114155251 |
+      | 2                | 2030 | 0.00011415525114155251 |
+    And the log does not contain "the set does not hold the one below"
+
+  Scenario: a system with no representative period gets one timeslice for each hour of the series
+    The sidecar is an optional input, so the leg invents a calendar of one hour for each hour of
+    the series, and records each value that it invents.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+      | 3     |
+      | 4     |
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" sums the VALUE column to 1 for each "YEAR"
+    And the file "decisions.md" contains "the leg invented the calendar"
+    And the log contains "invented the calendar"
+
+  Scenario: the leg reports a series that covers a window that is not one year
+    Each invented timeslice takes an equal share of a whole year, whatever the series covers,
+    so a window of four hours becomes a whole year of the written model. A reader of a model
+    of one month of hours must know that the model states that month as the whole year.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the series covers 4 hour(s) from 2020-01-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year"
+    And the file "decisions.md" contains "states that window as a whole year"
+
+  Scenario: a series whose snapshots cover a whole year gets no report of the window
+    The four snapshots sit 2190 hours apart, so the series covers the 8760 hours of the year,
+    and each invented timeslice takes the share of the year that it covers.
+    Given the PowerLoad "L1" states a max_active_power series of 10 20 30 40 every 2190 hours
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "one timeslice for each of the 4 snapshot(s) of the series"
+    And the log does not contain "as a whole year"
+
+  Scenario: a system with no storage holds no season, no day type and no daily time bracket
+    OSeMOSYS reads the three sets for the level of a storage alone, and each one multiplies
+    the rows of the written model, so a system that holds no storage keeps the smaller
+    calendar and no parameter table names a member of the three.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" holds no row
+
+  Scenario: a storage gives an invented calendar the day structure of its own series
+    OSeMOSYS tracks the level of a storage by the season, the day type and the daily time
+    bracket, so a calendar that states none of the three gives no level equation and lets a
+    storage discharge energy that nothing charged. The four snapshots sit on one date and one
+    hour apart, so the model holds one season, one day type and four daily time brackets.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+      | 3     |
+      | 4     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
+      | TIMESLICE | SEASON | VALUE |
+      | 1         | 1      | 1     |
+      | 2         | 1      | 1     |
+      | 3         | 1      | 1     |
+      | 4         | 1      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionlh.csv" has the rows:
+      | TIMESLICE | DAILYTIMEBRACKET | VALUE |
+      | 1         | 1                | 1     |
+      | 2         | 2                | 1     |
+      | 3         | 3                | 1     |
+      | 4         | 4                | 1     |
+
+  Scenario: the day structure weighs each daily time bracket as its own timeslice
+    OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times
+    `DaysInDayType` for the level at the start of a day type, so the two must agree. Each
+    date of the series occurs one time, so `DaysInDayType` is 1 and `DaySplit` is the share
+    of the year that one timeslice covers, which four equal timeslices make 0.25.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 1      | 1       | 2020 | 1     |
+    And the otoole CSV file "outputs/model/csv/DaySplit.csv" has the rows:
+      | DAILYTIMEBRACKET | YEAR | VALUE |
+      | 1                | 2020 | 0.25  |
+      | 2                | 2020 | 0.25  |
+      | 3                | 2020 | 0.25  |
+      | 4                | 2020 | 0.25  |
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" sums the VALUE column to 1 for each "YEAR"
+
+  Scenario: each date of the series is a season of its own, in time order
+    OSeMOSYS carries the level of a storage from season `ls-1` to season `ls`, so a season
+    that is one date of the series carries the level from one date to the next. The four
+    snapshots sit 2190 hours apart, so each one is a date of its own.
+    Given the PowerLoad "L1" states a max_active_power series of 10 20 30 40 every 2190 hours
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+      | 3     |
+      | 4     |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
+      | TIMESLICE | SEASON | VALUE |
+      | 1         | 1      | 1     |
+      | 2         | 2      | 1     |
+      | 3         | 3      | 1     |
+      | 4         | 4      | 1     |
+
+  Scenario: the YEAR set holds the years that the sidecar names
+    The leg writes a dispatch model over the years that the `ByYear` fields of the sidecar name.
+    Given the system has a technology extension record "GAS" with "p_nom" set to {"2030": 100.0, "2035": 120.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows:
+      | VALUE |
+      | 2030  |
+      | 2035  |
+
+  Scenario: the written model states MW, MWh, USD and tonnes
+    Every value of a Sienna system is in MW, MWh, dollars or tonnes, so the written model states
+    those units and the mappings file beside it states them too.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "outputs/osemosys_mappings.yaml" contains "capacity: MW"
+    And the file "outputs/osemosys_mappings.yaml" contains "energy: MWh"
+    And the file "outputs/osemosys_mappings.yaml" contains "currency: USD"
+    And the file "outputs/osemosys_mappings.yaml" contains "emissions: t"
+
+  Scenario: the activity of one unit of capacity is the hours of a year
+    The units of the written model are MW and MWh, so one MW of capacity runs 8760 MWh in a
+    whole year. The configuration states that number as the default of the parameter, because no
+    Sienna field states it for one technology.
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole config "outputs/model/config.yaml" declares the parameter "CapacityToActivityUnit" indexed by "REGION TECHNOLOGY" with default 8760
+    And the otoole config "outputs/model/config.yaml" declares the parameter "DiscountRate" indexed by "REGION" with default 0.05
+    And the file "decisions.md" contains "8760"
+
+  Scenario: a record keeps its own season where the system holds a storage
+    A representative period states the season, the day type and the daily time bracket, so
+    the leg writes a day structure only where no record states one and a calendar that the
+    records give keeps what they state.
+    Given the system has a representative period "9/2" from "2030-01-01T00:00:00" of 2 hours with weight 7
+    And the system has a representative_period extension record "9/2" with "season" set to "9"
+    And the system has a representative_period extension record "9/2" with "day_type" set to "2"
+    And the system has a representative_period extension record "9/2" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log does not contain "the YEAR set of the written model leaves"
+    And the log does not contain "state no season or no day type"
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 9     |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | 2     |
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 9      | 2       | 2030 | 7     |
+    And the otoole CSV file "outputs/model/csv/DaySplit.csv" has the rows:
+      | DAILYTIMEBRACKET | YEAR | VALUE                  |
+      | 1                | 2030 | 0.00011415525114155251 |
+      | 2                | 2030 | 0.00011415525114155251 |
+    And the log does not contain "the set does not hold the one below"
+
+  Scenario: a record that names a season GNU MathProg cannot read is reported
+    The OSeMOSYS model file subtracts 1 from a season and takes the lowest day type, so a
+    member that is no number stops a model that holds a storage from generating.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "S1/D1" with "season" set to "S1"
+    And the system has a representative_period extension record "S1/D1" with "day_type" set to "D1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a season or a day type that is no whole number"
+    And the file "decisions.md" contains "which is no whole number"
+
+  Scenario: a record whose season the set holds no season below is reported
+    `S9_and_S10_StorageLevelSeasonStart` reads season ls-1 for every season above the lowest,
+    so GNU MathProg refuses a set whose members leave a gap.
+    Given the system has a representative period "1" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "1" with "season" set to "1"
+    And the system has a representative period "3" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "3" with "season" set to "3"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the set does not hold the one below"
+    And the file "decisions.md" contains "which the OSeMOSYS model file reads to carry the level of a storage"
+
+  Scenario: an invented calendar records its day structure as a translator default
+    No representative period states the season, the day type or the daily time bracket of an
+    invented calendar, so the audit trail must name no record for them.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "no Sienna field states the days of that day type"
+    And the file "decisions.md" contains "the leg wrote the season, the day type and the daily time bracket"
+    And the file "decisions.md" does not contain "sienna.representative_period"
+
+  Scenario: a set of records that states no season takes a day structure of its own
+    A model that reaches Sienna from OSeMOSYS with no season gives records that state none,
+    and such a calendar needs a day structure as an invented calendar does. The four hours of
+    the record sit on one date, so the model holds one season of four brackets and the audit
+    trail names no record for a member that the leg chose.
+    Given the system has a representative period "W" from "2030-01-01T00:00:00" of 4 hours with weight 2190
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAILYTIMEBRACKET.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+      | 3     |
+      | 4     |
+    And the log does not contain "shares one storage rate"
+    And the log does not contain "state no season or no day type"
+    And the file "decisions.md" contains "the leg wrote the season, the day type and the daily time bracket"
+    And the file "decisions.md" does not contain "representative_period.W.season"
+    And the file "decisions.md" contains "`sienna.representative_period.W.weight` = 2190.0 | `osemosys.DaySplit.1`"
+
+  Scenario: two records of one slot share one storage rate
+    `SC5_MaxChargeConstraint` bounds the sum over every timeslice of one season, day type and
+    daily time bracket, so two records that state the same three share one rate between them.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "so each pair shares one storage rate"
+    And the file "decisions.md" contains "the two share one charge rate and one discharge rate"
+    And the file "decisions.md" contains "osemosys.SEASON.1"
+
+  Scenario: a calendar whose timeslices cover two shares of the year keeps no day structure
+    `DaySplit` states one share for each daily time bracket, and the day structure of the
+    series makes one bracket of each timeslice, so a calendar of two shares would state one of
+    them wrongly. The leg keeps such a calendar as it stands and reports every hour that it
+    leaves outside the storage equations.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 2 hours with weight 2000
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 2 hours with weight 2380
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" holds no row
+    And the log contains "record(s) state no season or no day type for 4 hour(s) of the calendar"
+
+  Scenario: a record that states no season beside a record that states one is reported
+    A representative period states its own day structure, so the leg keeps what the records
+    state and replaces none of it. The hours of the record that states no season then sit in
+    no slot of a storage equation, and the leg names them.
+    Given the system has a representative period "1" from "2030-01-01T00:00:00" of 2 hours with weight 2190
+    And the system has a representative_period extension record "1" with "season" set to "1"
+    And the system has a representative_period extension record "1" with "day_type" set to "1"
+    And the system has a representative period "2" from "2030-07-01T00:00:00" of 2 hours with weight 2190
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the log contains "1 representative period record(s) state no season or no day type for 2 hour(s)"
+    And the file "decisions.md" contains "carries no storage level over those hours"
+
+  Scenario: a set of records that states no season takes the dates of its own hours
+    A representative period states the hour that each of its timeslices covers, so the leg
+    reads that hour and not the series. These two records sit six months apart, and the
+    snapshots of the series all sit on one date, so a leg that read the series would give the
+    four hours one season.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 2 hours with weight 2190
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 2 hours with weight 2190
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+      | 2     |
+    And the otoole CSV file "outputs/model/csv/Conversionls.csv" has the rows:
+      | TIMESLICE | SEASON | VALUE |
+      | A_1       | 1      | 1     |
+      | A_2       | 1      | 1     |
+      | B_1       | 2      | 1     |
+      | B_2       | 2      | 1     |
+    And the otoole CSV file "outputs/model/csv/Conversionlh.csv" has the rows:
+      | TIMESLICE | DAILYTIMEBRACKET | VALUE |
+      | A_1       | 1                | 1     |
+      | A_2       | 2                | 1     |
+      | B_1       | 1                | 1     |
+      | B_2       | 2                | 1     |
+
+  Scenario: a record that states a season and no day type keeps that season
+    A representative period states its own day structure, so the leg writes one only where no
+    record states a season and no record states a day type. The hours of this record then
+    reach the written model in no slot of a storage equation, and the leg names them.
+    Given the system has a representative period "1" from "2030-01-01T00:00:00" of 4 hours with weight 2190
+    And the system has a representative_period extension record "1" with "season" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" holds no row
+    And the log contains "record(s) state no season or no day type for 4 hour(s) of the calendar"
+
+  Scenario: a record whose season holds a decimal point is reported
+    The written model holds a member of letters, digits and underscores alone, so a season of
+    1.0 reaches GNU MathProg as 1_0 and GNU MathProg refuses the model.
+    Given the system has a representative period "P" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "P" with "season" set to "1.0"
+    And the system has a representative_period extension record "P" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a season or a day type that is no whole number"
+    And the file "decisions.md" contains "which is no whole number"
+
+  Scenario: the audit trail names the record that states each member of the calendar
+    `decisions.md` must name the representative period that states a season, a day type and a
+    day count, and not the member that the written model holds.
+    Given the system has a representative period "WINTER" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "WINTER" with "season" set to "1"
+    And the system has a representative_period extension record "WINTER" with "day_type" set to "1"
+    And the system has a representative_period extension record "WINTER" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "sienna.representative_period.WINTER.season"
+    And the file "decisions.md" contains "sienna.representative_period.WINTER.day_type"
+    And the file "decisions.md" contains "sienna.representative_period.WINTER.days_in_day_type"
+    And the file "decisions.md" contains "sienna.representative_period.WINTER.hours` = 2"
+    And the file "decisions.md" does not contain "sienna.representative_period.WINTER.hours` = 1"
+
+  Scenario: a record that names a day type GNU MathProg cannot read is reported
+    `S11_and_S12_StorageLevelDayTypeStart` takes the lowest day type, so a day type that is no
+    whole number stops a model that holds a storage from generating.
+    Given the system has a representative period "Q" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative_period extension record "Q" with "season" set to "1"
+    And the system has a representative_period extension record "Q" with "day_type" set to "D1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a season or a day type that is no whole number"
+    And the file "decisions.md" contains "the day_type of the representative period is D1"
+
+  Scenario: a record whose day type the set holds no day type below is reported
+    `S11_and_S12_StorageLevelDayTypeStart` reads day type ld-1 for every day type above the
+    lowest, so GNU MathProg refuses a set whose members leave a gap.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system has a representative_period extension record "B" with "day_type" set to "3"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the set does not hold the one below"
+    And the file "decisions.md" contains "the day_type of the representative period is 3, and the set holds no day_type 2"
+
+  Scenario: two records whose seasons state one number between them are reported
+    GNU MathProg reads 01 and 1 as one member, so a set that holds both states one season
+    twice and the model does not generate.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "01"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "another record already states as the same number"
+    And the file "decisions.md" contains "another record states 1, which is the same number"
+
+  Scenario: a season of many digits reaches the written model as it stands
+    GNU MathProg reads a member of SEASON as a number of any length, so the leg reports no
+    fault over the length of a member.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1234567890"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log does not contain "no whole number"
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE      |
+      | 1234567890 |
+
+  Scenario: a day count that is no count of days is reported
+    `S11_and_S12_StorageLevelDayTypeStart` reads DaysInDayType, and the written model takes
+    the default of 7 where it holds no row, so a count that the leg cannot write changes the
+    level of a storage.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 8760
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative_period extension record "A" with "days_in_day_type" set to 0
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a day count that is no count of days"
+    And the file "decisions.md" contains "0 is no count of days"
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
+
+  Scenario: a day count that another record of the same day type states reaches no report
+    The leg keeps the first count that a record of one season and day type states, so a
+    second record of that key changes no row of the written model.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative_period extension record "A" with "days_in_day_type" set to 3
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system has a representative_period extension record "B" with "days_in_day_type" set to 0
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log does not contain "state a day count that is no count of days"
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" states the values:
+      | SEASON | DAYTYPE | YEAR | VALUE |
+      | 1      | 1       | 2030 | 3     |
+
+  Scenario: a record of one of two day types that states no day count is reported
+    `S11_and_S12_StorageLevelDayTypeStart` reads DaysInDayType for each day type below the one
+    that it holds, so a set of two day types reads a count that no record states.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system has a representative_period extension record "B" with "day_type" set to "2"
+    And the system has a representative_period extension record "B" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state more than one day type between them and no day count"
+    And the file "decisions.md" contains "the representative period states no days_in_day_type"
+
+  Scenario: two seasons that one double holds are reported
+    GNU MathProg reads a member of SEASON as a double, so two whole numbers that one double
+    holds are one member of the set and the model does not generate.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "9007199254740992"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "9007199254740993"
+    And the system has a representative_period extension record "B" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "another record already states as the same number"
+
+  Scenario: a record that states a day count and no season is reported
+    DaysInDayType keys a season and a day type, so a count that states neither reaches no row
+    of the written model.
+    Given the system has a representative period "W" from "2030-01-01T00:00:00" of 4 hours with weight 2190
+    And the system has a representative_period extension record "W" with "days_in_day_type" set to 7
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a day count and no season or no day type"
+    And the file "decisions.md" contains "states 7.0 days in the day type and no season or no day type"
+
+  Scenario: two records of one season and no day type share no storage rate
+    A record that states no day type leaves its timeslice in no slot of a storage equation, so
+    the slotless report names it and the shared slot report does not.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative period "B" from "2030-07-01T00:00:00" of 1 hours with weight 4380
+    And the system has a representative_period extension record "B" with "season" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state no season or no day type"
+    And the log does not contain "shares one storage rate"
+
+  Scenario: a YEAR set that leaves a gap is reported where the system holds a storage
+    `S5_and_S6_StorageLevelYearStart` reads year y-1 for every year above the lowest, so a
+    YEAR set that holds 2030 and 2035 puts the level of a storage outside its own domain.
+    Given the system has a technology extension record "GAS" with "p_nom" set to {"2030": 100.0, "2035": 120.0}
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "the YEAR set of the written model leaves 1 gap(s)"
+    And the file "decisions.md" contains "osemosys.YEAR.2035"
+    And the file "decisions.md" contains "the YEAR set of the written model holds no year 2034"
+
+  Scenario: a record that states a day type and no season keeps that day type
+    The leg writes a day structure only where no record states a season and no record states
+    a day type, so a record that states one of the two keeps it.
+    Given the system has a representative period "1" from "2030-01-01T00:00:00" of 4 hours with weight 2190
+    And the system has a representative_period extension record "1" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/DAYTYPE.csv" has the rows:
+      | VALUE |
+      | 1     |
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" holds no row
+    And the log contains "record(s) state no season or no day type for 4 hour(s) of the calendar"
+
+  Scenario: two records that cover one hour keep no day structure
+    The day structure gives one daily time bracket to each hour of a date, so two timeslices
+    of one hour would take one bracket and share one storage rate between them. The leg keeps
+    such a calendar as it stands and reports every hour that it leaves outside the storage
+    equations.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 2 hours with weight 2190
+    And the system has a representative period "B" from "2030-01-01T00:00:00" of 2 hours with weight 2190
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" holds no row
+    And the log contains "record(s) state no season or no day type for 4 hour(s) of the calendar"
