@@ -65,10 +65,14 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
+    CHARGE_NAME_PART,
+    DISCHARGE_NAME_PART,
     STORAGE_COUNTED_NOUN,
     WHOLE_LINK,
     build_charge_technology,
     build_discharge_technology,
+    express_are_names_free,
+    list_taken_technology_names,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     FIRST_MODE,
@@ -158,6 +162,11 @@ _NO_EFFICIENCY_NOTE = (
     "each efficiency of the storage becomes the activity ratio of one technology, so an "
     "efficiency of 0 gives a ratio that divides by zero"
 )
+_TAKEN_NAME_NOTE = (
+    "the leg names the technology that charges a storage and the technology that discharges it "
+    "after the storage, another component of the system already holds one of those two names, "
+    "and two components on one technology give it the rows of both, so the storage is left out"
+)
 _POWER_UNITS_NOTE = (
     "power_units is {units}; tz-oss-interop reads {wanted} for a storage, whose power limits "
     "are a share of its base power"
@@ -242,7 +251,8 @@ def _list_storages(state: State, recorder: ScopedRecorder) -> list[StorageRow]:
     staged = state.source_topology.get(SiennaTable.STORAGE)
     if members is None or staged is None:
         return []
-    kept = drop_skipped(staged.collect(), _list_skip_rules(), recorder)
+    taken = list_taken_technology_names(state)
+    kept = drop_skipped(staged.collect(), _list_skip_rules(taken), recorder)
     keyed = kept.join(_build_bus_keys(state, members), on=SiennaStorageCol.BUS, how="inner")
     return [_build_storage(row) for row in keyed.iter_rows(named=True)]
 
@@ -556,14 +566,26 @@ def _build_record_source(name: str, stated: StatedField) -> SourceField:
 # --- the storages that no OSeMOSYS storage can come from ------------------------
 
 
-def _list_skip_rules() -> list[SkipRule]:
+def _list_skip_rules(taken: frozenset[str]) -> list[SkipRule]:
     """A model's data never stops a translation, so each unusable storage goes alone."""
     return [
         _build_power_units_rule(),
         _build_base_power_rule(),
         _build_energy_rule(),
         _build_efficiency_rule(),
+        _build_taken_name_rule(taken),
     ]
+
+
+def _build_taken_name_rule(taken: frozenset[str]) -> SkipRule:
+    """The leg names a technology after the storage, and another component can hold that name."""
+    report = _build_report(
+        "take a technology name that another component of the system holds",
+        _TAKEN_NAME_NOTE,
+        SiennaStorageCol.NAME,
+    )
+    parts = (CHARGE_NAME_PART, DISCHARGE_NAME_PART)
+    return SkipRule(express_are_names_free(SiennaStorageCol.NAME, parts, taken), report)
 
 
 def _build_power_units_rule() -> SkipRule:

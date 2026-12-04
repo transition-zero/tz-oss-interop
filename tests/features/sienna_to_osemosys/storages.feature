@@ -106,6 +106,17 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
       | REGION | STORAGE | VALUE |
       | R1     | PHS     | 30    |
 
+  Scenario: a record field that this leg does not read is reported
+    The record of a storage holds the fixed cost of its discharging technology and the share of
+    its rating in each hour, and this leg reads neither. Nothing of a model goes out in
+    silence, so the general report of the sidecar names each one.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the EnergyReservoirStorage "PHS" has ext "fom_charge_per_mw_year" set to 1200.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "field(s) of extension records reach no mapping and no relay"
+    And the file "decisions.md" contains "fom_charge_per_mw_year"
+
   Scenario: a storage with no record keeps its ratings, and each absent field is reported
     The record holds the two values that no Sienna field states, so a system with no record
     still gives the storage and reports what the written model takes the default for.
@@ -132,6 +143,23 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the file "decisions.md" contains "PHS"
     And the log contains "1 storage(s) state a power basis this reader does not read"
 
+  Scenario: a storage whose technology name another component holds is left out
+    The leg names the technology that charges a storage `<storage>_charge`, and no Sienna field
+    states that name, so a generator can already hold it. One technology of both components
+    would take the charging rows of the storage and the output rows of the generator, and no
+    row of the written model shows that.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the system contains a ThermalStandard "PHS_charge" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
+      | VALUE      |
+      | PHS_charge |
+    And the file "decisions.md" contains "another component of the system already holds one of those two names"
+    And the log contains "1 storage(s) take a technology name that another component of the system holds"
+    And the log does not contain "reached by more than one Sienna component"
+
   Scenario: a storage that holds no energy is left out
     OSeMOSYS states the level of a storage as a share of its energy, so a storage of no energy
     gives a share that is a division by zero.
@@ -149,6 +177,34 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
     And the log contains "1 storage(s) state an efficiency of 0"
+
+  Scenario: a storage whose charging efficiency is 0 is left out
+    The charging efficiency becomes the activity ratio of the charging technology as 1 divided
+    by that efficiency, so an efficiency of 0 is a division by zero.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
+    And the log contains "1 storage(s) state an efficiency of 0"
+
+  Scenario: a storage of no base power is left out
+    The power limits of a storage are a share of its base power, so a base power of 0 gives a
+    charging capacity and a discharging capacity of 0 and the storage moves nothing.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 0 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" holds no row
+    And the log contains "1 storage(s) state no base power"
+
+  Scenario: a storage that may fill its whole energy earns no report of its highest level
+    OSeMOSYS holds the energy of a storage as one number, so a highest level below the whole
+    energy reaches no parameter and the leg reports it. A storage that may fill the whole of
+    its energy loses nothing, so it earns no such report.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" has 1 rows
+    And the file "decisions.md" does not contain "holds no highest level of it"
 
   Scenario: a storage and a generator both reach the written model
     A storage adds two technologies of its own, so the technology set holds the generator of

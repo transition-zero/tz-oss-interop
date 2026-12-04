@@ -132,22 +132,21 @@ def _drop_short_series(
         return stated
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
     behind = {row[TECHNOLOGY]: row for row in lines.iter_rows(named=True)}
-    for name, covered in sorted(short.items()):
-        row = behind.get(name)
-        if row is None:
-            continue
+    reported = [name for name in sorted(short) if name in behind]
+    for name in reported:
+        row = behind[name]
         source = build_sienna_source(row[SOURCE_COMPONENT], name, RECORD_SHARE_ATTRIBUTE)
-        note = _SHORT_SERIES_NOTE.format(covered=covered, whole=whole)
+        note = _SHORT_SERIES_NOTE.format(covered=short[name], whole=whole)
         recorder.append(build_not_mapped([source], note))
-    names = sorted(short)
-    log.warning(
-        _SHORT_SERIES_WARNING,
-        SIENNA_TO_OSEMOSYS_PIPELINE,
-        len(names),
-        whole,
-        name_a_few(names),
-    )
-    return stated.filter(~pl.col(StagedTimeSeriesCol.COMPONENT).is_in(names))
+    if reported:
+        log.warning(
+            _SHORT_SERIES_WARNING,
+            SIENNA_TO_OSEMOSYS_PIPELINE,
+            len(reported),
+            whole,
+            name_a_few(reported),
+        )
+    return stated.filter(~pl.col(StagedTimeSeriesCol.COMPONENT).is_in(sorted(short)))
 
 
 def _build_shares(

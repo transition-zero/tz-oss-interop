@@ -317,11 +317,11 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the log contains "name a member that no tag of the policy holds"
     And the file "decisions.md" contains "OSeMOSYS holds no tag of this policy for a member of this class"
 
-  Scenario: two policies that weight one member differently keep the first weight
+  Scenario: two policies that weight one member differently both count the whole member
     `RETagTechnology` is keyed by the region of the member and by the member, and no column of
     it names the policy. A target of one region and a target of a region group can both name
-    one technology of that region, so the two state one number between them: the leg keeps the
-    first and says what the second cost.
+    one technology of that region. The OSeMOSYS model file declares the tag binary, so each
+    policy counts the whole of the member and the two agree on 1.
     Given the system contains a ThermalStandard "WIND" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 0 prime_mover "WT" fuel "OTHER"
     And the system has a constraint extension record "R1/renewable_share" with "type" set to "renewable_share"
     And the system has a constraint extension record "R1/renewable_share" with "members" set to [{"name": "WIND", "member_class": "technology", "coefficient": 1.0}]
@@ -334,8 +334,9 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the otoole CSV file "outputs/model/csv/RETagTechnology.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | WIND       | 2020 | 1     |
-    And the log contains "state another number for a key of a parameter that a value of the group already states"
-    And the file "decisions.md" contains "another component of the group states 1 for this key of"
+    And the log contains "state a coefficient that a tag of the written model cannot hold"
+    And the file "decisions.md" contains "declares this tag binary and refuses another number"
+    And the log does not contain "state another number for a key of a parameter"
 
   Scenario: a weight of 0 on one policy does not hide the weight of another
     A value that equals the default of its parameter needs no row, so it writes none. The rule
@@ -352,5 +353,6 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/RETagTechnology.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
-      | R1     | WIND       | 2020 | 0.5   |
+      | R1     | WIND       | 2020 | 1     |
     And the log does not contain "state another number for a key of a parameter"
+    And the log contains "state a coefficient that a tag of the written model cannot hold"

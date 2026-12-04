@@ -49,6 +49,7 @@ _REPEATED_WARNING = (
 )
 # The columns that mark one row while the pass reads it, which no canonical table holds.
 _ROW_ORDER = "row_order"
+_KEPT_ORDER = "kept_order"
 _KEPT_VALUE = "kept_value"
 _PARAMETER = "parameter"
 
@@ -73,18 +74,23 @@ def _drop_repeated(
     keys = [column for column in table.columns if column != VALUE_COL]
     if not keys or table.height == 0:
         return table
-    ordered = table.with_row_index(_ROW_ORDER)
-    first = ordered.group_by(keys).agg(
-        pl.col(_ROW_ORDER).min().alias(_ROW_ORDER), pl.col(VALUE_COL).first().alias(_KEPT_VALUE)
-    )
-    marked = ordered.join(first, on=[*keys, _ROW_ORDER], how="left")
+    marked = _build_marked(table, keys)
+    repeated = pl.col(_ROW_ORDER) != pl.col(_KEPT_ORDER)
     dropped.extend(
         {**row, _PARAMETER: parameter}
-        for row in marked.filter(pl.col(_KEPT_VALUE).is_null())
-        .sort(_ROW_ORDER)
-        .iter_rows(named=True)
+        for row in marked.filter(repeated).sort(_ROW_ORDER).iter_rows(named=True)
     )
-    return marked.filter(pl.col(_KEPT_VALUE).is_not_null()).drop(_ROW_ORDER, _KEPT_VALUE)
+    return marked.filter(~repeated).drop(_ROW_ORDER, _KEPT_ORDER, _KEPT_VALUE)
+
+
+def _build_marked(table: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """Each row of one table, with the order and the value of the first row of its key."""
+    ordered = table.with_row_index(_ROW_ORDER)
+    first = ordered.group_by(keys).agg(
+        pl.col(_ROW_ORDER).min().alias(_KEPT_ORDER),
+        pl.col(VALUE_COL).sort_by(_ROW_ORDER).first().alias(_KEPT_VALUE),
+    )
+    return ordered.join(first, on=keys, how="left")
 
 
 def _report_dropped(dropped: list[dict[str, Any]], recorder: ScopedRecorder) -> None:

@@ -116,12 +116,12 @@ class PolicyPlaces(NamedTuple):
     # The regions of each technology name; a name of two regions places no member.
     technologies: Mapping[str, frozenset[str]]
 
+    buses: Mapping[str, BusMembers]  # the region and the fuel of each bus, by bus
+
     def find_technology_region(self, name: str) -> str | None:
         """The one region that a technology name balances in, or None where it has two."""
         found = self.technologies.get(name, frozenset())
         return next(iter(found)) if len(found) == 1 else None
-
-    buses: Mapping[str, BusMembers]  # the region and the fuel of each bus, by bus
 
 
 class PolicyRow(NamedTuple):

@@ -57,6 +57,7 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
       | R1     | UNIT       | 2020 | 100   |
     And the log contains "value(s) repeat a key that another component of the system already wrote"
     And the file "decisions.md" contains "the written model gives one key one value"
+    And the file "decisions.md" contains "already wrote 100.0 at this key of residual_capacity"
 
   Scenario: a load and a generator of one name reach two kinds of member and are no clash
     A demand is keyed by the region and the fuel of its bus, so the name of a load reaches no
@@ -78,12 +79,14 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the log contains "1 member(s) of a set of the written model are reached by more than one Sienna component"
     And the file "decisions.md" contains "reach this demand of the written model"
 
-  Scenario: a name that the leg derives and a component of that name collide
+  Scenario: a name that the leg derives and a component of that name give one report
     The leg names the charging technology of a storage `<storage>_charge`, so a generator of
-    that name reaches the same member of the one flat set of technologies.
+    that name would reach the same member of the one flat set of technologies. The storage
+    group leaves that storage out, so one component reaches the member and this report names
+    no clash.
     Given the system contains an EnergyReservoirStorage "B" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     And the system contains a ThermalStandard "B_charge" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log contains "member(s) of a set of the written model are reached by more than one Sienna component"
-    And the file "decisions.md" contains "reach this technology of the written model"
+    And the log does not contain "member(s) of a set of the written model are reached by more than one Sienna component"
+    And the log contains "1 storage(s) take a technology name that another component of the system holds"

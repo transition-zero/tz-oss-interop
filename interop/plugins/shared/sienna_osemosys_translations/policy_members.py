@@ -61,6 +61,14 @@ MEMBER_COEFFICIENT = "member_coefficient"
 MEMBERS_FIELD = "members"
 # The share that a member the record does not weight counts under.
 WHOLE_SHARE = 1.0
+# The flag that a binary tag of the written model holds for a member that counts for nothing.
+NO_MEMBERSHIP_FLAG = 0.0
+# Each parameter that the OSeMOSYS model file declares binary, which holds 0 or 1 alone.
+_BINARY_PARAMETERS: tuple[str, ...] = (
+    PolicyParameter.RENEWABLE_TAG_TECHNOLOGY,
+    PolicyParameter.RENEWABLE_TAG_FUEL,
+    PolicyParameter.RESERVE_MARGIN_TAG_FUEL,
+)
 # What a warning of the members counts.
 MEMBER_COUNTED_NOUN = "constraint member(s)"
 
@@ -86,6 +94,11 @@ _WHOLE_SHARE_DERIVATION = (
     "1, because the record names the member without weighting it, so the whole of the member "
     "counts toward the policy"
 )
+_BINARY_TAG_DERIVATION = (
+    "1 for a coefficient above 0 and 0 for a coefficient below it, because the OSeMOSYS model "
+    "file declares this tag binary and refuses another number, so the whole of a member that "
+    "the record weights counts toward the policy"
+)
 
 _NO_PARAMETER_NOTE = (
     "OSeMOSYS holds no tag of this policy for a member of this class, so the member names "
@@ -94,6 +107,11 @@ _NO_PARAMETER_NOTE = (
 _NO_REGION_NOTE = (
     "OSeMOSYS keys the tag of a member by the region of that member, and no parameter table of "
     "the written model states a region for it"
+)
+_BINARY_TAG_NOTE = (
+    "the OSeMOSYS model file declares this tag binary and refuses another number, so the "
+    "written model counts the whole of the member and the coefficient of the record reaches "
+    "no parameter"
 )
 
 
@@ -108,7 +126,22 @@ def build_member_values(
         for member in policy.record.members
     ]
     kept = _report_members(pl.DataFrame(rows, schema=MEMBERS_SCHEMA), recorder)
+    _report_binary_tags(kept, recorder)
     return [_build_value(by_name[row[POLICY_NAME]], row) for row in kept.iter_rows(named=True)]
+
+
+def _report_binary_tags(members: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """Each member whose coefficient a tag that the written model declares binary cannot hold."""
+    flags = [MEMBERSHIP_FLAG, NO_MEMBERSHIP_FLAG]
+    keep = (
+        ~pl.col(MEMBER_PARAMETER).is_in(_BINARY_PARAMETERS)
+        | pl.col(MEMBER_COEFFICIENT).is_null()
+        | pl.col(MEMBER_COEFFICIENT).is_in(flags)
+    )
+    report = _build_report(
+        "state a coefficient that a tag of the written model cannot hold", _BINARY_TAG_NOTE
+    )
+    report_not_mapped(members, keep, report, recorder)
 
 
 def _report_members(members: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
@@ -218,14 +251,25 @@ def _build_keys(policy: PolicyRow, row: dict[str, Any]) -> dict[str, str]:
 
 
 def _build_share(row: dict[str, Any]) -> float:
-    """The coefficient of the member, or the whole share where the record states none."""
+    """The coefficient of the member, the whole share, or the flag that a binary tag holds."""
     if row[MEMBER_CLASS] == REGION:
         return MEMBERSHIP_FLAG
     stated = row[MEMBER_COEFFICIENT]
-    return WHOLE_SHARE if stated is None else float(stated)
+    if stated is None:
+        return WHOLE_SHARE
+    if _is_binary_tag(row):
+        return MEMBERSHIP_FLAG if float(stated) > 0 else NO_MEMBERSHIP_FLAG
+    return float(stated)
+
+
+def _is_binary_tag(row: dict[str, Any]) -> bool:
+    """Whether the parameter of the member holds 0 or 1 alone, whatever the record states."""
+    return row[MEMBER_PARAMETER] in _BINARY_PARAMETERS
 
 
 def _choose_derivation(row: dict[str, Any]) -> str:
     if row[MEMBER_CLASS] == REGION:
         return _MEMBERSHIP_DERIVATION
-    return _WHOLE_SHARE_DERIVATION if row[MEMBER_COEFFICIENT] is None else _TAG_DERIVATION
+    if row[MEMBER_COEFFICIENT] is None:
+        return _WHOLE_SHARE_DERIVATION
+    return _BINARY_TAG_DERIVATION if _is_binary_tag(row) else _TAG_DERIVATION

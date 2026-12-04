@@ -31,6 +31,7 @@ from interop.plugins.shared.constants import (
     UNIT_MWH_PER_YEAR,
     UNIT_PER_UNIT,
     Framework,
+    StagedTimeSeriesCol,
 )
 from interop.plugins.shared.osemosys_canonical.constants import (
     OPERATING_MODE,
@@ -49,6 +50,7 @@ from interop.plugins.shared.sienna_constants import (
     SiennaGeneratorCol,
     SiennaHydroReservoirCol,
     SiennaLevelDataType,
+    SiennaSeriesName,
     SiennaStructField,
     SiennaTable,
 )
@@ -65,9 +67,12 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_columns impor
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
+    INFLOW_NAME_PART,
     RESERVOIR_COUNTED_NOUN,
     WHOLE_LINK,
     build_inflow_technology,
+    express_are_names_free,
+    list_taken_technology_names,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     FIRST_MODE,
@@ -139,9 +144,21 @@ _NO_TURBINE_NOTE = (
     "the bus of a turbine of the reservoir is what states the region of the storage, so a "
     "reservoir that feeds no turbine has no region and nothing that spends its energy"
 )
+# The column that marks a reservoir whose inflow follows a series, which no staged table holds.
+_FOLLOWS_SERIES = "follows_series"
 _MANY_REGIONS_NOTE = (
     "OSeMOSYS keys a storage by one region, so a reservoir whose turbines name two regions has "
     "no one region to hold its energy in"
+)
+_TAKEN_NAME_NOTE = (
+    "the leg names the technology that puts the inflow of a reservoir into its storage after "
+    "the reservoir, another component of the system already holds that name, and two "
+    "components on one technology give it the rows of both, so the reservoir is left out"
+)
+_INFLOW_SERIES_NOTE = (
+    "the inflow of the reservoir follows a series, and the written model holds that inflow as "
+    "the fleet of one technology and states no share of each timeslice for it, so a run "
+    "refills the storage at the peak of the series in every timeslice"
 )
 _OUTFLOW_NOTE = (
     "OSeMOSYS states no outflow that a storage must release, so the written model holds the "
@@ -236,10 +253,13 @@ def _list_reservoirs(
     staged = state.source_topology.get(SiennaTable.RESERVOIRS)
     if staged is None:
         return []
-    read = drop_skipped(_enrich_stated_fields(staged.collect()), _list_level_rules(), recorder)
+    taken = list_taken_technology_names(state)
+    rules = _list_level_rules(taken)
+    read = drop_skipped(_enrich_stated_fields(staged.collect()), rules, recorder)
     draws = _build_turbine_draws(state, read, generators.table)
     kept = drop_skipped(_enrich_draw_counts(read, draws), _list_turbine_rules(), recorder)
     _report_outflow(kept, recorder)
+    _report_inflow_series(state, kept, recorder)
     return [_build_reservoir(row, draws) for row in kept.iter_rows(named=True)]
 
 
@@ -505,6 +525,33 @@ def _build_inflow_investment_value(
 # --- what the written model has no home for -------------------------------------
 
 
+def _report_inflow_series(state: State, reservoirs: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """One `NOT_MAPPED` event for each reservoir whose inflow follows a series."""
+    named = _list_inflow_series_names(state)
+    if not named:
+        return
+    report = _build_report(
+        "state an inflow that follows a series",
+        _INFLOW_SERIES_NOTE,
+        SkippedAttribute(SiennaHydroReservoirCol.INFLOW, UNIT_MW),
+    )
+    marked = reservoirs.with_columns(
+        pl.col(SiennaHydroReservoirCol.NAME).is_in(named).alias(_FOLLOWS_SERIES)
+    )
+    report_not_mapped(marked, ~pl.col(_FOLLOWS_SERIES), report, recorder)
+
+
+def _list_inflow_series_names(state: State) -> list[str]:
+    """The name of each reservoir whose inflow the system states as a series."""
+    staged = state.source_time_series.get(
+        (SiennaComponent.HYDRO_RESERVOIR, SiennaSeriesName.INFLOW)
+    )
+    if staged is None:
+        return []
+    column = StagedTimeSeriesCol.COMPONENT
+    return list(staged.select(pl.col(column)).unique().collect()[column].to_list())
+
+
 def _report_outflow(reservoirs: pl.DataFrame, recorder: ScopedRecorder) -> None:
     """One `NOT_MAPPED` event for each reservoir that states an outflow of its own."""
     column = SiennaHydroReservoirCol.OUTFLOW
@@ -521,9 +568,21 @@ def _report_outflow(reservoirs: pl.DataFrame, recorder: ScopedRecorder) -> None:
 # --- the reservoirs that no OSeMOSYS storage can come from ----------------------
 
 
-def _list_level_rules() -> list[SkipRule]:
+def _list_level_rules(taken: frozenset[str]) -> list[SkipRule]:
     """A model's data never stops a translation, so each unreadable reservoir goes alone."""
-    return [_build_level_type_rule(), _build_energy_rule()]
+    return [_build_level_type_rule(), _build_energy_rule(), _build_taken_name_rule(taken)]
+
+
+def _build_taken_name_rule(taken: frozenset[str]) -> SkipRule:
+    """The leg names the inflow technology after the reservoir, and another name can hold it."""
+    column = SiennaHydroReservoirCol.NAME
+    report = _build_report(
+        "take a technology name that another component of the system holds",
+        _TAKEN_NAME_NOTE,
+        SkippedAttribute(column),
+    )
+    keep = express_are_names_free(column, (INFLOW_NAME_PART,), taken)
+    return SkipRule(keep, report)
 
 
 def _list_turbine_rules() -> list[SkipRule]:
