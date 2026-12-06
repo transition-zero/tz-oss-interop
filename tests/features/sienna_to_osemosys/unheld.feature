@@ -92,6 +92,19 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the log does not contain "member(s) of a set of the written model are reached by more than one Sienna component"
     And the log contains "1 storage(s) take a technology name that another component of the system holds"
 
+  Scenario: a generator record and a line of one name are reported
+    A `generator` record of the sidecar that states a bus reaches a technology of the written
+    model under its own name, and a Sienna line reaches one under its own name too. The one
+    flat set of technologies holds one member for the two of them.
+    Given the system contains a bus "R1/gas" in area "R1"
+    And the system contains a Line "L1" from "R1/electricity" to "R1/gas" with rating 100
+    And the system has a generator extension record "L1" with "bus" set to "R1/gas"
+    And the system has a generator extension record "L1" with "p_nom" set to 50.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "1 member(s) of a set of the written model are reached by more than one Sienna component"
+    And the file "decisions.md" contains "reach this technology of the written model"
+
   Scenario: a conversion record and a generator of one name are reported
     A `conversion` record of the sidecar states a technology that no Sienna component holds, so
     a generator of the name of such a record reaches the same member of the one flat set of

@@ -64,6 +64,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
+from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
     CHARGE_NAME_PART,
     DISCHARGE_NAME_PART,
@@ -71,11 +72,12 @@ from interop.plugins.shared.sienna_osemosys_translations.storage_members import 
     WHOLE_LINK,
     build_charge_technology,
     build_discharge_technology,
+    build_taken_technology_names,
     express_are_names_free,
-    list_taken_technology_names,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     FIRST_MODE,
+    NO_UNIT,
     AbsentValue,
     StatedField,
     WrittenValue,
@@ -233,10 +235,13 @@ def _is_table_held(state: State, table: str) -> bool:
 
 
 def build_storage_sources(
-    state: State, records: ExtensionLookup[StorageExtension], recorder: ScopedRecorder
+    state: State,
+    records: ExtensionLookup[StorageExtension],
+    generators: GeneratorSources,
+    recorder: ScopedRecorder,
 ) -> WrittenValues:
     """Each storage of the system, as the values of the written model that it states."""
-    storages = _list_storages(state, recorder)
+    storages = _list_storages(state, generators, recorder)
     values = [value for storage in storages for value in _list_values(storage, records)]
     absent = [one for storage in storages for one in _list_absent(storage, records)]
     return WrittenValues(tuple(values), tuple(absent))
@@ -245,13 +250,15 @@ def build_storage_sources(
 # --- the storages that reach the model ------------------------------------------
 
 
-def _list_storages(state: State, recorder: ScopedRecorder) -> list[StorageRow]:
+def _list_storages(
+    state: State, generators: GeneratorSources, recorder: ScopedRecorder
+) -> list[StorageRow]:
     """Each Sienna storage that the leg can read, keyed by the region and the fuel of its bus."""
     members = find_bus_members(state)
     staged = state.source_topology.get(SiennaTable.STORAGE)
     if members is None or staged is None:
         return []
-    taken = list_taken_technology_names(state, recorder)
+    taken = build_taken_technology_names(state, recorder, generators)
     kept = drop_skipped(staged.collect(), _list_skip_rules(taken), recorder)
     keyed = kept.join(_build_bus_keys(state, members), on=SiennaStorageCol.BUS, how="inner")
     return [_build_storage(row) for row in keyed.iter_rows(named=True)]
@@ -539,7 +546,7 @@ def _list_absent(
     }
     for field, value in stated.items():
         if value is None:
-            source = _build_record_source(storage.name, StatedField(field, None, ""))
+            source = _build_record_source(storage.name, StatedField(field, None, NO_UNIT))
             yield AbsentValue(source, _ABSENT_NOTE.format(field=field))
     if storage.highest_level is not None and storage.highest_level < _WHOLE_LEVEL:
         source = build_sienna_source(

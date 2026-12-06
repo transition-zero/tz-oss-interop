@@ -82,11 +82,12 @@ from interop.plugins.shared.sienna_osemosys_translations.storage_members import 
     RESERVOIR_COUNTED_NOUN,
     WHOLE_LINK,
     build_inflow_technology,
+    build_taken_technology_names,
     express_are_names_free,
-    list_taken_technology_names,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     FIRST_MODE,
+    NO_UNIT,
     StatedField,
     WrittenValue,
     WrittenValues,
@@ -295,7 +296,7 @@ def _list_reservoirs(
     staged = state.source_topology.get(SiennaTable.RESERVOIRS)
     if staged is None:
         return []
-    taken = list_taken_technology_names(state, recorder)
+    taken = build_taken_technology_names(state, recorder, generators)
     rules = _list_level_rules(taken)
     read = drop_skipped(_enrich_stated_fields(staged.collect()), rules, recorder)
     draws = _build_turbine_draws(state, read, generators.table)
@@ -457,7 +458,7 @@ def _list_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
 
 def _build_discharge_rate_value(reservoir: ReservoirRow) -> WrittenValue:
     """`SC6_MaxDischargeConstraint` stops every storage where the model states no rate."""
-    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
+    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, NO_UNIT)
     return WrittenValue(
         StorageParameter.MAX_DISCHARGE_RATE,
         reservoir.storage_keys,
@@ -516,7 +517,7 @@ def _list_draw_values(reservoir: ReservoirRow) -> Iterator[WrittenValue]:
 
 
 def _build_draw_value(reservoir: ReservoirRow, turbine: TurbineDraw) -> WrittenValue:
-    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, "")
+    stated = StatedField(SiennaHydroReservoirCol.DOWNSTREAM_TURBINES, None, NO_UNIT)
     keys = {
         REGION: turbine.region,
         TECHNOLOGY: turbine.technology,

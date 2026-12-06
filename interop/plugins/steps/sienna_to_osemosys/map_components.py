@@ -60,13 +60,13 @@ class SiennaToOsemosysMapComponents(TranslationStep):
         generators = map_generators(
             state, self._build_recorder(_MAP_GENERATORS), reader, hours, mapped.years
         )
-        map_storages(state, self._build_recorder(_MAP_STORAGES), reader, mapped.years)
+        map_storages(state, self._build_recorder(_MAP_STORAGES), reader, generators, mapped.years)
         map_reservoirs(state, self._build_recorder(_MAP_RESERVOIRS), generators, mapped.years)
         map_lines(state, self._build_recorder(_MAP_LINES), reader, hours, mapped.years)
         map_trade(state, self._build_recorder(_MAP_TRADE), reader, mapped.years)
         map_conversions(state, self._build_recorder(_MAP_CONVERSIONS), reader, mapped.years)
         map_policies(state, self._build_recorder(_MAP_POLICIES), reader, mapped.years)
-        report_unheld(state, self._build_recorder(_REPORT_UNHELD))
+        report_unheld(state, self._build_recorder(_REPORT_UNHELD), generators)
         return state
 
     def _map_frame(self, state: State) -> None:

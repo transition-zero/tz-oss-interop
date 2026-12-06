@@ -185,6 +185,8 @@ to the model as `<name>_mode<mode>`.
   name loses its tail.
 - It reads a name of digits alone as a double and refuses a number above the largest double, so
   a name such as `1e309` takes an underscore before it and reads as a name.
+- It reads a blank field of a datafile as no member at all, and then stops on a missing item of
+  the data group, so a Sienna name that holds no character becomes a single underscore.
 
 ### Two spellings of one season number reach one member
 
@@ -211,8 +213,11 @@ left out, and a `conversion` record that shares a name with a component of the s
 the shared name report. A record whose two buses balance in two regions is a trade route and
 names no technology, so its name is free, and a `generator` record that states no `bus` holds
 the fields of a Sienna generator and names no technology of its own.
-The rule reads the staged table of each other component, so a component that a later rule leaves
-out still holds its name and an invented name that meets it is taken.
+The rule reads the technology that each component group wrote, and not the staged table of
+records, so a record that a rule of its own group leaves out holds no name. A `generator` record
+of no capacity that a model cannot build reaches no technology, so a storage keeps its
+`<storage>_charge` under that name. A Sienna component keeps its name whatever a later rule
+does, because the rule reads the staged table of the components.
 
 ### The configuration names every parameter of the asked set
 
@@ -548,11 +553,12 @@ the two would write two rows of one key. GNU MathProg refuses a datafile that gi
 values, so the model would not load at all.
 
 One step, `sienna_to_osemosys_drop_repeated_keys`, runs over the finished parameter tables after
-every group, and after the rename of the member names. The order matters: the rename gives two
-spellings of one season number one name, which makes two keys one, so a pass that ran before it
-would leave those two rows in the model. It keeps the first row of each key, and it records one
-`NOT_MAPPED` event and one warning for each row that it drops. `report_unheld` names the shared member of the set beside
-it, so `decisions.md` holds both the clash and each value that it cost.
+every group, and after the rename of the member names. The rename gives two spellings of one
+season number one name, which makes two keys one. So a pass that ran before the rename would
+leave those two rows in the model. The step keeps the first row of each key. It records one
+`NOT_MAPPED` event for each row that it drops, and one warning for the whole pass.
+`report_unheld` names the shared member of the set beside it, so `decisions.md` holds both the
+clash and each value that it cost.
 
 #### A bus → one region and one fuel
 
@@ -744,6 +750,22 @@ datafile holds at all. So the writer of the values drops each value above that l
 `NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
 Every other value of the same component still reaches the written model.
 
+**A life of 0 reaches no row of the written model.** The model file states
+`CapitalRecoveryFactor` as 1 less the discount rate to the power of minus 1, over 1 less that
+rate to the power of minus the life. That is a division by 0 where the life is 0. The statement
+is a `param :=` of every region and every technology, so glpsol evaluates it for each pair and
+one such life stops the model before it generates. So the writer of the values drops each row of
+`OperationalLife` whose value is 0 or below. It records a `NOT_MAPPED` against the Sienna field
+behind the value, and it writes one warning that names a few. The technology keeps every other
+value that it states, and the written model reads the default of 1 year that the canonical
+schema states.
+
+`OperationalLifeStorage` and `OperationalLifeTrade` take no such rule. The model file declares
+no `CapitalRecoveryFactorStorage`, and it divides by a storage life inside `SI7` and `SI8`
+alone, which hold for one depreciation method and one window of years. The canonical default of
+`OperationalLifeStorage` is 0, so a drop would write the same number that it rejects. The model
+file declares no trade life at all.
+
 **A year that the written model holds no row of reaches no row of it.** A canonical table keys
 its years in an `Int64` column, and GNU MathProg reads the name of a year as a double. So a year
 above 9007199254740992 takes the name of its neighbour, and a year above the `Int64` range stops
@@ -775,8 +797,10 @@ covers more or less than the year gives a timeslice whose weight does not match 
 month of 720 hourly snapshots gives 720 timeslices of 12.1667 hours each, so the written model
 states that month as the whole year. The leg cannot hold a part of a year, because the shares
 of `YearSplit` must sum to 1, so it reports the window instead. It reads the first snapshot,
-the last snapshot and their count, and where the covered hours are not the 8760 hours of a
-year, within one hour, it records a translator default and writes one warning that states the
+the last snapshot and their count, and it divides the covered hours by the 8760 hours of a
+year. The model file checks that sum against a band of 0.9999 to 1.0001, so the leg reports the
+window where the quotient sits outside that band. A window of 8,759.5 hours sits inside it and
+gets no report. Each report is a translator default, and it writes one warning that states the
 covered hours and the first snapshot.
 [The CAISO round trip](../case_studies/caiso-sa26.md#write-the-model) reports a window of 720
 hours from 1 September 2026, and
@@ -1696,6 +1720,15 @@ record as it stands, so the shares of such a model do not sum to 1. The model fi
 sum against 0.9999 and 1.0001 and refuses a sum outside them, so such a model does not generate
 at all. The leg records no event for the mean, because the record alone does not say that a mean
 was taken, and it reports the sum where the records of the sidecar cover part of a year.
+
+**The span of the `YEAR` set, against the discount rate that a reader sets.** The model file
+states `DiscountFactor` as 1 plus the discount rate, to the power of the year less the first
+year of the set. The leg writes one `YEAR` member for each year that a `ByYear` field of the
+sidecar names, and nothing bounds the span between the first and the last of them. At the
+default rate of 0.05 that power overflows a double at a span near 14,550 years, and a lower
+rate holds a wider span. The leg cannot know the rate that a reader of the written model sets,
+so a report written now would name a fault that another rate removes. A later rung could report
+the span against the rate of the model, which is about 15 lines in the frame step.
 
 **The hours of a series that is not hourly.** The leg counts the distinct snapshots of the
 first staged series as the hours of the series. A series of another resolution therefore gives

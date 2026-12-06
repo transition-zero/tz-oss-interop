@@ -298,8 +298,10 @@ class SkipReport:
     row it names. ``listed`` overrides the column the warning lists and the word that says
     what those values are. ``attribute_col`` names the one source attribute a drop turns
     on, so the event carries that attribute and its value. ``attribute_name`` is what the
-    source calls that column, where the rule reads it under another name. ``attribute_unit``
-    is the unit the source states that value in.
+    source calls that column, where the rule reads it under another name; the callable form
+    reads the row, for a table whose rows come from two kinds of source and state the name of
+    the field in a column of their own. ``attribute_unit`` is the unit the source states that
+    value in.
     """
 
     pipeline: str
@@ -311,7 +313,7 @@ class SkipReport:
     note: str | Callable[[dict[str, Any]], str]
     listed: SkippedNames | None = None
     attribute_col: str | None = None
-    attribute_name: str | None = None
+    attribute_name: str | Callable[[dict[str, Any]], str] | None = None
     attribute_unit: str | None = None
 
     @property
@@ -343,10 +345,16 @@ class SkipReport:
             framework=self.framework,
             component=self.component,
             name=row[self.name_col],
-            attribute=self.attribute_name or self.attribute_col,
+            attribute=self._build_attribute(row),
             value=row[self.attribute_col],
             unit=self.attribute_unit,
         )
+
+    def _build_attribute(self, row: dict[str, Any]) -> str | None:
+        """What the source calls the attribute of one row, which a column can state."""
+        if callable(self.attribute_name):
+            return self.attribute_name(row)
+        return self.attribute_name or self.attribute_col
 
 
 @dataclass(frozen=True)

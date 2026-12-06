@@ -96,12 +96,23 @@ _SERIES_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
 
 @dataclass(frozen=True)
 class GeneratorSources:
-    """One row for each generator that reaches the model, and the share of each of its hours."""
+    """One row for each generator that reaches the model, and the share of each of its hours.
+
+    `record_technologies` holds the name of each technology that only a `generator` record of
+    the sidecar states, as the group wrote them. A record that no technology came from is not
+    one of them, so another component can hold its name.
+    """
 
     table: pl.DataFrame
     series: pl.LazyFrame
     records: ExtensionLookup[GeneratorExtension]
     buses: Mapping[str, BusMembers]
+    record_technologies: frozenset[str] = frozenset()
+
+    @property
+    def technologies(self) -> frozenset[str]:
+        """Each technology that the generator group wrote, under the name that it wrote."""
+        return frozenset(self.table[TECHNOLOGY].to_list())
 
 
 def build_generator_sources(
@@ -119,7 +130,8 @@ def build_generator_sources(
     _report_bent_curves(state, table, recorder)
     _report_unpriced_curves(state, table, recorder)
     placed = build_bus_members_by_name(members)
-    return GeneratorSources(table, _build_series(state, table), records, placed)
+    named = frozenset(relayed[TECHNOLOGY].to_list())
+    return GeneratorSources(table, _build_series(state, table), records, placed, named)
 
 
 _QUADRATIC_ATTRIBUTE = (

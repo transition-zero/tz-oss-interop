@@ -78,8 +78,8 @@ _ZONED_REASON = (
 _PART_YEAR_NOTE = (
     "the representative periods of the sidecar cover {covered} hour(s), and not the {year} "
     "hours of a year, so the YearSplit of the written model does not sum to 1. The OSeMOSYS "
-    "model file checks that sum against 0.9999 and 1.0001 and refuses a sum outside them, so "
-    "the model does not generate until a record covers the rest of the year"
+    "model file checks that sum against {lowest:g} and {highest:g} and refuses a sum outside "
+    "them, so the model does not generate until a record covers the rest of the year"
 )
 _PART_YEAR_WARNING = (
     "%s: the representative periods of the sidecar cover %s hour(s), and not the %d hours of a "
@@ -111,6 +111,10 @@ _WINDOW_WARNING = (
 # A window of whole hours sums its own step, so the check allows the rounding of that sum and
 # nothing more: a window of 8759 hours is one hour short of the year and not rounding.
 _WINDOW_TOLERANCE_HOURS = 1e-6
+# The sum of YearSplit that the OSeMOSYS model file accepts. It checks the shares of each year
+# against these two numbers, and a sum outside them stops the model before it generates.
+_LOWEST_YEAR_SPLIT_SUM = 0.9999
+_HIGHEST_YEAR_SPLIT_SUM = 1.0001
 _MEMBER_DERIVATION = "the {field} of the representative period, as the record states it"
 _UNREADABLE_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, and the written model holds no "
@@ -510,10 +514,10 @@ def _record_member_fault(member: _Member, note: str, recorder: ScopedRecorder) -
 def _is_number(member: str) -> bool:
     """Whether the written model holds the member as a whole number the model file reads.
 
-    The check reads the name that the written model holds, and not the name that Sienna states,
-    because the rename writes an underscore in place of each character that a symbolic name
-    cannot hold. So `1.5` reaches the model as `1_5` and `1e+3` as `1e_3`, and neither is a
-    number at all, while `1e3` is the number 1000.
+    The check reads the name that the written model holds. The rename writes an underscore in
+    place of each character that a symbolic name cannot hold. So `1.5` reaches the model as
+    `1_5`, and `1e+3` reaches it as `1e_3`. Neither is a number there, and `1e3` is the
+    number 1000.
     """
     name = normalise_member_name(member)
     return is_mathprog_number(name) and float(name).is_integer()
@@ -622,13 +626,28 @@ def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: Scop
     written model covers 24 hours too. The user reads the hours and decides.
     """
     covered = sum(timeslice.weight for timeslice in timeslices)
-    if abs(covered - HOURS_PER_YEAR) <= _WINDOW_TOLERANCE_HOURS:
+    if _is_year_split_held(covered):
         return
     hours = f"{covered:g}"
     destination = build_osemosys_member(TIMESLICE, ALL_COMPONENTS)
-    note = _PART_YEAR_NOTE.format(covered=hours, year=HOURS_PER_YEAR)
+    note = _PART_YEAR_NOTE.format(
+        covered=hours,
+        year=HOURS_PER_YEAR,
+        lowest=_LOWEST_YEAR_SPLIT_SUM,
+        highest=_HIGHEST_YEAR_SPLIT_SUM,
+    )
     recorder.append(build_defaulted([destination], note))
     log.warning(_PART_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, hours, HOURS_PER_YEAR)
+
+
+def _is_year_split_held(covered: float) -> bool:
+    """Whether the model file accepts the shares of a year that cover this many hours.
+
+    The leg reports the hours and not the shares, because a user reads the hours of the
+    records. The model file checks the sum of the shares, so the check reads that sum.
+    """
+    share = covered / HOURS_PER_YEAR
+    return _LOWEST_YEAR_SPLIT_SUM <= share <= _HIGHEST_YEAR_SPLIT_SUM
 
 
 class _RecordFault(NamedTuple):

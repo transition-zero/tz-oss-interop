@@ -11,7 +11,7 @@ every hour gets no row.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -73,6 +73,7 @@ from interop.plugins.shared.sienna_osemosys_translations.series import build_sho
 from interop.plugins.shared.sienna_osemosys_translations.written_values import LARGEST_VALUE
 from interop.plugins.shared.translation_runner import SkipReport, filter_component
 from interop.plugins.shared.warning_text import name_a_few
+from interop.ports.outbound.reporting import TranslationEvent
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +159,15 @@ def set_generator_tables(
 # --- the fleet ------------------------------------------------------------------
 
 
+def _read_base_power_attribute(row: dict[str, Any]) -> str:
+    """What the source calls the field that states the base power of one row.
+
+    A row of a Sienna component states `base_power`, and a row of a `generator` record states
+    `p_nom`, so the column of the table holds the name of the field.
+    """
+    return str(row[BASE_POWER_ATTRIBUTE])
+
+
 def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
     """Each generator whose base power the written model holds as a number.
 
@@ -172,7 +182,9 @@ def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder)
         reason=_UNWRITABLE_REASON.format(largest=LARGEST_VALUE),
         counted_noun=_GENERATOR_COUNTED_NOUN,
         note=_UNWRITABLE_NOTE.format(largest=LARGEST_VALUE),
-        attribute_col=BASE_POWER_ATTRIBUTE,
+        attribute_col=BASE_POWER_MW,
+        attribute_name=_read_base_power_attribute,
+        attribute_unit=UNIT_MW,
     )
     held, _ = filter_component(generators, _express_is_writable_capacity(), report, recorder)
     return held
@@ -324,15 +336,27 @@ def _report_short_series(
         return []
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
     behind = {row[TECHNOLOGY]: row for row in sources.table.iter_rows(named=True)}
-    for name, covered in sorted(short.items()):
-        row = behind.get(name)
-        if row is None:
-            continue
-        source = _build_source(row, row[CAPACITY_ATTRIBUTE], row[CAPACITY_MW], UNIT_MW)
-        note = _SHORT_SERIES_NOTE.format(covered=covered, whole=whole)
-        recorder.append(build_not_mapped([source], note))
+    for event in _list_short_events(short, behind, whole):
+        recorder.append(event)
     _warn_about_short_series([name for name in sorted(short) if name in behind], whole)
     return sorted(short)
+
+
+def _list_short_events(
+    short: Mapping[str, int], behind: Mapping[str, dict[str, Any]], whole: int
+) -> list[TranslationEvent]:
+    """One event for each technology whose series the generator table holds a row of."""
+    return [
+        _build_short_event(behind[name], covered, whole)
+        for name, covered in sorted(short.items())
+        if name in behind
+    ]
+
+
+def _build_short_event(row: dict[str, Any], covered: int, whole: int) -> TranslationEvent:
+    """The `NOT_MAPPED` event of one technology whose series states too few hours."""
+    source = _build_source(row, row[CAPACITY_ATTRIBUTE], row[CAPACITY_MW], UNIT_MW)
+    return build_not_mapped([source], _SHORT_SERIES_NOTE.format(covered=covered, whole=whole))
 
 
 def _warn_about_short_series(reported: Sequence[str], whole: int) -> None:

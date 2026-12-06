@@ -51,6 +51,7 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import build_sienna_source
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    NO_UNIT,
     StatedField,
     WrittenValue,
     WrittenValues,
@@ -259,7 +260,7 @@ def _list_values(route: RouteRow) -> Iterator[WrittenValue]:
 def _list_flag_values(route: RouteRow) -> Iterator[WrittenValue]:
     """One row for each year that the record names, because the default closes a route."""
     for year, is_open in sorted((route.record.active or {}).items()):
-        stated = StatedField("active", str(is_open), "")
+        stated = StatedField("active", str(is_open), NO_UNIT)
         yield WrittenValue(
             TradeParameter.ROUTE,
             route.route_keys,

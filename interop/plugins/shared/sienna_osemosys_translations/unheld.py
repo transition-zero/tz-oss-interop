@@ -18,7 +18,7 @@ because the written model is wrong in a way no row of it shows.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from itertools import groupby
 from typing import Any, NamedTuple
 
@@ -40,18 +40,19 @@ from interop.plugins.shared.sienna_osemosys_translations.constants import (
     SIENNA_TO_OSEMOSYS_PIPELINE,
 )
 from interop.plugins.shared.sienna_osemosys_translations.conversions import (
-    list_conversion_technologies,
+    build_conversion_technologies,
 )
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_component_skipped,
     build_not_mapped,
     build_sienna_source,
 )
+from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
     build_charge_technology,
     build_discharge_technology,
     build_inflow_technology,
-    list_taken_technology_names,
+    build_taken_technology_names,
     read_conversion_records,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -101,13 +102,13 @@ _ATTRIBUTE_WARNING = (
 )
 
 
-def report_unheld(state: State, recorder: ScopedRecorder) -> None:
+def report_unheld(state: State, recorder: ScopedRecorder, generators: GeneratorSources) -> None:
     """Record and warn about each part of the system that the written model cannot hold."""
     _report_transformers(state, recorder)
     _report_other_components(state, recorder)
     _report_service_members(state, recorder)
     _report_attribute_owners(state, recorder)
-    _report_shared_names(state, recorder)
+    _report_shared_names(state, recorder, generators)
 
 
 def _list_technology_members(name: str, table_key: str, taken: frozenset[str]) -> list[str]:
@@ -163,15 +164,17 @@ _NAMED_SETS: tuple[_NamedSet, ...] = (
 )
 
 
-def _report_shared_names(state: State, recorder: ScopedRecorder) -> None:
+def _report_shared_names(
+    state: State, recorder: ScopedRecorder, generators: GeneratorSources
+) -> None:
     """Each member of a set that two Sienna components reach, which the model cannot tell apart.
 
     A set of the written model is flat, so two components whose names reach one member of it
     share every row of every parameter that keys by that member. Two components that reach
     two different sets collide in nothing, so a load and a generator of one name are no clash.
     """
-    taken = list_taken_technology_names(state, recorder)
-    records = list_conversion_technologies(state, read_conversion_records(state, recorder))
+    taken = build_taken_technology_names(state, recorder, generators)
+    records = _build_record_technologies(state, recorder, generators)
     shared = [
         (named.kind, name, held)
         for named in _NAMED_SETS
@@ -205,13 +208,17 @@ class _HeldMember(NamedTuple):
 
 
 def _build_components_by_name(
-    state: State, named: _NamedSet, taken: frozenset[str], records: frozenset[str]
+    state: State,
+    named: _NamedSet,
+    taken: frozenset[str],
+    records: Mapping[str, tuple[str, ...]],
 ) -> dict[str, _HeldMember]:
     """The components behind each member that the tables of `named` reach, by its name.
 
     The count is of components and not of types, because two components of one type and one
-    name reach one member too. A `conversion` record of the sidecar names a technology that no
-    staged table holds, so it counts as a component of that member.
+    name reach one member too. A `conversion` record and a `generator` record of the sidecar
+    each name a technology that no staged table holds, so each counts as a component of that
+    member.
     """
     held: dict[str, _HeldMember] = _build_record_members(named, records)
     for table_key in named.tables:
@@ -225,12 +232,30 @@ def _build_components_by_name(
     return held
 
 
-def _build_record_members(named: _NamedSet, records: frozenset[str]) -> dict[str, _HeldMember]:
-    """Each technology that a `conversion` record of the sidecar names, by its name."""
+def _build_record_members(
+    named: _NamedSet, records: Mapping[str, tuple[str, ...]]
+) -> dict[str, _HeldMember]:
+    """Each technology that a record of the sidecar names, by its name."""
     if named.kind != TECHNOLOGY:
         return {}
-    kind = ExtensionKind.CONVERSION.value
-    return {name: _HeldMember(1, (kind,)) for name in sorted(records)}
+    return {name: _HeldMember(len(kinds), kinds) for name, kinds in sorted(records.items())}
+
+
+def _build_record_technologies(
+    state: State, recorder: ScopedRecorder, generators: GeneratorSources
+) -> dict[str, tuple[str, ...]]:
+    """The kind of each sidecar record that names a technology of the written model, by name.
+
+    A record that reached no technology names none, so the generator group states which of its
+    records did.
+    """
+    kinds: dict[str, tuple[str, ...]] = {
+        name: (ExtensionKind.GENERATOR.value,) for name in generators.record_technologies
+    }
+    conversions = build_conversion_technologies(state, read_conversion_records(state, recorder))
+    for name in sorted(conversions):
+        kinds[name] = (*kinds.get(name, ()), ExtensionKind.CONVERSION.value)
+    return kinds
 
 
 def _report_transformers(state: State, recorder: ScopedRecorder) -> None:

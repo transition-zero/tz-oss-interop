@@ -64,15 +64,6 @@ RECORD_MAPPED_FIELDS = (
 )
 
 
-def list_record_technologies(records: ExtensionLookup[GeneratorExtension]) -> frozenset[str]:
-    """Each name that a `generator` record gives a technology of the written model.
-
-    A record that states no `bus` holds the fields of a Sienna generator and names no
-    technology of its own, so the component of that name takes the name and the record does not.
-    """
-    return frozenset(record.name for record in records.list_records() if record.bus is not None)
-
-
 def build_record_generators(
     records: ExtensionLookup[GeneratorExtension],
     held: Sequence[str],

@@ -318,6 +318,19 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | GAS        | 1                 | 2020 | 25    |
     And the log contains "generators state a base power above"
     And the file "decisions.md" contains "the model file multiplies a capacity by CapacityToActivityUnit"
+    And the file "decisions.md" contains "`sienna.Generator.HUGE.base_power` = 1e+308 MW"
+
+  Scenario: a generator record whose capacity overflows the model file names its own field
+    A `generator` record of the sidecar states `p_nom` where a Sienna component states
+    `base_power`, so the report names the field that the leg read.
+    Given the system contains a bus "R1/gas" in area "R1"
+    And the system has a generator extension record "HUGE" with "bus" set to "R1/gas"
+    And the system has a generator extension record "HUGE" with "p_nom" set to 1e308
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" holds no row
+    And the log contains "generators state a base power above"
+    And the file "decisions.md" contains "`sienna.Generator.HUGE.extensions.p_nom` = 1e+308 MW"
 
   Scenario: a cost that the model file cannot hold writes no row and keeps the generator
     A Sienna field can state a cost whose number no datafile holds. The leg leaves that one

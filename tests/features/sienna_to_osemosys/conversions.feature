@@ -116,6 +116,40 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
       | R1     | GASIFIER   | CO2      | 1                 | 2020 | 0.3   |
     And the otoole CSV file "outputs/model/csv/EMISSION.csv" has 2 rows
 
+  Scenario: a conversion that the source model builds itself takes no investment limit
+    The leg writes a limit of 0 for every technology, so a model builds nothing above the
+    fleet that the source model states. A record that states `p_nom_extendable` true is one
+    that the source model builds itself, so that one builds and takes no limit.
+    Given the system has a conversion extension record "GASIFIER" with "p_nom" set to 100
+    And the system has a conversion extension record "GASIFIER" with "p_nom_extendable" set to true
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" holds no row
+    And the file "decisions.md" does not contain "GASIFIER.p_nom_extendable"
+    And the file "decisions.md" does not contain "GASIFIER.extensions.p_nom_extendable"
+
+  Scenario: a conversion that the source model does not build takes a limit of 0
+    The limit names the field of the record that the leg read to decide it.
+    Given the system has a conversion extension record "GASIFIER" with "p_nom" set to 100
+    And the system has a conversion extension record "GASIFIER" with "p_nom_extendable" set to false
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalAnnualMaxCapacityInvestment.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GASIFIER   | 2020 | 0     |
+    And the file "decisions.md" contains "`sienna.conversion.GASIFIER.extensions.p_nom_extendable` = False |"
+
+  Scenario: a life of 0 reaches no OperationalLife row and is reported
+    The model file states CapitalRecoveryFactor as 1 less the discount rate to the power of
+    minus 1, over 1 less that rate to the power of minus the life. GNU MathProg evaluates that
+    for every region and every technology, so a life of 0 stops the model.
+    Given the system has a conversion extension record "GASIFIER" with "lifetime_years" set to 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
+    And the log contains "state a life that the model file divides by and that is 0 or below"
+    And the file "decisions.md" contains "the model file divides by it for every key"
+
   Scenario: what the technology costs to build and to keep, and how long it runs
     A record holds the build values of a candidate, and OSeMOSYS states each one against the
     capacity of the technology.

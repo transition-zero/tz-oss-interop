@@ -66,6 +66,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_modes import 
 )
 from interop.plugins.shared.sienna_osemosys_translations.trade_routes import is_trade_route
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    NO_UNIT,
     AbsentValue,
     StatedField,
     WrittenValue,
@@ -86,7 +87,11 @@ HAS_FIRST_BUS = "has_first_bus"
 MODE_COUNT = "mode_count"
 
 # The record fields that a technology of one region comes from.
+# The field that states whether the source model builds the technology itself.
+_EXTENDABLE_FIELD = "p_nom_extendable"
+
 CONVERSION_MAPPED_FIELDS = (
+    _EXTENDABLE_FIELD,
     "bus0",
     "bus1",
     "bus2",
@@ -237,7 +242,7 @@ def build_conversion_sources(
     return WrittenValues(tuple(values), tuple(absent))
 
 
-def list_conversion_technologies(
+def build_conversion_technologies(
     state: State, records: ExtensionLookup[ConversionExtension]
 ) -> frozenset[str]:
     """Each name that a `conversion` record gives a technology of the written model.
@@ -255,7 +260,7 @@ def list_conversion_technologies(
 
 def _build_bus_field(bus_field: str, bus: object) -> StatedField:
     """The record field of one port, whose value is the bus that the field names."""
-    return StatedField(bus_field, str(bus), "")
+    return StatedField(bus_field, str(bus), NO_UNIT)
 
 
 def _list_absent_ports(row: ConversionRow) -> Iterator[AbsentValue]:
@@ -362,7 +367,7 @@ def _list_flow_values(row: ConversionRow) -> Iterator[WrittenValue]:
         FlowParameter.INPUT_ACTIVITY_RATIO,
         row.rated_fuel,
         RATED_INPUT_RATIO,
-        StatedField("bus0", None, ""),
+        StatedField("bus0", None, NO_UNIT),
         _RATED_DERIVATION,
     )
     if row.record.bus1 is not None and row.record.efficiency is not None:
@@ -419,7 +424,7 @@ def _build_no_investment_value(row: ConversionRow) -> WrittenValue:
     producer that the forward leg relayed or a technology that the source model builds at no
     cost, so that one builds and reaches no limit at all.
     """
-    stated = StatedField("p_nom", row.record.p_nom, UNIT_MW)
+    stated = StatedField(_EXTENDABLE_FIELD, row.record.p_nom_extendable, NO_UNIT)
     return WrittenValue(
         InvestmentParameter.MAX_CAPACITY_INVESTMENT,
         row.technology_keys,

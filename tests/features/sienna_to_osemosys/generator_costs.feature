@@ -40,6 +40,18 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | R1     | GAS        | 30    |
     And the file "decisions.md" contains "VariableCost"
 
+  Scenario: a life of 0 reaches no OperationalLife row and is reported
+    The model file states CapitalRecoveryFactor as 1 less the discount rate to the power of
+    minus the life, over 1 less that rate to the power of minus the life. That is a division
+    by 0 where the life is 0, so GNU MathProg stops before it generates the model.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "lifetime_years" set to 0.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
+    And the log contains "state a life that the model file divides by and that is 0 or below"
+    And the file "decisions.md" contains "the model file divides by it for every key"
+
   Scenario: a plant that draws its fuel from a bus states the cost without the fuel
     A Sienna cost curve holds the price of the fuel, because Sienna prices no fuel of its
     own. A written model prices the fuel at the technology that supplies it, so the cost of

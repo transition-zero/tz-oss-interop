@@ -43,7 +43,10 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    DIVISOR_NOTE,
+    DIVISOR_WARNING,
     LARGEST_VALUE,
+    SMALLEST_DIVISOR,
     UNHELD_YEAR_NOTE,
     UNHELD_YEAR_WARNING,
     UNWRITABLE_NOTE,
@@ -51,6 +54,7 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     AbsentValue,
     WrittenValue,
     WrittenValues,
+    is_divisor_held,
     is_writable_number,
 )
 from interop.plugins.shared.sienna_osemosys_translations.years import is_year_held
@@ -116,8 +120,20 @@ def _build_unheld_year_note(value: WrittenValue) -> str:
     return UNHELD_YEAR_NOTE.format(parameter=value.parameter, year=value.year)
 
 
+def _is_divisor_unheld(value: WrittenValue) -> bool:
+    """The model file divides by a life, so a life of 0 stops GNU MathProg."""
+    return not is_divisor_held(value.parameter, value.value)
+
+
+def _build_divisor_note(value: WrittenValue) -> str:
+    return DIVISOR_NOTE.format(
+        parameter=value.parameter, value=value.value, smallest=SMALLEST_DIVISOR
+    )
+
+
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
     _ValueFault(_is_unwritable, _build_unwritable_note, UNWRITABLE_WARNING),
+    _ValueFault(_is_divisor_unheld, _build_divisor_note, DIVISOR_WARNING),
     _ValueFault(_is_year_unheld, _build_unheld_year_note, UNHELD_YEAR_WARNING),
 )
 

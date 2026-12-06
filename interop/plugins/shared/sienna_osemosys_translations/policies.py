@@ -56,6 +56,7 @@ from interop.plugins.shared.sienna_osemosys_translations.policy_specs import (
     PolicySpec,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    NO_UNIT,
     AbsentValue,
     StatedField,
     WrittenValue,
@@ -377,7 +378,7 @@ def _list_absent(policies: Sequence[PolicyRow]) -> Iterator[AbsentValue]:
         parameter = policy.spec.exogenous
         if parameter is not None:
             yield AbsentValue(
-                policy.build_source(StatedField(LIMITS_FIELD, None, "")),
+                policy.build_source(StatedField(LIMITS_FIELD, None, NO_UNIT)),
                 _EXOGENOUS_NOTE.format(parameter=_get_osemosys_name(parameter)),
             )
 

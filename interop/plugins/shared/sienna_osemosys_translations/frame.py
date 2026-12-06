@@ -56,6 +56,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.sienna_osemosys_translations.years import (
     LARGEST_YEAR,
+    SMALLEST_YEAR,
     RecordYear,
     list_sidecar_years,
 )
@@ -71,8 +72,8 @@ _SNAPSHOT_FIELD = "snapshot"
 _YEAR_FIELD = "year"
 _UNHELD_YEAR_NOTE = (
     "the year column of a canonical table is an Int64 and GNU MathProg reads the name of a "
-    "year as a double, so a year above {largest} reaches no row of its own, and the written "
-    "model holds no row of this year"
+    "year as a double, so a year outside {smallest} to {largest} reaches no row of its own, "
+    "and the written model holds no row of this year"
 )
 _UNHELD_YEAR_WARNING = (
     "%s: %d year(s) of the sidecar sit outside the range that a canonical table holds, so the "
@@ -148,7 +149,8 @@ def _report_unheld_years(unheld: list[RecordYear], recorder: ScopedRecorder) -> 
         return
     for stated in unheld:
         source = build_sienna_source(stated.kind, stated.name, _YEAR_FIELD, stated.year)
-        recorder.append(build_not_mapped([source], _UNHELD_YEAR_NOTE.format(largest=LARGEST_YEAR)))
+        note = _UNHELD_YEAR_NOTE.format(smallest=SMALLEST_YEAR, largest=LARGEST_YEAR)
+        recorder.append(build_not_mapped([source], note))
     names = [f"{stated.name} {stated.year}" for stated in unheld]
     log.warning(_UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 

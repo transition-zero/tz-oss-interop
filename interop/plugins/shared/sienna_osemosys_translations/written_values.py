@@ -13,6 +13,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from interop.plugins.shared.osemosys_sienna_constants import (
+    InvestmentParameter,
+)
 from interop.plugins.shared.sienna_osemosys_translations.constants import CAPACITY_TO_ACTIVITY
 from interop.ports.outbound.reporting import SourceField
 
@@ -35,6 +38,28 @@ UNWRITABLE_WARNING = (
     "holds no row for each: %s"
 )
 
+# The smallest value that the written model holds for a parameter that the model file divides
+# by. `CapitalRecoveryFactor` divides by `1 - (1 + DiscountRateIdv) ^ -OperationalLife`, which is
+# 0 where the life is 0, and GNU MathProg stops on that division.
+SMALLEST_DIVISOR = 0.0
+
+# Each parameter whose value the OSeMOSYS model file divides by for every key that it holds.
+# `OperationalLifeStorage` and `OperationalLifeTrade` stay out: the model file declares no
+# `CapitalRecoveryFactorStorage`, it divides by a storage life inside a conditional constraint
+# alone, and it declares no trade life at all.
+DIVISOR_PARAMETERS: frozenset[str] = frozenset({InvestmentParameter.LIFETIME})
+
+# What a report says against one value that the model file divides by and that is 0 or below.
+DIVISOR_NOTE = (
+    "the value of {parameter} comes to {value}, and the model file divides by it for every key, "
+    "so a value of {smallest:g} or below stops the model and the written model holds no row for "
+    "this key"
+)
+DIVISOR_WARNING = (
+    "%s: %d value(s) of the group state a life that the model file divides by and that is 0 or "
+    "below, so the written model holds no row for each: %s"
+)
+
 # What a report says against one value that no canonical table keys by its own year.
 UNHELD_YEAR_NOTE = (
     "the value of {parameter} holds in the year {year}, and the written model holds no row of "
@@ -51,11 +76,21 @@ def is_writable_number(number: float) -> bool:
     return math.isfinite(number) and abs(number) <= LARGEST_VALUE
 
 
+def is_divisor_held(parameter: str, number: float) -> bool:
+    """Whether the written model holds this value, which the model file can divide by."""
+    return parameter not in DIVISOR_PARAMETERS or number > SMALLEST_DIVISOR
+
+
+# The unit of a field that states no quantity, such as the name of a bus or a flag.
+NO_UNIT = ""
+
+
 class StatedField(NamedTuple):
     """The Sienna field behind one written value: its name, its value and its unit.
 
-    A field states a number in nearly every case, and the name of a bus where the value that
-    the field holds is that name.
+    A field states a number in nearly every case, and the name of a bus or a flag where the
+    value that the field holds is that name or that flag. A field that states no quantity
+    takes `NO_UNIT`.
     """
 
     attribute: str

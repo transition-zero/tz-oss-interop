@@ -12,8 +12,8 @@ default where a model states nothing. So a generator that costs nothing to run w
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, NamedTuple
 
 import polars as pl
 
@@ -59,7 +59,11 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_values import
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    DIVISOR_NOTE,
+    DIVISOR_PARAMETERS,
+    DIVISOR_WARNING,
     LARGEST_VALUE,
+    SMALLEST_DIVISOR,
     UNHELD_YEAR_NOTE,
     UNHELD_YEAR_WARNING,
     UNWRITABLE_NOTE,
@@ -101,7 +105,7 @@ def set_generator_value_tables(
         return
     values = build_generator_values(sources)
     _report_unheld_years(values.unheld, recorder)
-    written = _drop_unwritable(values.held, recorder)
+    written = _drop_unusable(values.held, recorder)
     for parameter in GENERATOR_VALUE_PARAMETERS:
         stated = _list_stated(written, parameter)
         append_parameter_rows(state, parameter, _list_rows(stated, parameter, years))
@@ -123,15 +127,12 @@ def _report_unheld_years(unheld: Sequence[dict[str, Any]], recorder: ScopedRecor
     log.warning(UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
-def _drop_unwritable(values: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
-    """Each value whose number the written model holds, with a report for each other value.
+class _ValueFault(NamedTuple):
+    """One reason that the written model holds no row of a value, and what a report says."""
 
-    A Sienna field can state a cost or a bound whose number no datafile holds, so the leg
-    leaves that one value out and keeps every other value of the technology.
-    """
-    writable = _express_is_writable().fill_null(False)  # noqa: FBT003
-    _report_unwritable(values.filter(~writable), recorder)
-    return values.filter(writable)
+    express_is_held: Callable[[], pl.Expr]
+    build_note: Callable[[dict[str, Any]], str]
+    warning: str
 
 
 def _express_is_writable() -> pl.Expr:
@@ -139,14 +140,14 @@ def _express_is_writable() -> pl.Expr:
     return pl.col(VALUE_COL).is_finite() & (pl.col(VALUE_COL).abs() <= LARGEST_VALUE)
 
 
-def _report_unwritable(unwritable: pl.DataFrame, recorder: ScopedRecorder) -> None:
-    """One `NOT_MAPPED` event for each value, and one warning for the lot."""
-    if unwritable.height == 0:
-        return
-    rows = list(unwritable.iter_rows(named=True))
-    for row in rows:
-        recorder.append(build_not_mapped([_build_source(row)], _build_unwritable_note(row)))
-    _warn_unwritable(rows)
+def _express_is_divisor_held() -> pl.Expr:
+    """Whether the value is one that the model file can divide by, which a life of 0 is not.
+
+    The parameter column is an `Enum` of the parameters that a generator states, so the
+    comparison reads the name of each one and not the category of the column.
+    """
+    divisors = sorted(str(parameter) for parameter in DIVISOR_PARAMETERS)
+    return ~pl.col(PARAMETER).cast(pl.Utf8).is_in(divisors) | (pl.col(VALUE_COL) > SMALLEST_DIVISOR)
 
 
 def _build_unwritable_note(row: dict[str, Any]) -> str:
@@ -155,10 +156,42 @@ def _build_unwritable_note(row: dict[str, Any]) -> str:
     )
 
 
-def _warn_unwritable(rows: Sequence[dict[str, Any]]) -> None:
-    """One warning naming a few of the values."""
+def _build_divisor_note(row: dict[str, Any]) -> str:
+    return DIVISOR_NOTE.format(
+        parameter=row[PARAMETER], value=row[VALUE_COL], smallest=SMALLEST_DIVISOR
+    )
+
+
+_VALUE_FAULTS: tuple[_ValueFault, ...] = (
+    _ValueFault(_express_is_writable, _build_unwritable_note, UNWRITABLE_WARNING),
+    _ValueFault(_express_is_divisor_held, _build_divisor_note, DIVISOR_WARNING),
+)
+
+
+def _drop_unusable(values: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+    """Each value that the written model holds a row of, with a report for each other value.
+
+    A Sienna field can state a cost or a bound whose number no datafile holds, and it can state
+    a life that the model file divides by. The leg leaves that one value out and keeps every
+    other value of the technology.
+    """
+    kept = values
+    for fault in _VALUE_FAULTS:
+        held = fault.express_is_held().fill_null(False)  # noqa: FBT003
+        _report_fault(kept.filter(~held), fault, recorder)
+        kept = kept.filter(held)
+    return kept
+
+
+def _report_fault(faulty: pl.DataFrame, fault: _ValueFault, recorder: ScopedRecorder) -> None:
+    """One `NOT_MAPPED` event for each value of one fault, and one warning for the lot."""
+    if faulty.height == 0:
+        return
+    rows = list(faulty.iter_rows(named=True))
+    for row in rows:
+        recorder.append(build_not_mapped([_build_source(row)], fault.build_note(row)))
     names = [f"{row[PARAMETER]} {_build_name(row, row[PARAMETER])}" for row in rows]
-    log.warning(UNWRITABLE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    log.warning(fault.warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _list_stated(values: pl.DataFrame, parameter: str) -> pl.DataFrame:

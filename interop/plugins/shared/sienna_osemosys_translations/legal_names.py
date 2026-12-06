@@ -65,6 +65,9 @@ _ILLEGAL_CHARACTERS = re.compile(r"[^A-Za-z0-9_]")
 _MATHPROG_NUMBER = re.compile(r"[0-9]+([eE][+-]?[0-9]+)?")
 # The longest name that GNU MathProg reads. A longer one stops `glpsol` with "symbol too long".
 MAX_NAME_LENGTH = 100
+# The name that the written model holds for a member whose Sienna name holds no character. A
+# blank field of a datafile states no member, so GNU MathProg stops on a missing item.
+_EMPTY_NAME = MEMBER_NAME_SEPARATOR
 # The sets whose members the OSeMOSYS model file counts, so each must stay a number.
 _SHARED_NUMBER_SETS = frozenset({SEASON, DAY_TYPE})
 # What marks a name that states a number with an exponent, such as `1e3`.
@@ -86,6 +89,10 @@ _CHARACTER_WARNING = (
 _LENGTH_WARNING = (
     "%s: %d member name(s) hold more than 100 characters, which GNU MathProg refuses, so each "
     "one loses its tail. Members: %s"
+)
+_EMPTY_WARNING = (
+    "%s: %d member name(s) hold no character, and a blank field of a datafile states no member, "
+    "so each one takes an underscore. Members: %s"
 )
 _RANGE_WARNING = (
     "%s: %d member name(s) state a number above the largest double, which GNU MathProg refuses, "
@@ -116,9 +123,10 @@ def normalise_member_name(name: str) -> str:
 
     Each character that a symbolic name cannot hold becomes an underscore, a name of more than
     `MAX_NAME_LENGTH` characters loses its tail, and a name that states a number above the
-    largest double takes an underscore before it.
+    largest double takes an underscore before it. A name that holds no character takes an
+    underscore of its own, because a datafile states no member in a blank field.
     """
-    legal = _ILLEGAL_CHARACTERS.sub(MEMBER_NAME_SEPARATOR, name)[:MAX_NAME_LENGTH]
+    legal = _ILLEGAL_CHARACTERS.sub(MEMBER_NAME_SEPARATOR, name)[:MAX_NAME_LENGTH] or _EMPTY_NAME
     if _is_unholdable_number(legal):
         return f"{MEMBER_NAME_SEPARATOR}{legal}"[:MAX_NAME_LENGTH]
     return legal
@@ -365,7 +373,13 @@ def _has_illegal_character(name: str) -> bool:
     return _ILLEGAL_CHARACTERS.search(name) is not None
 
 
+def _is_empty(name: str) -> bool:
+    """Whether the name holds no character, so no field of a datafile states the member."""
+    return not name
+
+
 _NAME_FAULTS: tuple[_NameFault, ...] = (
+    _NameFault(_is_empty, _EMPTY_WARNING),
     _NameFault(_is_long, _LENGTH_WARNING),
     _NameFault(_is_unholdable_number, _RANGE_WARNING),
     _NameFault(_has_illegal_character, _CHARACTER_WARNING),

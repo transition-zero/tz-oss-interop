@@ -117,6 +117,16 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "checks that sum against 0.9999 and 1.0001"
     And the log contains "the OSeMOSYS model file refuses that sum"
 
+  Scenario: a calendar that covers the year within the band of the model file gets no report
+    The model file checks the sum of the shares of a year against 0.9999 and 1.0001, so a
+    calendar that covers 8759.5 of the 8760 hours generates and solves.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 1 hours with weight 8759.5
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 1 rows
+    And the log does not contain "does not sum to 1"
+    And the file "decisions.md" does not contain "does not sum to 1"
+
   Scenario: a timeslice whose hour the series does not state is reported
     The demand and the capacity factor of a timeslice read the series at the hour that the
     timeslice covers. A record that names an hour outside the series reads nothing there, so
@@ -563,6 +573,21 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "the written model holds no whole number of it"
     And the log contains "state a season or a day type that is no whole number"
     And the file "decisions.md" does not contain "the rename pass gives both records the plainer of the two names"
+
+  Scenario: a season that holds no character takes an underscore
+    A blank field of a datafile states no member, so GNU MathProg stops on a missing item of
+    the data group. The leg gives such a member an underscore, which is a name that the model
+    can read, and the calendar then reports that the member is no number.
+    Given the system has a representative period "P" from "2030-01-01T00:00:00" of 1 hours with weight 8760
+    And the system has a representative_period extension record "P" with "season" set to ""
+    And the system has a representative_period extension record "P" with "day_type" set to "1"
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/SEASON.csv" has the rows:
+      | VALUE |
+      | _     |
+    And the log contains "member name(s) hold no character, and a blank field of a datafile states no member"
 
   Scenario: a daily time bracket of two dates covers one hour of one date
     A daily time bracket is a step inside one day, so the leg reads the step from two hours of
