@@ -70,7 +70,11 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_flows import 
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.series import build_short_series
-from interop.plugins.shared.sienna_osemosys_translations.written_values import LARGEST_VALUE
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    LARGEST_VALUE,
+    UNWRITABLE_NOTE,
+    UNWRITABLE_WARNING,
+)
 from interop.plugins.shared.translation_runner import SkipReport, filter_component
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import TranslationEvent
@@ -86,6 +90,9 @@ _NO_SHARE = 0.0
 
 # What one row of an activity ratio is keyed by, so the ports of one key sum.
 _FLOW_KEYS = (REGION, TECHNOLOGY, FUEL, OPERATING_MODE)
+# The suffix that the join gives the summed value of a key, beside the value of one port.
+_SUM_SUFFIX = "_sum"
+_SUMMED_VALUE = f"{VALUE_COL}{_SUM_SUFFIX}"
 _FLOW_PARAMETERS = (
     FlowParameter.INPUT_ACTIVITY_RATIO,
     FlowParameter.OUTPUT_ACTIVITY_RATIO,
@@ -259,8 +266,53 @@ def _set_activity_ratios(
 ) -> None:
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
-        append_parameter_rows(state, parameter, _list_flow_rows(_build_keyed_flows(stated), years))
-        _record_flows(stated, parameter, recorder)
+        keyed = _build_keyed_flows(stated)
+        written = keyed.filter(_express_is_writable_flow().fill_null(value=False))
+        append_parameter_rows(state, parameter, _list_flow_rows(written, years))
+        _record_flows(_report_unwritable_flows(stated, keyed, recorder), parameter, recorder)
+
+
+def _express_is_writable_flow() -> pl.Expr:
+    """Whether the written model holds the ratio of one key, which it must still multiply."""
+    return pl.col(VALUE_COL).is_finite() & (pl.col(VALUE_COL).abs() <= LARGEST_VALUE)
+
+
+def _report_unwritable_flows(
+    stated: pl.DataFrame, keyed: pl.DataFrame, recorder: ScopedRecorder
+) -> pl.DataFrame:
+    """The ports of each key that the written model holds, with a report for every other port.
+
+    Two ports of one key sum, so two ratios that each fit a double can come to one that does
+    not. The whole key then reaches no row, and each port of it takes a `NOT_MAPPED` that names
+    the sum, because no port of the key reaches the written model.
+    """
+    unwritable = keyed.filter(~_express_is_writable_flow().fill_null(value=False))
+    if unwritable.height == 0:
+        return stated
+    dropped = stated.join(unwritable, on=_FLOW_KEYS, how="inner", suffix=_SUM_SUFFIX)
+    for row in dropped.iter_rows(named=True):
+        recorder.append(_build_unwritable_flow_event(row))
+    names = [_build_flow_name(row) for row in unwritable.iter_rows(named=True)]
+    log.warning(UNWRITABLE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    return stated.join(unwritable.select(_FLOW_KEYS), on=_FLOW_KEYS, how="anti")
+
+
+def _build_unwritable_flow_event(row: dict[str, Any]) -> TranslationEvent:
+    """The event of one port of a key that the written model holds no row of.
+
+    A port that no Sienna field states is one whose ratio the leg fixed itself, so the event
+    names the row of the written model that the key reached no row of.
+    """
+    note = UNWRITABLE_NOTE.format(
+        parameter=row[PARAMETER], value=row[_SUMMED_VALUE], largest=LARGEST_VALUE
+    )
+    destination = build_osemosys_parameter(
+        str(row[PARAMETER]), _build_flow_name(row), row[_SUMMED_VALUE], UNIT_PER_UNIT
+    )
+    if row[SOURCE_ATTRIBUTE] is None:
+        return build_not_mapped([], note, destinations=[destination])
+    source = _build_source(row, row[SOURCE_ATTRIBUTE], row[VALUE_COL], UNIT_PER_UNIT)
+    return build_not_mapped([source], note, destinations=[destination])
 
 
 def _build_keyed_flows(stated: pl.DataFrame) -> pl.DataFrame:

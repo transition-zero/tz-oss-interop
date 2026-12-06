@@ -213,11 +213,14 @@ left out, and a `conversion` record that shares a name with a component of the s
 the shared name report. A record whose two buses balance in two regions is a trade route and
 names no technology, so its name is free, and a `generator` record that states no `bus` holds
 the fields of a Sienna generator and names no technology of its own.
-The rule reads the technology that each component group wrote, and not the staged table of
-records, so a record that a rule of its own group leaves out holds no name. A `generator` record
-of no capacity that a model cannot build reaches no technology, so a storage keeps its
-`<storage>_charge` under that name. A Sienna component keeps its name whatever a later rule
-does, because the rule reads the staged table of the components.
+The rule reads the technology that the generator group wrote, and not the staged table of
+generators, so a generator or a `generator` record that a rule of that group leaves out holds no
+name. A record of no capacity that a model cannot build, and a generator of a base power that
+the written model cannot hold, each reach no technology, so a storage keeps its
+`<storage>_charge` under that name. The report of the shared member names reads the same list,
+so it names a clash only where the written model holds one. The rule reads the staged table of
+the lines and the links, which the leg writes after the storages, so a line that a later rule
+leaves out still holds its name.
 
 ### The configuration names every parameter of the asked set
 
@@ -609,9 +612,17 @@ named `<record name>/<hour of the record>`, counting the hours from 1.
 | `Conversionlh` (`timeslice_in_daily_time_bracket`) | 1 for each timeslice and the hour of its record | The hour of the record |
 
 A record that states fewer than one hour, or a weight of zero or less, is left out as
-`NOT_MAPPED`, and one warning names three records. Two records of one season and one day type
-that disagree on `days_in_day_type` keep the value of the first, and `decisions.md` records the
-other as `NOT_MAPPED`.
+`NOT_MAPPED`, and one warning names three records. A weight above 0 whose share of the year is 0
+in a double goes out under the same rule: `EQ_SpecifiedDemand` divides an annual demand by
+`YearSplit`, so a share of 0 stops the model wherever a fuel states a demand. Two records of one
+season and one day type that disagree on `days_in_day_type` keep the value of the first, and
+`decisions.md` records the other as `NOT_MAPPED`.
+
+The leg reads the season and the day type of a record under the name that the written model
+holds, and not under the name that the record states. So the two records that merge under the
+rule above share one `DaysInDayType` row and one slot of the storage equations. The second of
+them reaches the report of the disagreeing counts, and a record that states no count of its own
+reaches no report where the record that it merges with states one.
 
 A season, a day type or a daily time bracket that no record states gives no row, so the written
 model declares no file and no set for it.
@@ -750,21 +761,38 @@ datafile holds at all. So the writer of the values drops each value above that l
 `NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
 Every other value of the same component still reaches the written model.
 
-**A life of 0 reaches no row of the written model.** The model file states
+**A life that no component holds reaches no row of the written model.** The model file states
 `CapitalRecoveryFactor` as 1 less the discount rate to the power of minus 1, over 1 less that
-rate to the power of minus the life. That is a division by 0 where the life is 0. The statement
-is a `param :=` of every region and every technology, so glpsol evaluates it for each pair and
-one such life stops the model before it generates. So the writer of the values drops each row of
-`OperationalLife` whose value is 0 or below. It records a `NOT_MAPPED` against the Sienna field
-behind the value, and it writes one warning that names a few. The technology keeps every other
-value that it states, and the written model reads the default of 1 year that the canonical
-schema states.
+rate to the power of minus the life. The statement is a `param :=` of every region and every
+technology, so glpsol evaluates it for each pair and one fault stops the model before it
+generates. Two rules of the writer of the values drop a row of `OperationalLife`.
+
+- A life of 0 or below is no life of a component, so the row goes out and the report names the
+  life. The divisor is 0 at a life of 0, and it is a number other than 0 at a life below 0, so
+  the report of a life below 0 names no division.
+- A life above 0 that a double cannot tell from 0 gives a divisor of 0 too, because the power
+  of the model file rounds to 1. The leg writes no `DiscountRate` row, so the written model
+  states the one default of the canonical schema and the leg reads that rate to find the
+  divisor. At the default of 0.05 a life of 1e-15 reaches this rule.
+
+Each drop records a `NOT_MAPPED` against the Sienna field behind the value, and each rule
+writes one warning that names a few. The technology keeps every other value that it states, and
+the written model reads the default of 1 year that the canonical schema states.
 
 `OperationalLifeStorage` and `OperationalLifeTrade` take no such rule. The model file declares
 no `CapitalRecoveryFactorStorage`, and it divides by a storage life inside `SI7` and `SI8`
 alone, which hold for one depreciation method and one window of years. The canonical default of
 `OperationalLifeStorage` is 0, so a drop would write the same number that it rejects. The model
 file declares no trade life at all.
+
+**The ratio of one key reaches no row where the written model cannot hold its sum.** An
+activity ratio states how much of one fuel one unit of the activity of a mode moves, and two
+ports of one technology can name one fuel of one region, so the values of the two ports sum.
+Each port can state a ratio that a double holds while the sum states one that the written model
+cannot multiply. So the writer reads the sum of the key and not the value of the port. Where the
+sum reaches no row, each port of the key takes a `NOT_MAPPED` that names the sum, because no
+port of that key reaches the written model. A port whose ratio the leg fixed itself states no
+Sienna field, so its event names the row of the written model alone.
 
 **A year that the written model holds no row of reaches no row of it.** A canonical table keys
 its years in an `Int64` column, and GNU MathProg reads the name of a year as a double. So a year

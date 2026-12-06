@@ -11,8 +11,10 @@ import math
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from typing import NamedTuple
 
+from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.osemosys_sienna_constants import (
     InvestmentParameter,
 )
@@ -38,26 +40,37 @@ UNWRITABLE_WARNING = (
     "holds no row for each: %s"
 )
 
-# The smallest value that the written model holds for a parameter that the model file divides
-# by. `CapitalRecoveryFactor` divides by `1 - (1 + DiscountRateIdv) ^ -OperationalLife`, which is
-# 0 where the life is 0, and GNU MathProg stops on that division.
-SMALLEST_DIVISOR = 0.0
+# The smallest life that the written model holds. The model file states
+# `CapitalRecoveryFactor` as a `param :=` of every region and every technology, and it divides
+# by `1 - (1 + DiscountRateIdv) ^ -OperationalLife`, so a life that makes that divisor 0 stops
+# GNU MathProg before it generates the model.
+SMALLEST_LIFE = 0.0
 
-# Each parameter whose value the OSeMOSYS model file divides by for every key that it holds.
+# Each parameter that states the life of a component, which the model file divides by.
 # `OperationalLifeStorage` and `OperationalLifeTrade` stay out: the model file declares no
 # `CapitalRecoveryFactorStorage`, it divides by a storage life inside a conditional constraint
 # alone, and it declares no trade life at all.
 DIVISOR_PARAMETERS: frozenset[str] = frozenset({InvestmentParameter.LIFETIME})
 
-# What a report says against one value that the model file divides by and that is 0 or below.
-DIVISOR_NOTE = (
-    "the value of {parameter} comes to {value}, and the model file divides by it for every key, "
-    "so a value of {smallest:g} or below stops the model and the written model holds no row for "
-    "this key"
+# What a report says against one value of a life that no component holds.
+NO_LIFE_NOTE = (
+    "the value of {parameter} comes to {value}, and a life of {smallest:g} or below is no life "
+    "of a component, so the written model holds no row for this key"
 )
-DIVISOR_WARNING = (
-    "%s: %d value(s) of the group state a life that the model file divides by and that is 0 or "
-    "below, so the written model holds no row for each: %s"
+NO_LIFE_WARNING = (
+    "%s: %d value(s) of the group state a life of 0 or below, which is no life of a component, "
+    "so the written model holds no row for each: %s"
+)
+
+# What a report says against one life so small that the divisor of the model file rounds to 0.
+ZERO_DIVISOR_NOTE = (
+    "the value of {parameter} comes to {value}, and the model file divides by 1 less the "
+    "discount rate of {rate:g} to the power of minus that life, which a double rounds to 1, so "
+    "the written model holds no row for this key"
+)
+ZERO_DIVISOR_WARNING = (
+    "%s: %d value(s) of the group state a life so small that the divisor of the model file "
+    "rounds to 0, so the written model holds no row for each: %s"
 )
 
 # What a report says against one value that no canonical table keys by its own year.
@@ -76,9 +89,46 @@ def is_writable_number(number: float) -> bool:
     return math.isfinite(number) and abs(number) <= LARGEST_VALUE
 
 
+def is_life_held(parameter: str, number: float) -> bool:
+    """Whether the written model holds this life, which a component of a model can hold."""
+    return parameter not in DIVISOR_PARAMETERS or number > SMALLEST_LIFE
+
+
 def is_divisor_held(parameter: str, number: float) -> bool:
-    """Whether the written model holds this value, which the model file can divide by."""
-    return parameter not in DIVISOR_PARAMETERS or number > SMALLEST_DIVISOR
+    """Whether the divisor of the model file holds a number other than 0 at this life.
+
+    The leg writes no `DiscountRate` row, so the written model states the default of the
+    canonical schema and that one rate fixes the divisor of every technology.
+    """
+    if parameter not in DIVISOR_PARAMETERS:
+        return True
+    return build_life_divisor(number) != NO_DIVISOR
+
+
+def build_life_divisor(life: float) -> float:
+    """What `CapitalRecoveryFactor` divides by at the discount rate of the written model."""
+    return float(1.0 - (1.0 + read_written_discount_rate()) ** (-life))
+
+
+# The divisor that stops GNU MathProg where `CapitalRecoveryFactor` comes to it.
+NO_DIVISOR = 0.0
+_NO_RATE_MESSAGE = (
+    f"the canonical schema states no default for {InvestmentParameter.DISCOUNT_RATE}, and the "
+    "written model takes its discount rate from that default"
+)
+
+
+@cache
+def read_written_discount_rate() -> float:
+    """The discount rate that the written model states, which is the canonical default.
+
+    The leg writes no `DiscountRate` row, so that one default is the rate of every region of
+    the written model.
+    """
+    rate = load_canonical_schema().parameters[InvestmentParameter.DISCOUNT_RATE].default
+    if rate is None:
+        raise ValueError(_NO_RATE_MESSAGE)
+    return float(rate)
 
 
 # The unit of a field that states no quantity, such as the name of a bus or a flag.

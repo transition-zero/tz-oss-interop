@@ -107,7 +107,6 @@ class GeneratorSources:
     series: pl.LazyFrame
     records: ExtensionLookup[GeneratorExtension]
     buses: Mapping[str, BusMembers]
-    record_technologies: frozenset[str] = frozenset()
 
     @property
     def technologies(self) -> frozenset[str]:
@@ -130,8 +129,7 @@ def build_generator_sources(
     _report_bent_curves(state, table, recorder)
     _report_unpriced_curves(state, table, recorder)
     placed = build_bus_members_by_name(members)
-    named = frozenset(relayed[TECHNOLOGY].to_list())
-    return GeneratorSources(table, _build_series(state, table), records, placed, named)
+    return GeneratorSources(table, _build_series(state, table), records, placed)
 
 
 _QUADRATIC_ATTRIBUTE = (

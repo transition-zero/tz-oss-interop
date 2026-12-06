@@ -176,6 +176,21 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
       | PHS_charge |
     And the log contains "1 storage(s) take a technology name that another component of the system holds"
 
+  Scenario: a storage keeps a name that a dropped Sienna generator holds
+    A Sienna generator of a base power that the written model cannot hold reaches no technology
+    of it, so the name of that generator is a name that nothing holds. The report of the shared
+    names reads the same list, so it names no clash.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the system contains a ThermalStandard "PHS_charge" on bus "R1/electricity" with base_power 1e308 rating 1 active_power_min 0 active_power_max 1 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/STORAGE.csv" has the rows:
+      | VALUE |
+      | PHS   |
+    And the log contains "generators state a base power above"
+    And the log does not contain "1 storage(s) take a technology name that another component of the system holds"
+    And the log does not contain "reached by more than one Sienna component"
+
   Scenario: a storage keeps a name that a dropped generator record holds
     A `generator` record of no capacity that a model cannot build reaches no technology of the
     written model, so the name of that record is a name that nothing holds.

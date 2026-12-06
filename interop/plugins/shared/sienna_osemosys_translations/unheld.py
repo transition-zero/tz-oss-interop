@@ -47,6 +47,9 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_not_mapped,
     build_sienna_source,
 )
+from interop.plugins.shared.sienna_osemosys_translations.generator_columns import (
+    SOURCE_COMPONENT,
+)
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.storage_members import (
     build_charge_technology,
@@ -151,7 +154,6 @@ _NAMED_SETS: tuple[_NamedSet, ...] = (
     _NamedSet(
         TECHNOLOGY,
         (
-            SiennaTable.GENERATORS,
             SiennaTable.LINES,
             SiennaTable.LINKS,
             SiennaTable.STORAGE,
@@ -174,11 +176,11 @@ def _report_shared_names(
     two different sets collide in nothing, so a load and a generator of one name are no clash.
     """
     taken = build_taken_technology_names(state, recorder, generators)
-    records = _build_record_technologies(state, recorder, generators)
+    written = _build_written_technologies(state, recorder, generators)
     shared = [
         (named.kind, name, held)
         for named in _NAMED_SETS
-        for name, held in sorted(_build_components_by_name(state, named, taken, records).items())
+        for name, held in sorted(_build_components_by_name(state, named, taken, written).items())
         if held.components > 1
     ]
     for set_name, name, held in shared:
@@ -211,16 +213,16 @@ def _build_components_by_name(
     state: State,
     named: _NamedSet,
     taken: frozenset[str],
-    records: Mapping[str, tuple[str, ...]],
+    written: Mapping[str, tuple[str, ...]],
 ) -> dict[str, _HeldMember]:
     """The components behind each member that the tables of `named` reach, by its name.
 
     The count is of components and not of types, because two components of one type and one
-    name reach one member too. A `conversion` record and a `generator` record of the sidecar
-    each name a technology that no staged table holds, so each counts as a component of that
-    member.
+    name reach one member too. A generator reaches the `TECHNOLOGY` set through the table that
+    the generator group wrote, and not through the staged table, so a generator that a rule of
+    that group left out counts for nothing and the name that it held is free.
     """
-    held: dict[str, _HeldMember] = _build_record_members(named, records)
+    held: dict[str, _HeldMember] = _build_written_members(named, written)
     for table_key in named.tables:
         for row in _list_rows(state, table_key, SIENNA_NAME_COLUMN):
             name = row.get(SIENNA_NAME_COLUMN)
@@ -232,26 +234,29 @@ def _build_components_by_name(
     return held
 
 
-def _build_record_members(
-    named: _NamedSet, records: Mapping[str, tuple[str, ...]]
+def _build_written_members(
+    named: _NamedSet, written: Mapping[str, tuple[str, ...]]
 ) -> dict[str, _HeldMember]:
-    """Each technology that a record of the sidecar names, by its name."""
+    """Each technology that a component group wrote, by its name."""
     if named.kind != TECHNOLOGY:
         return {}
-    return {name: _HeldMember(len(kinds), kinds) for name, kinds in sorted(records.items())}
+    return {name: _HeldMember(len(kinds), kinds) for name, kinds in sorted(written.items())}
 
 
-def _build_record_technologies(
+def _build_written_technologies(
     state: State, recorder: ScopedRecorder, generators: GeneratorSources
 ) -> dict[str, tuple[str, ...]]:
-    """The kind of each sidecar record that names a technology of the written model, by name.
+    """What each technology of the written model came from, by name, as a list of one or more.
 
-    A record that reached no technology names none, so the generator group states which of its
-    records did.
+    The generator table holds one row for each technology that the group wrote, of a Sienna
+    component or of a `generator` record, and it names which in its source column. A component
+    or a record that reached no technology holds no row of it, so it counts for nothing here
+    and the name that it held is free for an invented name.
     """
-    kinds: dict[str, tuple[str, ...]] = {
-        name: (ExtensionKind.GENERATOR.value,) for name in generators.record_technologies
-    }
+    kinds: dict[str, tuple[str, ...]] = {}
+    for row in generators.table.iter_rows(named=True):
+        name = str(row[TECHNOLOGY])
+        kinds[name] = (*kinds.get(name, ()), str(row[SOURCE_COMPONENT]))
     conversions = build_conversion_technologies(state, read_conversion_records(state, recorder))
     for name in sorted(conversions):
         kinds[name] = (*kinds.get(name, ()), ExtensionKind.CONVERSION.value)

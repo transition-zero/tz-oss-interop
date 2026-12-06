@@ -43,19 +43,23 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    DIVISOR_NOTE,
-    DIVISOR_WARNING,
     LARGEST_VALUE,
-    SMALLEST_DIVISOR,
+    NO_LIFE_NOTE,
+    NO_LIFE_WARNING,
+    SMALLEST_LIFE,
     UNHELD_YEAR_NOTE,
     UNHELD_YEAR_WARNING,
     UNWRITABLE_NOTE,
     UNWRITABLE_WARNING,
+    ZERO_DIVISOR_NOTE,
+    ZERO_DIVISOR_WARNING,
     AbsentValue,
     WrittenValue,
     WrittenValues,
     is_divisor_held,
+    is_life_held,
     is_writable_number,
+    read_written_discount_rate,
 )
 from interop.plugins.shared.sienna_osemosys_translations.years import is_year_held
 from interop.plugins.shared.warning_text import name_a_few
@@ -120,20 +124,30 @@ def _build_unheld_year_note(value: WrittenValue) -> str:
     return UNHELD_YEAR_NOTE.format(parameter=value.parameter, year=value.year)
 
 
+def _is_life_unheld(value: WrittenValue) -> bool:
+    """A life of 0 or below is no life of a component of a model."""
+    return not is_life_held(value.parameter, value.value)
+
+
+def _build_no_life_note(value: WrittenValue) -> str:
+    return NO_LIFE_NOTE.format(parameter=value.parameter, value=value.value, smallest=SMALLEST_LIFE)
+
+
 def _is_divisor_unheld(value: WrittenValue) -> bool:
-    """The model file divides by a life, so a life of 0 stops GNU MathProg."""
+    """A life so small that the divisor of the model file rounds to 0 stops GNU MathProg."""
     return not is_divisor_held(value.parameter, value.value)
 
 
-def _build_divisor_note(value: WrittenValue) -> str:
-    return DIVISOR_NOTE.format(
-        parameter=value.parameter, value=value.value, smallest=SMALLEST_DIVISOR
+def _build_zero_divisor_note(value: WrittenValue) -> str:
+    return ZERO_DIVISOR_NOTE.format(
+        parameter=value.parameter, value=value.value, rate=read_written_discount_rate()
     )
 
 
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
     _ValueFault(_is_unwritable, _build_unwritable_note, UNWRITABLE_WARNING),
-    _ValueFault(_is_divisor_unheld, _build_divisor_note, DIVISOR_WARNING),
+    _ValueFault(_is_life_unheld, _build_no_life_note, NO_LIFE_WARNING),
+    _ValueFault(_is_divisor_unheld, _build_zero_divisor_note, ZERO_DIVISOR_WARNING),
     _ValueFault(_is_year_unheld, _build_unheld_year_note, UNHELD_YEAR_WARNING),
 )
 

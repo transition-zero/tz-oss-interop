@@ -42,15 +42,37 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
 
   Scenario: a life of 0 reaches no OperationalLife row and is reported
     The model file states CapitalRecoveryFactor as 1 less the discount rate to the power of
-    minus the life, over 1 less that rate to the power of minus the life. That is a division
-    by 0 where the life is 0, so GNU MathProg stops before it generates the model.
+    minus 1, over 1 less that rate to the power of minus the life. That is a division by 0
+    where the life is 0, so GNU MathProg stops before it generates the model.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the ThermalStandard "GAS" has ext "lifetime_years" set to 0.0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
-    And the log contains "state a life that the model file divides by and that is 0 or below"
-    And the file "decisions.md" contains "the model file divides by it for every key"
+    And the log contains "state a life of 0 or below, which is no life of a component"
+    And the file "decisions.md" contains "a life of 0 or below is no life of a component"
+
+  Scenario: a life below 0 reaches no OperationalLife row and is reported as no life
+    The divisor of CapitalRecoveryFactor is not 0 at a life below 0, so the report names the
+    life itself and not a division.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "lifetime_years" set to -5.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
+    And the file "decisions.md" contains "a life of 0 or below is no life of a component"
+    And the file "decisions.md" does not contain "which a double rounds to 1"
+
+  Scenario: a life that a double cannot tell from 0 reaches no OperationalLife row
+    The model file raises 1 plus the discount rate to the power of minus the life. A double
+    rounds that power to 1 for a life of 1e-15, so the divisor is 0 although the life is not.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "lifetime_years" set to 1e-15
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
+    And the log contains "state a life so small that the divisor of the model file rounds to 0"
+    And the file "decisions.md" contains "the discount rate of 0.05 to the power of minus that life, which a double rounds to 1"
 
   Scenario: a plant that draws its fuel from a bus states the cost without the fuel
     A Sienna cost curve holds the price of the fuel, because Sienna prices no fuel of its

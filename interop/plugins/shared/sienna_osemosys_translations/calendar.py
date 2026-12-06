@@ -47,6 +47,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_sienna_source,
 )
 from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
+    build_read_name,
     is_mathprog_number,
     normalise_member_name,
 )
@@ -66,6 +67,10 @@ _UNUSABLE_REASON = (
 )
 _UNUSABLE_WEIGHT_REASON = (
     "states a weight of {weight}, which is no share of a year above 0, so the leg leaves it out"
+)
+_SMALL_WEIGHT_REASON = (
+    "states a weight of {weight}, and that weight over the {year:g} hours of a year is 0 in a "
+    "double, which the model file divides a demand by, so the leg leaves the record out"
 )
 _UNREACHABLE_REASON = (
     "states the first hour of {hours} hour(s) at {timestamp}, and the last of them is no "
@@ -592,16 +597,43 @@ def _list_repeated_timeslices(calendar: Calendar) -> list[Timeslice]:
 
     A timeslice that sits in no slot shares none, so it reaches no report here.
     """
-    held: set[tuple[str | None, str | None, str | None]] = set()
+    held: set[_Slot] = set()
     repeated = []
     for timeslice in calendar.timeslices:
         if not timeslice.is_slotted:
             continue
-        slot = (timeslice.season, timeslice.day_type, timeslice.bracket)
+        slot = build_slot(timeslice.season, timeslice.day_type, timeslice.bracket)
         if slot in held:
             repeated.append(timeslice)
         held.add(slot)
     return repeated
+
+
+_Slot = tuple[str | None, str | None, str | None]
+
+
+def build_slot(season: str | None, day_type: str | None, bracket: str | None) -> _Slot:
+    """The slot of one timeslice, under the names that the written model holds.
+
+    Two season records that state one number reach one member of the `SEASON` set, so two
+    timeslices that those records keep apart sit in one slot of a storage equation. A member
+    of the `DAILYTIMEBRACKET` set keeps its own name, because that set merges no number.
+    """
+    return (
+        build_merged_member_name(season),
+        build_merged_member_name(day_type),
+        _build_kept_member_name(bracket),
+    )
+
+
+def build_merged_member_name(member: str | None) -> str | None:
+    """The name under which a member of the `SEASON` or the `DAYTYPE` set reaches the model."""
+    return None if member is None else build_read_name(normalise_member_name(member))
+
+
+def _build_kept_member_name(member: str | None) -> str | None:
+    """The name under which a member of every other set reaches the model."""
+    return None if member is None else normalise_member_name(member)
 
 
 def _build_member_source(member: _Member) -> SourceField:
@@ -680,6 +712,12 @@ def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
         return _RecordFault(
             WEIGHT_FIELD, record.weight, _UNUSABLE_WEIGHT_REASON.format(weight=record.weight)
         )
+    if not _is_share_held(record.weight):
+        return _RecordFault(
+            WEIGHT_FIELD,
+            record.weight,
+            _SMALL_WEIGHT_REASON.format(weight=record.weight, year=HOURS_PER_YEAR),
+        )
     if record.first_timestamp.tzinfo is not None:
         return _RecordFault(
             _TIMESTAMP_FIELD,
@@ -695,6 +733,19 @@ def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
             ),
         )
     return None
+
+
+def _is_share_held(weight: float) -> bool:
+    """Whether the share of the year that this weight gives is a number above 0.
+
+    `EQ_SpecifiedDemand` divides an annual demand by `YearSplit`, so a share of 0 stops GNU
+    MathProg wherever a fuel of the model states a demand.
+    """
+    return weight / HOURS_PER_YEAR > NO_YEAR_SPLIT
+
+
+# The share of the year that stops the model file, which divides a demand by it.
+NO_YEAR_SPLIT = 0.0
 
 
 def _is_span_reachable(record: RepresentativePeriodExtension) -> bool:
@@ -740,13 +791,13 @@ def _list_period_timeslices(record: RepresentativePeriodExtension) -> list[Times
 def _build_day_type_days(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> tuple[DayTypeDays, ...]:
-    kept: dict[tuple[str, str], DayTypeDays] = {}
+    kept: dict[_DayTypeKey, DayTypeDays] = {}
     disagreeing = []
     for record in records:
         found = _find_record_days(record)
         if found is None:
             continue
-        held = kept.setdefault((found.season, found.day_type), found)
+        held = kept.setdefault(_build_day_type_key(found.season, found.day_type), found)
         if held.days != found.days:
             _record_disagreeing_days(record, held.days, recorder)
             disagreeing.append(record.name)
@@ -765,7 +816,7 @@ def _build_day_type_days(
 
 def _report_unusable_days(
     records: list[RepresentativePeriodExtension],
-    kept: Mapping[tuple[str, str], DayTypeDays],
+    kept: Mapping[_DayTypeKey, DayTypeDays],
     recorder: ScopedRecorder,
 ) -> None:
     """Say so where a record states a day count that the leg cannot write.
@@ -782,7 +833,7 @@ def _report_unusable_days(
 
 def _report_absent_days(
     records: list[RepresentativePeriodExtension],
-    kept: Mapping[tuple[str, str], DayTypeDays],
+    kept: Mapping[_DayTypeKey, DayTypeDays],
     recorder: ScopedRecorder,
 ) -> None:
     """Say so where a record of one of several day types states no day count.
@@ -816,6 +867,18 @@ def _report_slotless_days(
     _warn_about_days(faulted, _SLOTLESS_DAYS_WARNING)
 
 
+_DayTypeKey = tuple[str | None, str | None]
+
+
+def _build_day_type_key(season: str | None, day_type: str | None) -> _DayTypeKey:
+    """What one `DaysInDayType` row is keyed by, under the names that the model holds.
+
+    Two records that state one season number reach one row, so the leg keeps the count of the
+    first of them and reports the second.
+    """
+    return build_merged_member_name(season), build_merged_member_name(day_type)
+
+
 def _is_day_count_slotless(record: RepresentativePeriodExtension) -> bool:
     """Whether the record states a count of days that keys no season and day type."""
     if record.days_in_day_type is None:
@@ -824,12 +887,12 @@ def _is_day_count_slotless(record: RepresentativePeriodExtension) -> bool:
 
 
 def _is_day_count_absent(
-    record: RepresentativePeriodExtension, kept: Mapping[tuple[str, str], DayTypeDays]
+    record: RepresentativePeriodExtension, kept: Mapping[_DayTypeKey, DayTypeDays]
 ) -> bool:
     """Whether the record states a season and a day type and no count of days for them."""
     if record.season is None or record.day_type is None:
         return False
-    if (record.season, record.day_type) in kept:
+    if _build_day_type_key(record.season, record.day_type) in kept:
         return False
     return record.days_in_day_type is None
 
@@ -843,7 +906,7 @@ def _warn_about_days(faulted: Sequence[RepresentativePeriodExtension], warning: 
 
 
 def _is_day_count_unusable(
-    record: RepresentativePeriodExtension, kept: Mapping[tuple[str, str], DayTypeDays]
+    record: RepresentativePeriodExtension, kept: Mapping[_DayTypeKey, DayTypeDays]
 ) -> bool:
     """Whether the record states a day count that the leg cannot write.
 
@@ -855,7 +918,7 @@ def _is_day_count_unusable(
     days = record.days_in_day_type
     if record.season is None or record.day_type is None or days is None:
         return False
-    if (record.season, record.day_type) in kept:
+    if _build_day_type_key(record.season, record.day_type) in kept:
         return False
     return not math.isfinite(days) or days <= 0
 

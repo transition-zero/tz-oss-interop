@@ -59,15 +59,19 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_values import
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    DIVISOR_NOTE,
     DIVISOR_PARAMETERS,
-    DIVISOR_WARNING,
     LARGEST_VALUE,
-    SMALLEST_DIVISOR,
+    NO_DIVISOR,
+    NO_LIFE_NOTE,
+    NO_LIFE_WARNING,
+    SMALLEST_LIFE,
     UNHELD_YEAR_NOTE,
     UNHELD_YEAR_WARNING,
     UNWRITABLE_NOTE,
     UNWRITABLE_WARNING,
+    ZERO_DIVISOR_NOTE,
+    ZERO_DIVISOR_WARNING,
+    read_written_discount_rate,
 )
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
@@ -140,14 +144,21 @@ def _express_is_writable() -> pl.Expr:
     return pl.col(VALUE_COL).is_finite() & (pl.col(VALUE_COL).abs() <= LARGEST_VALUE)
 
 
-def _express_is_divisor_held() -> pl.Expr:
-    """Whether the value is one that the model file can divide by, which a life of 0 is not.
+def _express_is_life_held() -> pl.Expr:
+    """Whether the value is a life that a component of a model can hold."""
+    return _express_is_other_parameter() | (pl.col(VALUE_COL) > SMALLEST_LIFE)
 
-    The parameter column is an `Enum` of the parameters that a generator states, so the
-    comparison reads the name of each one and not the category of the column.
-    """
-    divisors = sorted(str(parameter) for parameter in DIVISOR_PARAMETERS)
-    return ~pl.col(PARAMETER).cast(pl.Utf8).is_in(divisors) | (pl.col(VALUE_COL) > SMALLEST_DIVISOR)
+
+def _express_is_divisor_held() -> pl.Expr:
+    """Whether the divisor of the model file holds a number other than 0 at this life."""
+    rate = pl.lit(1.0 + read_written_discount_rate())
+    divisor = 1.0 - rate.pow(-pl.col(VALUE_COL))
+    return _express_is_other_parameter() | (divisor != NO_DIVISOR)
+
+
+def _express_is_other_parameter() -> pl.Expr:
+    """Whether the row states a parameter that holds no life, which no life rule applies to."""
+    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in DIVISOR_PARAMETERS))
 
 
 def _build_unwritable_note(row: dict[str, Any]) -> str:
@@ -156,15 +167,22 @@ def _build_unwritable_note(row: dict[str, Any]) -> str:
     )
 
 
-def _build_divisor_note(row: dict[str, Any]) -> str:
-    return DIVISOR_NOTE.format(
-        parameter=row[PARAMETER], value=row[VALUE_COL], smallest=SMALLEST_DIVISOR
+def _build_no_life_note(row: dict[str, Any]) -> str:
+    return NO_LIFE_NOTE.format(
+        parameter=row[PARAMETER], value=row[VALUE_COL], smallest=SMALLEST_LIFE
+    )
+
+
+def _build_zero_divisor_note(row: dict[str, Any]) -> str:
+    return ZERO_DIVISOR_NOTE.format(
+        parameter=row[PARAMETER], value=row[VALUE_COL], rate=read_written_discount_rate()
     )
 
 
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
     _ValueFault(_express_is_writable, _build_unwritable_note, UNWRITABLE_WARNING),
-    _ValueFault(_express_is_divisor_held, _build_divisor_note, DIVISOR_WARNING),
+    _ValueFault(_express_is_life_held, _build_no_life_note, NO_LIFE_WARNING),
+    _ValueFault(_express_is_divisor_held, _build_zero_divisor_note, ZERO_DIVISOR_WARNING),
 )
 
 

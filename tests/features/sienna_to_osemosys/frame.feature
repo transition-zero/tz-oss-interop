@@ -148,6 +148,18 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "which is no share of a year above 0"
     And the log contains "no span of the year that the leg can read"
 
+  Scenario: a representative period whose share of the year rounds to 0 is left out
+    EQ_SpecifiedDemand divides the annual demand of a fuel by the YearSplit of each timeslice,
+    so a share of 0 stops GNU MathProg wherever a fuel states a demand. A weight of 5e-324 is
+    above 0 and gives a share of 0, because a double holds no smaller number.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight 5e-324
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
+    And the file "decisions.md" contains "`sienna.representative_period.S1/D1.weight` = 5e-324"
+    And the file "decisions.md" contains "that weight over the 8760 hours of a year is 0 in a double"
+    And the log contains "no span of the year that the leg can read"
+
   Scenario: a representative period whose last hour no calendar can hold is left out
     A span of 2 hours from the last hour of the last year that a timestamp can state has no
     second hour. A model's data never stops a translation, so the record goes out with a
@@ -534,8 +546,9 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
       | SEASON | DAYTYPE | YEAR | VALUE |
       | 1      | 1       | 2030 | 7     |
-    And the log contains "value(s) repeat a key that another component of the system already wrote"
-    And the file "decisions.md" contains "already wrote 7.0 at this key of days_in_day_type"
+    And the log contains "state a day count that another record of their season and day type already states"
+    And the file "decisions.md" contains "`sienna.representative_period.B.days_in_day_type` = 3"
+    And the log contains "state a season, a day type and a daily time bracket that another record already states"
 
   Scenario: a season that states an exponent is the number that GNU MathProg reads
     GNU MathProg reads a name of digits as a number, with an exponent or without one. So the
