@@ -64,16 +64,16 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
     And the file "decisions.md" does not contain "falls below the step of a double"
 
   Scenario: a life that a double cannot tell from 0 reaches no OperationalLife row
-    The model file raises 1 plus the discount rate to the power of minus the life. A double
-    states that power. The divisor falls below the step of a double at 1 for a life of 1e-15,
-    so a double cannot state it although the life is above 0.
+    The model file raises 1 plus the discount rate to the power of minus the life. The
+    divisor falls below the step of a double at 1 for a life of 1e-15, so a double states it
+    as 0 although the life is above 0.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the ThermalStandard "GAS" has ext "lifetime_years" set to 1e-15
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
-    And the log contains "state a life so small that a double cannot state the divisor of the model file"
-    And the file "decisions.md" contains "A double cannot state that term for a life below"
+    And the log contains "state a life so small that the divisor of the model file reaches the step of a double at 1"
+    And the file "decisions.md" contains "That term falls below the step of a double at 1 for a life near 0"
 
   Scenario: a plant that draws its fuel from a bus states the cost without the fuel
     A Sienna cost curve holds the price of the fuel, because Sienna prices no fuel of its

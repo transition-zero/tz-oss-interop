@@ -164,10 +164,16 @@ the author as a failing test and not as a reading of this document.
 
 Each scenario of that feature writes a Sienna system out, converts the output with otoole and
 reads it with `glpsol`. The first scenario solves the model as well, and the others state a value
-that stopped GNU MathProg before the leg read it: a life of 0, a life that a double cannot tell
-from 0, a period whose share of the year rounds to 0, and two fuel ports whose ratios sum past a
-double. Each of those four scenarios states one claim, that GNU MathProg reads the model, so the
-rule that drops the value is the only thing holding the scenario up.
+at a limit of GNU MathProg, or outside one: a life of 0, a life that a double cannot tell from 0,
+a period whose share of the year rounds to 0, and two fuel ports whose ratios sum past a double.
+Each of those scenarios states one claim, that GNU MathProg reads the model, so the rule that
+drops the value is the only thing holding the scenario up.
+
+A model that GNU MathProg reads is not always a model that the default solver of `glpsol`
+solves. A share of the year of 1e-61 beside a share of 0.5 scales the matrix so far that the
+simplex of `glpsol` reports no primal feasible solution, where `glpsol --exact` reaches the
+optimum of the same model. So a scenario of a value at a limit states that the model loads, and
+the leg reports no value for the conditioning of the matrix that a solver reads.
 
 A scenario that asserts on a CSV file cannot find a rule of this kind. It proves the rule that
 its author wrote into it, and the arithmetic sits in the model file. So a value that the leg must
@@ -802,13 +808,17 @@ which the 'Minimum Annual activity' check states. So the written model holds a m
 the fifth root of that product limit, which is 4.47565e61, and five numbers of that size
 multiply to a number.
 
-One term divides a product of four such values by one value, so a value that the model file
-divides by sits at 2.23431e-62 or above. A smaller magnitude that the model file only
-multiplies is a number of the written model, because GLPK holds a product that underflows as 0.
-A floor over every parameter would state the opposite of a source value near 0, because a row
-that reaches no file takes the default of its parameter, and that default is the whole fleet
-for `CapacityFactor` and no limit at all for an annual ceiling. `YearSplit` and
-`OperationalLife` are the values of this leg that the model file divides by.
+The widest division that one term states over a value of a data file is `EQ_SpecifiedDemand`,
+which divides `SpecifiedAnnualDemand` times `SpecifiedDemandProfile` by `YearSplit`. Two values
+at the cap over one value hold their quotient at 1.11541e-185 or above, so that is the smallest
+magnitude of a value that the model file divides by. Every other such division divides a span
+of years, or a variable, by `OperationalLife`, by `OperationalLifeStorage` or by `DiscountRate`.
+
+A smaller magnitude that the model file only multiplies is a number of the written model,
+because GLPK holds a product that underflows as 0. A floor over every parameter would state the
+opposite of a source value near 0, because a row that reaches no file takes the default of its
+parameter, and that default is the whole fleet for `CapacityFactor` and no limit at all for an
+annual ceiling.
 
 The floor also keeps such a value above the smallest double, which the reader of GNU MathProg
 reads as 0. A `YearSplit` that reaches the model as 0 stops `EQ_SpecifiedDemand` wherever a
@@ -882,15 +892,19 @@ generates. Three rules of the writer of the values drop a row of `OperationalLif
   life. The divisor is 0 at a life of 0, and it is a number other than 0 at a life below 0, so
   the report of a life below 0 names no division.
 - A life above 0 that a double cannot tell from 0 gives a divisor of 0 too, because the power
-  of the model file rounds to 1. The leg writes no `DiscountRate` row, so the written model
+  of the model file rounds to 1. The leg writes no row of a discount rate, so the written model
   states the one default of the canonical schema and the leg reads that rate to find the limit.
-  At the default of 0.05 the limit is 4.55102e-15 years. At that life the power sits two steps
-  of a double below 1, so every life above the limit gives a divisor other than 0, whatever the
-  last digits of the life are. A life of 1e-15 reaches this rule.
+  At the default of 0.05 the limit is 4.55102e-15 years. The limit holds one step of a double
+  above the largest life whose divisor a double states as 0, so the leg drops a life between
+  the two although GNU MathProg holds it: at 2e-15 the divisor is 1.11e-16 and the model
+  solves. That margin makes the rule read the same verdict whatever a platform rounds a power
+  to. A life of 1e-15 reaches this rule.
 - A life that the model file cannot raise 1 plus the discount rate to overflows a power.
   `SV1_SalvageValueAtEndOfPeriod1` states that power over a technology life, and
   `SI8_SalvageValueStorageAtEndOfPeriod3` states it over a storage life, so this one rule covers
-  `OperationalLife` and `OperationalLifeStorage`. A life states a fraction of a year and the
+  `OperationalLife` and `OperationalLifeStorage`. The model file raises `DiscountRate` to a
+  technology life and `DiscountRateStorage` to a storage life, so each life reads the limit of
+  its own rate. The canonical schema states 0.05 for both rates today. A life states a fraction of a year and the
   model file raises the rate to the life itself, so the limit is no whole number: at the rate of
   0.05 it is 14533.1 years, and the leg writes that life and drops 14533.2.
 

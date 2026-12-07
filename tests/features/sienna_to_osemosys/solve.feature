@@ -18,6 +18,11 @@ Feature: the written model loads and solves under GNU MathProg
   The leg leaves a value outside a limit out and reports it, and it writes a value at a
   limit, so the model still loads either way.
 
+  A model that GNU MathProg reads is not always a model that the default solver of `glpsol`
+  solves. A share of the year of 1e-61 beside a share of 0.5 scales the matrix so far that
+  the simplex reports no primal feasible solution, where `glpsol --exact` reaches the optimum
+  of the same model. So a scenario of a value at a limit states that the model loads.
+
   Background:
     Given a Sienna system
     And the system contains an area "R1"
@@ -121,6 +126,17 @@ Feature: the written model loads and solves under GNU MathProg
       | S1_D1_2   | 2020 | 1e-61 |
       | S2_D1_1   | 2020 | 0.5   |
       | S2_D1_2   | 2020 | 0.5   |
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
+  Scenario: the smallest share of the year that the written model holds gives a model that loads
+    EQ_SpecifiedDemand divides an annual demand by the YearSplit of a timeslice, and that
+    division is the widest that one term of the model file states over a value of a data file.
+    So the smallest share that the written model holds is the one that holds that quotient,
+    and a share of 1e-150 sits above it.
+    Given the system has a representative period "S1/D1" from "2020-01-01T00:00:00" of 2 hours with weight 8.76e-147
+    And the system has a representative period "S2/D1" from "2020-01-01T02:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a floor above the ceiling of its year gives a model that still loads

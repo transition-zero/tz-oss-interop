@@ -160,6 +160,22 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "over the 8760 hours of a year is no share that a data file states"
     And the log contains "no span of the year that the leg can read"
 
+  Scenario: a share of the year far below 1 keeps the number that the weight gives
+    EQ_SpecifiedDemand divides an annual demand by the YearSplit of a timeslice, and the
+    written model holds every share that holds that quotient. A share of 1e-150 holds it, so
+    the leg writes the share that the weight gives and leaves the record in the calendar.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 8.76e-147
+    And the system has a representative period "S2/D1" from "2030-01-01T02:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" states the values:
+      | TIMESLICE | YEAR | VALUE  |
+      | S1_D1_1   | 2030 | 1e-150 |
+      | S1_D1_2   | 2030 | 1e-150 |
+      | S2_D1_1   | 2030 | 0.5    |
+      | S2_D1_2   | 2030 | 0.5    |
+    And the log does not contain "no span of the year that the leg can read"
+
   Scenario: a representative period whose last hour no calendar can hold is left out
     A span of 2 hours from the last hour of the last year that a timestamp can state has no
     second hour. A model's data never stops a translation, so the record goes out with a

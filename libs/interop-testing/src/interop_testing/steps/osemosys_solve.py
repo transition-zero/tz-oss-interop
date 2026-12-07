@@ -49,7 +49,7 @@ def osemosys_commands() -> tuple[str, str]:
     """The two commands that read a written model, once this environment holds both."""
     absent = list_absent_commands()
     if absent:
-        _report_absent(_NO_COMMAND_NOTE.format(commands=" and ".join(absent)))
+        _reject_absent_tool(_NO_COMMAND_NOTE.format(commands=" and ".join(absent)))
     return OTOOLE_COMMAND, GLPSOL_COMMAND
 
 
@@ -62,7 +62,8 @@ def osemosys_model_file(
     named = os.environ.get(MODEL_FILE_VARIABLE)
     found = Path(named) if named else find_osemosys_model_file(request.config.rootpath)
     if found is None or not found.is_file():
-        _report_absent(_NO_MODEL_FILE_NOTE.format(tag=OSEMOSYS_TAG, variable=MODEL_FILE_VARIABLE))
+        note = _NO_MODEL_FILE_NOTE.format(tag=OSEMOSYS_TAG, variable=MODEL_FILE_VARIABLE)
+        _reject_absent_tool(note)
     return found
 
 
@@ -72,7 +73,7 @@ def osemosys_model_file(
         "loads under GNU MathProg"
     )
 )
-def then_written_model_loads(config_path: str, csv_dir: str, osemosys_model_file: Path) -> None:
+def assert_written_model_loads(config_path: str, csv_dir: str, osemosys_model_file: Path) -> None:
     """GNU MathProg holds every value of the model and generates it."""
     datafile = _write_datafile(Path(config_path), Path(csv_dir))
     load_osemosys_model(osemosys_model_file, datafile)
@@ -84,7 +85,7 @@ def then_written_model_loads(config_path: str, csv_dir: str, osemosys_model_file
         "solves under GNU MathProg"
     )
 )
-def then_written_model_solves(config_path: str, csv_dir: str, osemosys_model_file: Path) -> None:
+def assert_written_model_solves(config_path: str, csv_dir: str, osemosys_model_file: Path) -> None:
     """GNU MathProg generates the model, solves it and writes its results."""
     config = Path(config_path)
     datafile = _write_datafile(config, Path(csv_dir))
@@ -98,8 +99,10 @@ def _write_datafile(config_path: Path, csv_dir: Path) -> Path:
     return datafile
 
 
-def _report_absent(note: str) -> NoReturn:
-    """Leave the scenario out, or fail it where the environment states the gate must run.
+def _reject_absent_tool(note: str) -> NoReturn:
+    """Stop the scenario where a tool of the gate is absent: leave it out, or fail it.
+
+    The caller reaches this only where a tool is absent, so the call never returns.
 
     A value of `0`, `false` or `no` under the variable states that the gate may skip, so a
     shell that sets the variable to that value reads as a shell that sets none.

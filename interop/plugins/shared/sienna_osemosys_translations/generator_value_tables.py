@@ -74,6 +74,7 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     build_unheld_year_note,
     build_zero_divisor_note,
     express_is_number_held,
+    read_life_rate,
 )
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
@@ -153,12 +154,27 @@ def _express_is_life_held() -> pl.Expr:
 
 def _express_is_long_life_held() -> pl.Expr:
     """Whether the model file can raise 1 plus the discount rate to the power of this life."""
-    return _express_is_other_parameter() | (pl.col(VALUE_COL) <= build_largest_life())
+    largest = _express_life_limit(build_largest_life)
+    return _express_is_other_parameter() | (pl.col(VALUE_COL) <= largest)
 
 
 def _express_is_divisor_held() -> pl.Expr:
     """Whether the divisor of the model file holds a number other than 0 at this life."""
-    return _express_is_other_parameter() | (pl.col(VALUE_COL) >= build_smallest_life())
+    smallest = _express_life_limit(build_smallest_life)
+    return _express_is_other_parameter() | (pl.col(VALUE_COL) >= smallest)
+
+
+def _express_life_limit(build_limit: Callable[[float], float]) -> pl.Expr:
+    """One limit for each row, over the rate that the model file raises for that life.
+
+    The model file raises the storage rate to a storage life and the technology rate to a
+    technology life, so one limit of one rate would be the limit of the wrong power.
+    """
+    limit = pl.lit(None, dtype=pl.Float64)
+    for parameter in sorted(str(name) for name in LIFE_PARAMETERS):
+        stated = pl.lit(build_limit(read_life_rate(parameter)))
+        limit = pl.when(pl.col(PARAMETER) == parameter).then(stated).otherwise(limit)
+    return limit
 
 
 def _express_is_other_parameter() -> pl.Expr:

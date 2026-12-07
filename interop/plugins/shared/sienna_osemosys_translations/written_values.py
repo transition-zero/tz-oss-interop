@@ -37,6 +37,13 @@ PRODUCT_LIMIT = 0.999 * sys.float_info.max
 # `YearSplit`, `TotalAnnualMaxCapacity`, `AvailabilityFactor` and `CapacityToActivityUnit`.
 LONGEST_PRODUCT = 5
 
+# The longest run of data file values that one term of the model file divides by one value.
+# `EQ_SpecifiedDemand` states the longest: it divides `SpecifiedAnnualDemand` times
+# `SpecifiedDemandProfile` by `YearSplit`. Every other division by a value of a data file
+# divides a span of years, or a variable, by `OperationalLife`, `OperationalLifeStorage` or
+# `DiscountRate`.
+LONGEST_DIVIDEND = 2
+
 
 def build_stated_number(number: float) -> float:
     """The number as a data file of the written model states it, in six significant digits."""
@@ -83,20 +90,20 @@ LARGEST_NUMBER = _build_largest_held(PRODUCT_LIMIT ** (1.0 / LONGEST_PRODUCT), _
 
 
 def _is_quotient_held(number: float) -> bool:
-    """Whether GNU MathProg holds the longest product of the largest number over this number."""
+    """Whether GNU MathProg holds the longest dividend of the largest number over this number."""
     try:
-        return LARGEST_NUMBER ** (LONGEST_PRODUCT - 1) / number <= PRODUCT_LIMIT
+        return LARGEST_NUMBER**LONGEST_DIVIDEND / number <= PRODUCT_LIMIT
     except (OverflowError, ZeroDivisionError):
         return False
 
 
 # The smallest magnitude that the written model holds for a value that the model file divides
-# by. One term divides a product of `LONGEST_PRODUCT` less 1 values by one value, so a divisor
-# at this magnitude or above makes every such quotient a number. A smaller magnitude that the
-# model file multiplies is a number of the written model: GLPK holds a product that underflows
-# as 0, and it refuses a quotient alone.
+# by. A divisor at this magnitude or above holds the longest such quotient, and it stays above
+# the smallest double, which the reader of GNU MathProg reads as 0. A smaller magnitude that
+# the model file multiplies is a number of the written model, because GLPK holds a product
+# that underflows as 0.
 SMALLEST_NUMBER = _build_smallest_held(
-    LARGEST_NUMBER ** (LONGEST_PRODUCT - 1) / PRODUCT_LIMIT, _is_quotient_held
+    LARGEST_NUMBER**LONGEST_DIVIDEND / PRODUCT_LIMIT, _is_quotient_held
 )
 
 # What a report says against one value that the written model holds no row for.
@@ -134,13 +141,14 @@ NO_LIFE_WARNING = (
 # What a report says against one life so small that the divisor of the model file rounds to 0.
 ZERO_DIVISOR_NOTE = (
     "the value of {parameter} comes to {value}, and the model file divides by a term that 1 "
-    "plus the discount rate of {rate:g} to the power of that life gives. A double cannot state "
-    "that term for a life below {smallest:g}, because the term falls below the step of a double "
-    "at 1, so the written model holds no row for this key"
+    "plus the discount rate of {rate:g} to the power of that life gives. That term falls below "
+    "the step of a double at 1 for a life near 0, so a double states it as 0. The limit of "
+    "{smallest:g} holds one step above the largest life that a double states that way, so the "
+    "written model holds no row below it"
 )
 ZERO_DIVISOR_WARNING = (
-    "%s: %d value(s) of the group state a life so small that a double cannot state the divisor "
-    "of the model file, so the written model holds no row for each: %s"
+    "%s: %d value(s) of the group state a life so small that the divisor of the model file "
+    "reaches the step of a double at 1, so the written model holds no row for each: %s"
 )
 
 # What a report says against one life that the model file cannot raise the discount rate to.
@@ -179,21 +187,17 @@ def build_no_life_note(parameter: str, number: float) -> str:
 
 def build_long_life_note(parameter: str, number: float) -> str:
     """What a report says against one life that the model file cannot raise the rate to."""
+    rate = read_life_rate(parameter)
     return LONG_LIFE_NOTE.format(
-        parameter=parameter,
-        value=number,
-        rate=read_written_discount_rate(),
-        largest=build_largest_life(),
+        parameter=parameter, value=number, rate=rate, largest=build_largest_life(rate)
     )
 
 
 def build_zero_divisor_note(parameter: str, number: float) -> str:
     """What a report says against one life whose divisor in the model file rounds to 0."""
+    rate = read_life_rate(parameter)
     return ZERO_DIVISOR_NOTE.format(
-        parameter=parameter,
-        value=number,
-        rate=read_written_discount_rate(),
-        smallest=build_smallest_life(),
+        parameter=parameter, value=number, rate=rate, smallest=build_smallest_life(rate)
     )
 
 
@@ -237,7 +241,9 @@ def is_long_life_held(parameter: str, number: float) -> bool:
     `SV1_SalvageValueAtEndOfPeriod1` and `SI8_SalvageValueStorageAtEndOfPeriod3` state that
     power, so a life above the limit stops GNU MathProg while it generates the model.
     """
-    return parameter not in LIFE_PARAMETERS or number <= build_largest_life()
+    if parameter not in LIFE_PARAMETERS:
+        return True
+    return number <= build_largest_life(read_life_rate(parameter))
 
 
 def is_life_divisor_held(parameter: str, number: float) -> bool:
@@ -246,7 +252,9 @@ def is_life_divisor_held(parameter: str, number: float) -> bool:
     The leg writes no `DiscountRate` row, so the written model states the default of the
     canonical schema and that one rate fixes the divisor of every technology.
     """
-    return parameter not in LIFE_PARAMETERS or number >= build_smallest_life()
+    if parameter not in LIFE_PARAMETERS:
+        return True
+    return number >= build_smallest_life(read_life_rate(parameter))
 
 
 def build_life_divisor(life: float) -> float:
@@ -261,28 +269,41 @@ def build_life_divisor(life: float) -> float:
 LARGEST_LOGARITHM = 0.999 * math.log(sys.float_info.max)
 
 
+# The parameter whose discount rate the model file raises to the power of each life. `SV1` and
+# `SV3` raise `1 + DiscountRate` to the life of a technology, and `SI8` and `SI9` raise
+# `1 + DiscountRateStorage` to the life of a storage, so each life reads its own rate.
+_LIFE_RATES: Mapping[str, str] = {
+    InvestmentParameter.LIFETIME: InvestmentParameter.DISCOUNT_RATE,
+    InvestmentParameter.STORAGE_LIFETIME: InvestmentParameter.STORAGE_DISCOUNT_RATE,
+}
+
+
+def read_life_rate(parameter: str) -> float:
+    """The discount rate that the model file raises to the power of this life."""
+    return read_written_rate(_LIFE_RATES[parameter])
+
+
 @cache
-def build_largest_life() -> float:
+def build_largest_life(rate: float) -> float:
     """The largest life that 1 plus the discount rate holds as a power under GNU MathProg.
 
     The model file raises that base to the life of a technology and to the life of a storage,
     and a life states a fraction of a year, so the limit is no whole number.
     """
-    rate = read_written_discount_rate()
     start = LARGEST_LOGARITHM / math.log1p(rate)
     return _build_largest_held(start, lambda life: _is_power_held(rate, life))
 
 
 @cache
-def build_smallest_life() -> float:
+def build_smallest_life(rate: float) -> float:
     """The smallest life whose divisor in the model file is a number other than 0.
 
     1 plus the discount rate to the power of minus a life near 0 rounds to 1, so the divisor
-    `1 - that power` falls below the step of a double at 1 and comes to 0. At this limit the
-    power sits two steps below 1, so the divisor is a number other than 0 at every life above.
+    `1 - that power` falls below the step of a double at 1 and comes to 0. The limit holds one
+    step of a double above the largest life that rounds that way, so the divisor is a number
+    other than 0 at the limit and at every life above it, under any rounding of a power.
     """
-    start = sys.float_info.epsilon / math.log1p(read_written_discount_rate())
-    return _build_smallest_stated(start)
+    return _build_smallest_stated(sys.float_info.epsilon / math.log1p(rate))
 
 
 def _build_smallest_stated(number: float) -> float:
@@ -299,7 +320,7 @@ def build_largest_exponent() -> int:
 
     The model file raises that base to the span of the years of the model, which is whole.
     """
-    return int(build_largest_life())
+    return int(build_largest_life(read_written_discount_rate()))
 
 
 def _is_power_held(rate: float, exponent: float) -> bool:
@@ -310,21 +331,26 @@ def _is_power_held(rate: float, exponent: float) -> bool:
 # The divisor that stops GNU MathProg where `CapitalRecoveryFactor` comes to it.
 NO_DIVISOR = 0.0
 _NO_RATE_MESSAGE = (
-    f"the canonical schema states no default for {InvestmentParameter.DISCOUNT_RATE}, and the "
-    "written model takes its discount rate from that default"
+    "the canonical schema states no default for {parameter}, and the written model takes that "
+    "rate from the default"
 )
 
 
-@cache
 def read_written_discount_rate() -> float:
-    """The discount rate that the written model states, which is the canonical default.
+    """The discount rate that the written model states, which is the canonical default."""
+    return read_written_rate(InvestmentParameter.DISCOUNT_RATE)
 
-    The leg writes no `DiscountRate` row, so that one default is the rate of every region of
-    the written model.
+
+@cache
+def read_written_rate(parameter: str) -> float:
+    """One rate that the written model states, which is the default of the canonical schema.
+
+    The leg writes no row of a discount rate, so that one default is the rate of every region
+    of the written model.
     """
-    rate = load_canonical_schema().parameters[InvestmentParameter.DISCOUNT_RATE].default
+    rate = load_canonical_schema().parameters[parameter].default
     if rate is None:
-        raise ValueError(_NO_RATE_MESSAGE)
+        raise ValueError(_NO_RATE_MESSAGE.format(parameter=parameter))
     return float(rate)
 
 
