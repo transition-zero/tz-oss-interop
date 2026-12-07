@@ -76,6 +76,13 @@ dev = [
     "pandas-stubs>=3.0.5.260730",
 ]
 
+# The solve gate hands a written OSeMOSYS model to otoole and to `glpsol`, which read it
+# the way a user of one reads it. Neither belongs to the library, so a plain `uv sync`
+# leaves this group out and the gate's scenarios are left out with it. CI syncs every
+# group and installs GLPK, so there the gate runs. `glpsol` is a binary of the GLPK
+# project and reaches no Python environment, so only otoole sits here.
+solve = ["otoole>=1.1.5"]
+
 # hatch-vcs takes the version from the git state and from
 # SETUPTOOLS_SCM_PRETEND_VERSION, and uv tracks neither by default, so `uv sync`
 # reuses a wheel that carries the version of the previous build. The git key covers

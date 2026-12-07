@@ -156,6 +156,29 @@ The first test found nine rules that stopped the written model. Each section bel
 rule, and what the leg writes now. Four of the nine appeared only after the first five were
 fixed, because each one hid behind an earlier one.
 
+### The gate that runs on every push
+
+The five case studies above run by hand. `tests/features/sienna_to_osemosys/solve.feature` runs
+the same two commands over a small written model on every push, so a rule of this kind reaches
+the author as a failing test and not as a reading of this document.
+
+Each scenario of that feature writes a Sienna system out, converts the output with otoole and
+reads it with `glpsol`. The first scenario solves the model as well, and the others state a value
+that stopped GNU MathProg before the leg read it: a life of 0, a life that a double cannot tell
+from 0, a period whose share of the year rounds to 0, and two fuel ports whose ratios sum past a
+double. Each of those four scenarios states one claim, that GNU MathProg reads the model, so the
+rule that drops the value is the only thing holding the scenario up.
+
+A scenario that asserts on a CSV file cannot find a rule of this kind. It proves the rule that
+its author wrote into it, and the arithmetic sits in the model file. So a value that the leg must
+leave out to keep the model readable belongs in this feature, and the CSV assertion that names
+the report of it stays in the feature of that component group.
+
+The gate needs otoole, the `glpsol` binary of GLPK and a copy of the stock model file, and this
+repository ships none of the three. `make osemosys-model-file` caches the model file, which the
+harness pins by its SHA-256. A clone that holds none of them leaves the scenarios out, and CI
+sets `INTEROP_REQUIRE_OSEMOSYS_SOLVER`, so there an absent tool fails the job instead.
+
 ### A name holds letters, digits and underscores alone
 
 GNU MathProg ends a symbolic name at any other character, so a name that holds a `/` reads as the
@@ -1808,3 +1831,18 @@ lines in each leg.
 stand-in rating of such a line by the smallest activity ratio of the line, so the two ratios
 that this leg writes are the quotient that the forward leg left and not the publisher's own.
 The loss of the line, which is the quotient of the two ratios, still comes back exactly.
+
+### Does the rename of an illegal name still earn its place?
+
+The rule "A name holds letters, digits and underscores alone" states that a name holding
+a `/` reads as the part before it. That is true of a
+data file written by hand. It is not true of the data file that otoole 1.1.5 writes: otoole puts
+quotation marks around a name that GNU MathProg cannot read, and `glpsol` then reads the whole
+name. A probe of 2026-12-06 took the rename out, wrote a technology called `GAS 1/A`, and the
+model still generated. The data file held `set TECHNOLOGY := GAS "GAS 1/A" ;`.
+
+So the rename may protect the `osemosys-datafile` form alone, which this leg does not write yet.
+The length limit, the limit on a name that states a number above the largest double, and the
+blank name are each untested against the quoted form. Reading all four against a quoted name
+would say which of them the `osemosys-csv` route still needs. That is a reading of `legal_names.py`
+and four probes, and no change to the leg until it says one is needed.

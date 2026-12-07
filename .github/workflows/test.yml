@@ -40,9 +40,29 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked --all-groups
 
+      # The solve gate hands a written OSeMOSYS model to otoole and to `glpsol`.
+      # `uv sync --all-groups` installs otoole. GLPK is a system package, and
+      # only the Linux legs of the matrix install it, so the gate's scenarios
+      # are left out on Windows.
+      - name: Install GLPK, which the OSeMOSYS solve gate reads the model with
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends glpk-utils
+
+      - name: Cache the stock OSeMOSYS model file
+        if: runner.os == 'Linux'
+        run: uv run python scripts/fetch_osemosys_model.py
+
       - name: Test with coverage
         # GNU make is not on PATH on the Windows runner image, so call pytest
         # through uv directly rather than `make coverage`.
+        #
+        # On Linux the gate must run, so an absent tool fails the job instead of
+        # leaving the scenarios out. The variable is empty elsewhere, which keeps
+        # the skip.
+        env:
+          INTEROP_REQUIRE_OSEMOSYS_SOLVER: ${{ runner.os == 'Linux' && '1' || '' }}
         run: uv run pytest --cov=interop --cov-report=term-missing
 
   # The Test job runs against uv.lock, which pins one point in each dependency
