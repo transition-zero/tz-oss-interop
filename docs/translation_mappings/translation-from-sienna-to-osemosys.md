@@ -864,20 +864,25 @@ the leg writes in the order of the text, and the years of a model are numbers: a
 1000 and 1001 in the order of the text would sum the floor of 999 last and give the check
 another number.
 
-The leg writes each bound that these two checks compare in the six digits of a data file, and
-it reports each value that it restates, so the numbers that it compares are the numbers that
-GNU MathProg compares. A floor of 1.000004 and a ceiling of 1.000001 both reach the written
-model as 1, the annual activity check holds and the floor stays. Without that step the
-comparison would read another pair of numbers: otoole writes a CSV file at the full precision
-of a double and reads it back with pandas, which parses a long decimal to a near double, so a
-floor of 1.0000149999999999 beside a ceiling of 1.00001 reaches GNU MathProg as 1.00002 above
-1.00001. The three parameters that the checks read therefore hold six digits in the written
-model and not the digits of a double. GNU MathProg reads six digits of them either way, and a
-bound is a limit that the user stated and not a quantity that sums.
+The leg writes each bound that these two checks compare as GNU MathProg reads it, and it
+reports each value that it restates, so the numbers that it compares are the numbers that GNU
+MathProg compares. Two steps move such a value, and the leg takes both. otoole writes a CSV
+file at the full precision of a double and reads it back with pandas, which parses a long
+decimal to a near double, so a floor of 1.0000149999999999 beside a ceiling of 1.00001 reaches
+GNU MathProg as 1.00002 above 1.00001. The reader of GNU MathProg then reads a magnitude below
+2.22507e-308, the smallest double other than a subnormal one, as 0: a floor of -2e-308 reaches
+the horizon check as 0 and a floor of 1e-307 reaches it unchanged. So the three parameters that
+the checks read hold six digits and that magnitude in the written model, and not every digit of
+a double. A floor of 1.000004 and a ceiling of 1.000001 both reach the written model as 1, the
+annual activity check holds and the floor stays. GNU MathProg reads a bound that way whatever
+the CSV file holds, and a bound is a limit that the user stated and not a quantity that sums.
 
 Each pass reads one row of each key of each bound, because the pass that keeps one row of each
 key runs after it and the written model holds that row alone. Two components that reach one
-technology would otherwise give the pass a ceiling that reaches no file of the model.
+technology would otherwise give the pass a ceiling that reaches no file of the model. A rule
+that drops a bound drops every row of that key for the same reason, so the second row of a pair
+cannot take the place of the dropped row. The leg reports a restated bound only where the two
+rules leave the row in the written model, so no report names a value that reaches no file.
 
 Four of the other six checks read `TotalAnnualMinCapacityInvestment` and
 `TotalAnnualMaxCapacity`, which no step of this leg writes. The last two check that the
@@ -890,13 +895,18 @@ sum to 0.9999 in the order of their hours and to one step of a double less in th
 their names.
 
 **The written model states each share at the full precision of a double**, unlike the three
-bounds above, because the shares of a year sum to 1 and the six digits of 8,760 shares sum to
-0.9999984. So the reader of otoole can move one share one step of its sixth digit, and the leg
-adds one such step for each share of the year and reports a sum that sits nearer an edge of
-the band than that. Two shares of 0.10000150000000001 and 0.899898 state six digits that sum to
-exactly the lowest edge, and the leg reports that year. The report names the hours that the
-timeslices of the year cover, so the user reads the gap before a solver does, and it names a
-year that covers more than 8,760 hours as well as one that covers less.
+bounds above, so a reader of the CSV files reads shares of one year that sum to 1. The round
+trip of this leg is such a reader, and a share is a quantity that sums and not a limit that the
+user stated. otoole states six digits of a share in the data file whatever the CSV file holds,
+so the step above still moves a share: the reader of otoole can move one share one step of its
+sixth digit. The leg adds one such step for each share of the year. A sum outside the band
+reaches a report that states the refusal of the model file, and a sum inside the band by less
+than that total step reaches a report of its own, because GNU MathProg can read such a sum on
+either side of the edge. Two shares of 0.10000150000000001 and 0.899898 state six digits that
+sum to exactly the lowest edge, and the leg reports that year under the second rule. Each
+report names the hours that the timeslices of the year cover, so the user reads the gap before
+a solver does, and a year that covers more than 8,760 hours reaches the same two rules as one
+that covers less.
 
 **A share of the fleet that the written model cannot hold leaves its technology no share at
 all.** The share of a timeslice is the megawatts of its hour over the fleet of the technology,

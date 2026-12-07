@@ -229,6 +229,8 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | GAS        | 2020 | 1     |
     And the log does not contain "sit above the ceiling of that year"
+    And the log contains "GNU MathProg reads 2 bound(s) as a number other than the source states"
+    And the file "decisions.md" contains "the source states 1.000004 and GNU MathProg reads six significant digits"
 
   Scenario: a floor that the six digits of a data file lift onto its ceiling stays
     otoole writes a CSV file at the full precision of a double and reads it back with pandas,
@@ -248,6 +250,8 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | REGION | TECHNOLOGY | YEAR | VALUE   |
       | R1     | GAS        | 2020 | 1.00001 |
     And the log does not contain "sit above the ceiling of that year"
+    And the log contains "GNU MathProg reads 1 bound(s) as a number other than the source states"
+    And the file "decisions.md" contains "the source states 1.0000149999999999 and GNU MathProg reads six significant digits"
 
   Scenario: the pass reads the ceiling of a key that two components reach
     Two components can reach one technology of the written model, and the pass that keeps one
@@ -266,6 +270,57 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | R1     | GAS        | 2020 | 100   |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" holds no row
     And the log contains "floor(s) of one year sit above the ceiling of that year"
+
+  Scenario: a floor above its ceiling takes the other floor of the same key with it
+    Two components can reach one technology, and the pass that keeps one row of each key keeps
+    the first. So a key whose first floor sits above its ceiling loses every floor row of that
+    key, and the floor of 1 that the second component states reaches no file. The report names
+    that key one time, and a reader of the written model finds no row under it.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 500.0}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 100.0}
+    And the system has a conversion extension record "GAS" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "GAS" with "bus1" set to "R1/gas"
+    And the system has a conversion extension record "GAS" with "e_sum_min" set to {"2020": 1.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" holds no row
+    And the log contains "1 floor(s) of one year sit above the ceiling of that year"
+
+  Scenario: a restated floor that the pass drops reaches no report of its own
+    The pass states each bound that it compares as GNU MathProg reads it, and it reports each
+    value that it restates. A floor that it then drops reaches no file of the written model, so
+    a report of the restated value would name a row that no reader of the model finds. The leg
+    reports the drop alone.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1000.0000001}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 100.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" holds no row
+    And the log contains "1 floor(s) of one year sit above the ceiling of that year"
+    And the log does not contain "GNU MathProg reads"
+    And the file "decisions.md" does not contain "GNU MathProg reads six significant digits"
+
+  Scenario: a floor that GNU MathProg reads as 0 joins the sum of the years as 0
+    The reader of GNU MathProg reads a magnitude below 2.22507e-308, the smallest double other
+    than a subnormal one, as 0. So a floor of -2e-308 reaches the model period activity check
+    as 0, the sum of the years is the 1e-307 of the other year alone, and a floor of the whole
+    horizon of 8e-308 sits below that sum. The pass states each bound as GNU MathProg reads it,
+    so it drops that horizon floor and the written model states the floor of -2e-308 as 0.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1e-307, "2021": -2e-308}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 8e-308
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE  |
+      | R1     | GAS        | 2020 | 1e-307 |
+      | R1     | GAS        | 2021 | 0      |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the log contains "GNU MathProg reads 1 bound(s) as a number other than the source states"
+    And the file "decisions.md" contains "GNU MathProg reads a magnitude below 2.22507e-308 as 0"
+    And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
 
   Scenario: the floors of the years of a key that two components reach sum one time each
     The model period activity check sums one floor of each key, because the written model holds

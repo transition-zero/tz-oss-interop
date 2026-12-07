@@ -113,10 +113,10 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
     And the log contains "2030 covers 24 hour(s)"
-    And the log contains "cover a part of the 8760 hours of a year"
+    And the log contains "do not cover the 8760 hours of a year"
     And the file "decisions.md" contains "cover 24 hour(s), and not the 8760 hours of a year"
-    And the file "decisions.md" contains "does not sum to 1"
-    And the file "decisions.md" contains "checks that sum against 0.9999 and 1.0001"
+    And the file "decisions.md" contains "sums to 0.0027397199999999984"
+    And the file "decisions.md" contains "refuses a sum below 0.9999 and a sum above 1.0001"
     And the log contains "the OSeMOSYS model file refuses that sum"
 
   Scenario: a sum of the shares that six digits can take out of the band is reported
@@ -125,7 +125,8 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     decimal one step of its sixth digit, so a sum that sits nearer an edge of the band than
     one such step for each share can reach GNU MathProg on either side of that edge. The two
     weights below state 0.10000150000000001 and 0.899898, whose six digits sum to exactly the
-    0.9999 of the lowest edge, so the leg reports the year.
+    0.9999 of the lowest edge, so the leg reports the year under a rule of its own. The model
+    file accepts that sum, so the report of a sum outside the band would overstate it.
     Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 1 hours with weight 876.01314
     And the system has a representative period "S2/D1" from "2030-01-01T01:00:00" of 1 hours with weight 7883.10648
     When I write the Sienna system out as an otoole model in "outputs/model"
@@ -134,7 +135,26 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | TIMESLICE | YEAR | VALUE               |
       | S1_D1_1   | 2030 | 0.10000150000000001 |
       | S2_D1_1   | 2030 | 0.899898            |
-    And the log contains "does not sum to 1"
+    And the log contains "sums inside the band of the OSeMOSYS model file by less than the rounding of a share"
+    And the log contains "2030 covers 8759.12 hour(s)"
+    And the log does not contain "does not sum to 1"
+    And the file "decisions.md" contains "sums to 0.9999. The OSeMOSYS model file accepts a sum of 0.9999 to 1.0001"
+    And the file "decisions.md" contains "can read this sum on the other side of the edge and refuse the model"
+
+  Scenario: a sum of the shares on the highest edge of the band is reported
+    The band of the model file has two edges, and the rounding of otoole moves a sum at the
+    highest edge as far as one at the lowest. A record of 1 hour and a weight of 8760.876
+    states one share of 1.0001, which is the highest sum that the model file accepts, so the
+    leg reports the year and the model still generates.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 1 hours with weight 8760.876
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" states the values:
+      | TIMESLICE | YEAR | VALUE  |
+      | S1_D1_1   | 2030 | 1.0001 |
+    And the log contains "sums inside the band of the OSeMOSYS model file by less than the rounding of a share"
+    And the log contains "2030 covers 8760.88 hour(s)"
+    And the log does not contain "does not sum to 1"
 
   Scenario: a share of the year far below 1 reaches the file as the six digits of the source
     EQ_SpecifiedDemand divides an annual demand by the YearSplit of a timeslice, and the leg
@@ -169,7 +189,8 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | S2_D1_1 |
       | S3_D1_1 |
     And the log contains "2030 covers 8759.12 hour(s)"
-    And the file "decisions.md" contains "does not sum to 1"
+    And the log contains "do not cover the 8760 hours of a year"
+    And the file "decisions.md" contains "sums to 0.9998999999999999"
 
   Scenario: representative periods that cover more than a year are reported
     The model file refuses a sum of the shares above 1.0001 as well as one below 0.9999, so a
@@ -179,6 +200,8 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the log contains "2030 covers 8761 hour(s)"
+    And the log contains "do not cover the 8760 hours of a year"
+    And the log does not contain "cover a part of"
     And the file "decisions.md" contains "does not generate until the timeslices of this year cover the 8760 hours of a year"
 
   Scenario: a calendar that covers the year within the band of the model file gets no report

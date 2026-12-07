@@ -21,13 +21,14 @@ ceiling stays, because a ceiling bounds the model where a floor forces it. The d
 floor is 0, which every check holds. A finished table holds no Sienna component, so a report
 names the key of the row and not the component that wrote it.
 
-The pass writes each bound that it compares in the six digits of a data file before it reads
-the pair, and it reports each value that it changes. otoole writes a CSV file at the full
-precision of a double and reads it back with pandas, which parses a long decimal to a near
-double, so a value a few bits from a six digit boundary can reach GNU MathProg one step from
-the number that this pass read. A value of six digits travels through both of those steps
-unchanged, so the pass compares the numbers that the model file compares and the written model
-states them.
+The pass writes each bound that it compares as GNU MathProg reads it before it reads the pair,
+and it reports each value that it changes. Two steps move such a value. otoole writes a CSV
+file at the full precision of a double and reads it back with pandas, which parses a long
+decimal to a near double, so a value a few bits from a six digit boundary can reach GNU
+MathProg one step of its sixth digit from the number that this pass read. The reader of GNU
+MathProg then reads a magnitude below the smallest double other than a subnormal one as 0. A
+value that holds six digits and that magnitude travels through both steps unchanged, so the
+pass compares the numbers that the model file compares and the written model states them.
 """
 
 from __future__ import annotations
@@ -58,10 +59,13 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    build_stated_number,
-    build_stated_table,
+    SMALLEST_READ_NUMBER,
+    build_read_number,
+    build_read_table,
+    is_read_as_zero,
 )
 from interop.plugins.shared.warning_text import name_a_few
+from interop.ports.outbound.reporting import DestinationField
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +78,7 @@ _NO_CEILING = -1.0
 # The value of a bound that every check of the model file holds, whatever the other bound.
 _NO_BOUND = 0.0
 
-# The bounds that a check of the model file compares, which the pass states in six digits.
+# The bounds that a check of the model file compares, which the pass states as it reads them.
 _COMPARED_BOUNDS = (_FLOOR, _CEILING, _HORIZON_FLOOR)
 
 # The columns that mark one row while the pass reads it, which no canonical table holds.
@@ -87,9 +91,13 @@ _STATED_NOTE = (
     "the annual activity check or the model period activity check compares, so the written "
     "model states this value in those six digits"
 )
-_STATED_WARNING = (
-    "%s: %d bound(s) hold more than the six significant digits that GNU MathProg reads, so the "
-    "written model states each in six digits: %s"
+_UNDERFLOW_NOTE = (
+    "the source states {value}, and GNU MathProg reads a magnitude below {smallest:g} as 0, so "
+    "the written model states this bound as 0"
+)
+_RESTATED_WARNING = (
+    "%s: GNU MathProg reads %d bound(s) as a number other than the source states, so the "
+    "written model states each as GNU MathProg reads it: %s"
 )
 _CROSSED_NOTE = (
     f"{_CEILING} at this key states {{other}}, and the model file refuses a floor of one year "
@@ -111,9 +119,10 @@ _LOW_HORIZON_WARNING = (
 
 def drop_crossed_bounds(state: State, recorder: ScopedRecorder) -> None:
     """Drop each floor that the written model cannot hold beside its own ceiling."""
-    _report_stated_bounds(_set_stated_bounds(state), recorder)
+    restated = _set_read_bounds(state)
     dropped = [*_drop_crossed_floors(state), *_drop_low_horizon_floors(state)]
     _report_dropped(dropped, recorder)
+    _report_read_bounds(_list_kept(restated, dropped), recorder)
 
 
 def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
@@ -124,17 +133,19 @@ def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
     if floors is None or ceilings is None:
         return []
     keys = _list_keys(floors)
-    beside = _build_filled(_build_beside(floors, _build_read_rows(ceilings), keys))
-    crossed = beside.filter(_express_is_crossed())
-    _set_table(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
+    read = _build_read_rows(floors)
+    crossed = _build_filled(_build_beside(read, _build_read_rows(ceilings), keys)).filter(
+        _express_is_crossed()
+    )
+    _set_table(state, _FLOOR, _build_without_keys(floors, crossed, keys), floors.columns)
     return _list_dropped(crossed, _FLOOR, _CROSSED_NOTE)
 
 
 def _express_is_crossed() -> pl.Expr:
     """Whether the floor of the row sits above a ceiling that the model file reads.
 
-    Both bounds hold the six digits of a data file, so a floor that rounds onto its own ceiling
-    stays in the written model and reaches GNU MathProg as that ceiling.
+    Both bounds hold the number that GNU MathProg reads, so a floor that rounds onto its own
+    ceiling stays in the written model and reaches GNU MathProg as that ceiling.
     """
     read = (pl.col(_OTHER_VALUE) != _NO_CEILING) & (pl.col(_OTHER_VALUE) != _NO_BOUND)
     return read & (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) > pl.col(_OTHER_VALUE))
@@ -148,52 +159,69 @@ def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
         return []
     keys = _list_keys(horizons)
     sums = _build_year_sums(_find_table(tables, _FLOOR), horizons)
-    beside = _build_filled(_build_beside(horizons, sums, keys))
-    low = beside.filter(_express_is_low())
-    _set_table(state, _HORIZON_FLOOR, beside.filter(~_express_is_low()), horizons.columns)
+    read = _build_read_rows(horizons)
+    low = _build_filled(_build_beside(read, sums, keys)).filter(_express_is_low())
+    _set_table(state, _HORIZON_FLOOR, _build_without_keys(horizons, low, keys), horizons.columns)
     return _list_dropped(low, _HORIZON_FLOOR, _LOW_HORIZON_NOTE)
 
 
-def _set_stated_bounds(state: State) -> list[dict[str, Any]]:
-    """Write each bound that a check of the model file compares in six digits, and say which.
+def _set_read_bounds(state: State) -> list[dict[str, Any]]:
+    """Write each bound that a check compares as GNU MathProg reads it, and say which changed.
 
-    GNU MathProg reads six digits of a bound either way, so the written model gives up no
-    bound by stating it here, and the pass then compares the numbers that the check compares.
+    GNU MathProg reads a bound that way whatever the CSV file holds, so the written model gives
+    up no bound here, and the pass then compares the numbers that the check compares.
     """
     tables = list_destination_parameter_tables(state)
-    stated: list[dict[str, Any]] = []
+    restated: list[dict[str, Any]] = []
     for parameter in _COMPARED_BOUNDS:
         table = _find_table(tables, parameter)
         if table is not None:
-            _set_table(state, parameter, build_stated_table(table), table.columns)
-            stated.extend(_list_restated(table, parameter))
-    return stated
+            _set_table(state, parameter, build_read_table(table), table.columns)
+            restated.extend(_list_restated(_build_read_rows(table), parameter))
+    return restated
 
 
 def _list_restated(table: pl.DataFrame, parameter: str) -> list[dict[str, Any]]:
-    """One entry for each row whose value six digits do not state as the table holds it."""
+    """One entry for each row whose value GNU MathProg reads as another number."""
     return [
-        {**row, _PARAMETER: parameter}
+        {**row, _PARAMETER: parameter, _NOTE: _build_restated_note(row[VALUE_COL])}
         for row in table.iter_rows(named=True)
-        if row[VALUE_COL] is not None and build_stated_number(row[VALUE_COL]) != row[VALUE_COL]
+        if row[VALUE_COL] is not None and build_read_number(row[VALUE_COL]) != row[VALUE_COL]
     ]
 
 
-def _report_stated_bounds(stated: list[dict[str, Any]], recorder: ScopedRecorder) -> None:
+def _build_restated_note(value: float) -> str:
+    """What `decisions.md` carries against one bound that GNU MathProg reads another way."""
+    if is_read_as_zero(value):
+        return _UNDERFLOW_NOTE.format(value=value, smallest=SMALLEST_READ_NUMBER)
+    return _STATED_NOTE.format(value=value)
+
+
+def _list_kept(
+    restated: list[dict[str, Any]], dropped: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each restated bound that the written model still holds a row for.
+
+    A bound that the pass drops reaches no file, so a report of its own value would name a row
+    that no reader of the written model finds.
+    """
+    gone = {(row[_PARAMETER], _build_name(row)) for row in dropped}
+    return [row for row in restated if (row[_PARAMETER], _build_name(row)) not in gone]
+
+
+def _report_read_bounds(restated: list[dict[str, Any]], recorder: ScopedRecorder) -> None:
     """One event for each bound that the pass restated, and one warning for the lot."""
-    for row in stated:
-        parameter = str(row[_PARAMETER])
-        value = float(row[VALUE_COL])
-        destination = build_osemosys_parameter(parameter, _build_name(row), _build_stated(value))
-        recorder.append(build_derived([], [destination], _STATED_NOTE.format(value=value)))
-    names = [_build_name(row) for row in stated]
+    for row in restated:
+        recorder.append(build_derived([], [_build_read_field(row)], str(row[_NOTE])))
+    names = [f"{row[_PARAMETER]} {_build_name(row)}" for row in restated]
     if names:
-        log.warning(_STATED_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+        log.warning(_RESTATED_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
-def _build_stated(value: float) -> float:
-    """One bound, as a data file of the written model states it."""
-    return build_stated_number(value)
+def _build_read_field(row: dict[str, Any]) -> DestinationField:
+    """The field of the written model that a report of one restated bound names."""
+    read = build_read_number(float(row[VALUE_COL]))
+    return build_osemosys_parameter(str(row[_PARAMETER]), _build_name(row), read)
 
 
 def _build_read_rows(table: pl.DataFrame) -> pl.DataFrame:
@@ -237,8 +265,8 @@ def _list_year_sums(floors: pl.DataFrame | None, keys: list[str]) -> dict[tuple[
 
     The leg writes no table of annual floors where no technology states one, and the sum of no
     year is 0, so every key of the horizon table then reads a sum of 0. Each floor already
-    holds the six digits that the data file states, so the sum holds the rounding that GNU
-    MathProg reaches.
+    holds the number that GNU MathProg reads, so the sum holds the rounding and the underflow
+    that GNU MathProg reaches.
     """
     sums: dict[tuple[Any, ...], float] = {}
     for row in _build_sorted_floors(floors).iter_rows(named=True):
@@ -275,7 +303,18 @@ def _find_table(tables: dict[str, pl.LazyFrame], parameter: str) -> pl.DataFrame
 def _build_beside(table: pl.DataFrame, other: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
     """Each row of one table, beside the value that the other table holds at the same key."""
     named = other.select(*keys, pl.col(VALUE_COL).alias(_OTHER_VALUE))
-    return table.join(named, on=keys, how="left", nulls_equal=True)
+    return table.join(named, on=keys, how="left", nulls_equal=True, maintain_order="left")
+
+
+def _build_without_keys(table: pl.DataFrame, gone: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """Each row of a table whose key no row of the other table states.
+
+    Two components can write one key, so a key that a rule drops takes every row of that key
+    with it. One row of the pair would otherwise reach the file in place of the dropped row.
+    """
+    return table.join(
+        gone.select(keys), on=keys, how="anti", nulls_equal=True, maintain_order="left"
+    )
 
 
 def _list_keys(table: pl.DataFrame) -> list[str]:

@@ -285,6 +285,19 @@ Feature: the written model loads and solves under GNU MathProg
     And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
+  Scenario: a bound that GNU MathProg reads as 0 gives a model that still loads
+    The reader of GNU MathProg reads a magnitude below 2.22507e-308, the smallest double other
+    than a subnormal one, as 0. So the model period activity check reads a floor of -2e-308 as
+    0 and skips it, and the sum of the years is the 1e-307 of the other year alone. A floor of
+    the whole horizon of 8e-308 sits above that sum in the arithmetic of a double and below it
+    in the arithmetic of GNU MathProg, so the leg drops it and the check holds.
+    Given the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1e-307, "2021": -2e-308}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 8e-308
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
   Scenario: floors that cross their horizon only after otoole rounds them still load
     otoole writes a data file with six significant digits, so two floors of 1.000006 reach GNU
     MathProg as 1.00001 each and sum to 2.00002. A floor of the whole horizon of 2.000013

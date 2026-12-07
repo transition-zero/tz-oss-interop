@@ -29,6 +29,11 @@ FIRST_MODE = "1"
 # MathProg rounded and every limit below holds for the rounded value.
 WRITTEN_DIGITS = 6
 
+# The smallest magnitude that the reader of GNU MathProg reads as the data file states it, which
+# is the smallest double other than a subnormal one. It reads `2.2e-308` as 0 and `2.3e-308` as
+# itself, so a bound below this magnitude reaches a check of the model file as 0.
+SMALLEST_READ_NUMBER = sys.float_info.min
+
 # The largest result that GNU MathProg holds for a product. GLPK refuses a product above
 # `0.999` of the largest double: it holds `8.97e307 * 2` and refuses `8.98e307 * 2`.
 PRODUCT_LIMIT = 0.999 * sys.float_info.max
@@ -51,15 +56,26 @@ def build_stated_number(number: float) -> float:
     return float(f"{number:g}")
 
 
-def build_stated_table(table: pl.DataFrame) -> pl.DataFrame:
-    """One parameter table, with each value as a data file of the written model states it.
+def is_read_as_zero(number: float) -> bool:
+    """Whether GNU MathProg reads this number of a data file as 0."""
+    return 0.0 < abs(number) < SMALLEST_READ_NUMBER
 
-    The leg compares a written value with another written value in several places, and GNU
-    MathProg reads six digits of each, so the table holds the number that the model file reads
-    and no caller models the writer of the data file.
+
+def build_read_number(number: float) -> float:
+    """The number as GNU MathProg reads it from a data file of the written model."""
+    if is_read_as_zero(number):
+        return 0.0
+    return build_stated_number(number)
+
+
+def build_read_table(table: pl.DataFrame) -> pl.DataFrame:
+    """One parameter table, with each value as GNU MathProg reads it from a data file.
+
+    The leg compares a written value with another written value in several places, so the table
+    holds the number that the model file reads and no caller models the reader of a data file.
     """
-    stated = [None if value is None else build_stated_number(value) for value in table[VALUE_COL]]
-    return table.with_columns(pl.Series(VALUE_COL, stated, dtype=pl.Float64))
+    read = [None if value is None else build_read_number(value) for value in table[VALUE_COL]]
+    return table.with_columns(pl.Series(VALUE_COL, read, dtype=pl.Float64))
 
 
 def build_digit_step(number: float) -> float:
