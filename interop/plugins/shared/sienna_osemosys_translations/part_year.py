@@ -6,9 +6,16 @@ refuse a year outside 0.9999 and 1.0001, and GNU MathProg then stops before it g
 model.
 
 GNU MathProg sums over the `TIMESLICE` set in the order that the data file states it, and it
-adds the six digits that otoole writes. So the sum that it reaches depends on the finished
-tables, and this pass runs after the pass that renames a member and after the pass that drops
-a repeated key, because both change that set.
+adds the six significant digits that otoole writes, so this pass sums the stated share of each
+row in that same order. It runs after the pass that renames a member and after the pass that
+drops a repeated key, because both change that set.
+
+The written model states each share at the full precision of a double, because the shares of a
+year sum to 1 and six digits of 8,760 shares do not. otoole writes a CSV file at that precision
+and reads it back with pandas, which parses a long decimal to a near double, so one share can
+reach GNU MathProg one step of its sixth digit from the stated share. The pass adds one such
+step for each share of the year and reports a sum that sits nearer an edge of the band than
+that, because the model file can read such a sum on either side of the edge.
 
 The pass drops no row. A share that this leg writes holds the hours of a representative
 period, and the user reads those hours and decides what the model needs.
@@ -39,6 +46,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    build_digit_step,
     build_stated_number,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -58,7 +66,7 @@ _PART_YEAR_NOTE = (
     "the timeslices of this year cover {covered} hour(s), and not the {year:g} hours of a year, "
     "so the YearSplit of the written model does not sum to 1. The OSeMOSYS model file checks "
     "that sum against {lowest:g} and {highest:g} and refuses a sum outside them, so the model "
-    "does not generate until a timeslice covers the rest of the year"
+    "does not generate until the timeslices of this year cover the {year:g} hours of a year"
 )
 _PART_YEAR_WARNING = (
     "%s: the timeslices of %d year(s) cover a part of the %d hours of a year, so the YearSplit "
@@ -94,28 +102,32 @@ def _build_places(state: State) -> dict[str, int]:
 
 
 class _YearSum(NamedTuple):
-    """The two sums of the shares of one year, one for each job of the pass.
+    """The sum of the shares of one year, as the leg reads it and as the model file can read it.
 
-    The model file adds the six digits that the data file states, so `stated` decides whether
-    a year holds. The rows of the table state `covered`, so a report names the hours that the
-    data of the user covers and not the hours that the rounding of a data file reaches.
+    `stated` holds the six digits of each share, which the model file adds. `covered` holds the
+    shares as the written model states them, which a report names. `margin` holds one step of
+    the sixth digit for each share, which is how far the reader of a CSV file can move the sum.
     """
 
     stated: float
     covered: float
+    margin: float
 
     def build_next(self, share: float) -> _YearSum:
-        """This sum, with one more share of the same year in both of its running totals."""
-        return _YearSum(self.stated + build_stated_number(share), self.covered + share)
+        """This sum, with one more share of the same year in each of its three totals."""
+        stated = build_stated_number(share)
+        return _YearSum(
+            self.stated + stated, self.covered + share, self.margin + build_digit_step(stated)
+        )
 
 
-_NO_YEAR_SUM = _YearSum(NO_YEAR_SPLIT, NO_YEAR_SPLIT)
+_NO_YEAR_SUM = _YearSum(NO_YEAR_SPLIT, NO_YEAR_SPLIT, NO_YEAR_SPLIT)
 
 
 def _build_part_years(shares: pl.DataFrame, places: dict[str, int]) -> dict[int, float]:
     """The share of the year that the timeslices of each year outside the band cover."""
     sums = _build_year_sums(shares, places)
-    return {year: total.covered for year, total in sums.items() if not _is_year_held(total.stated)}
+    return {year: total.covered for year, total in sums.items() if not _is_year_held(total)}
 
 
 def _build_year_sums(shares: pl.DataFrame, places: dict[str, int]) -> dict[int, _YearSum]:
@@ -138,9 +150,11 @@ def _build_sorted_shares(shares: pl.DataFrame, places: dict[str, int]) -> pl.Dat
     return shares.with_columns(place.alias(_PLACE)).sort(_PLACE)
 
 
-def _is_year_held(total: float) -> bool:
-    """Whether the model file accepts the sum of the shares of one year."""
-    return _LOWEST_YEAR_SPLIT_SUM <= total <= _HIGHEST_YEAR_SPLIT_SUM
+def _is_year_held(total: _YearSum) -> bool:
+    """Whether the model file accepts the sum of the shares of one year, however it reads them."""
+    lowest = _LOWEST_YEAR_SPLIT_SUM + total.margin
+    highest = _HIGHEST_YEAR_SPLIT_SUM - total.margin
+    return lowest <= total.stated <= highest
 
 
 def _report_years(part: dict[int, float], recorder: ScopedRecorder) -> None:

@@ -119,6 +119,39 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "checks that sum against 0.9999 and 1.0001"
     And the log contains "the OSeMOSYS model file refuses that sum"
 
+  Scenario: a sum of the shares that six digits can take out of the band is reported
+    The written model states each share at the full precision of a double, and otoole writes
+    six significant digits of it into the data file. The reader of a CSV file can move a long
+    decimal one step of its sixth digit, so a sum that sits nearer an edge of the band than
+    one such step for each share can reach GNU MathProg on either side of that edge. The two
+    weights below state 0.10000150000000001 and 0.899898, whose six digits sum to exactly the
+    0.9999 of the lowest edge, so the leg reports the year.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 1 hours with weight 876.01314
+    And the system has a representative period "S2/D1" from "2030-01-01T01:00:00" of 1 hours with weight 7883.10648
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" states the values:
+      | TIMESLICE | YEAR | VALUE               |
+      | S1_D1_1   | 2030 | 0.10000150000000001 |
+      | S2_D1_1   | 2030 | 0.899898            |
+    And the log contains "does not sum to 1"
+
+  Scenario: a share of the year far below 1 reaches the file as the six digits of the source
+    EQ_SpecifiedDemand divides an annual demand by the YearSplit of a timeslice, and the leg
+    writes a share near 0 as it stands. A weight of 8.76e-58 hours gives a share of 1e-61,
+    which six digits state unchanged.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 8.76e-58
+    And the system has a representative period "S2/D1" from "2030-01-01T02:00:00" of 2 hours with weight 4380
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YearSplit.csv" states the values:
+      | TIMESLICE | YEAR | VALUE |
+      | S1_D1_1   | 2030 | 1e-61 |
+      | S1_D1_2   | 2030 | 1e-61 |
+      | S2_D1_1   | 2030 | 0.5   |
+      | S2_D1_2   | 2030 | 0.5   |
+    And the log does not contain "no span of the year that the leg can read"
+
   Scenario: a year whose shares sum short in the order of the written set is reported
     GNU MathProg adds YearSplit over the TIMESLICE set in the order that the data file states
     that set, and the leg writes the set in the order of the name of each member. The three
@@ -137,6 +170,16 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | S3_D1_1 |
     And the log contains "2030 covers 8759.12 hour(s)"
     And the file "decisions.md" contains "does not sum to 1"
+
+  Scenario: representative periods that cover more than a year are reported
+    The model file refuses a sum of the shares above 1.0001 as well as one below 0.9999, so a
+    calendar of 8761 hours fails the same check as one of 24 hours. The report names the hours
+    that the timeslices cover, and the user takes hours out of the records.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 1 hours with weight 8761
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "2030 covers 8761 hour(s)"
+    And the file "decisions.md" contains "does not generate until the timeslices of this year cover the 8760 hours of a year"
 
   Scenario: a calendar that covers the year within the band of the model file gets no report
     The model file checks the sum of the shares of a year against 0.9999 and 1.0001, so a

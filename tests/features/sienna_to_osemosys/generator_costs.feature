@@ -249,6 +249,41 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | R1     | GAS        | 2020 | 1.00001 |
     And the log does not contain "sit above the ceiling of that year"
 
+  Scenario: the pass reads the ceiling of a key that two components reach
+    Two components can reach one technology of the written model, and the pass that keeps one
+    row of each key keeps the first. So this pass reads the first ceiling of the key, which is
+    the ceiling that the written model states, and not the ceiling of the second component.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 500.0}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 100.0}
+    And the system has a conversion extension record "GAS" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "GAS" with "bus1" set to "R1/gas"
+    And the system has a conversion extension record "GAS" with "e_sum_max" set to {"2020": 2000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 100   |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" holds no row
+    And the log contains "floor(s) of one year sit above the ceiling of that year"
+
+  Scenario: the floors of the years of a key that two components reach sum one time each
+    The model period activity check sums one floor of each key, because the written model holds
+    one row of each key. So a floor of the whole horizon of 1.5 sits above the sum of 1 and
+    stays, although the two components stated 1 each.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.0}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 1.5
+    And the system has a conversion extension record "GAS" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "GAS" with "bus1" set to "R1/gas"
+    And the system has a conversion extension record "GAS" with "e_sum_min" set to {"2020": 1.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | VALUE |
+      | R1     | GAS        | 1.5   |
+    And the log does not contain "floor(s) of the whole horizon sit below the sum of the floors of the years"
+
   Scenario: a floor of the whole horizon below 0 reaches no row where no year states a floor
     The model period activity check sums the floors of the years that state one, and a sum of
     no year is 0. So a floor of the whole horizon below 0 fails that check although no year of

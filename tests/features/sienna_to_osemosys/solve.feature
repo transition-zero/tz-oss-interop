@@ -121,7 +121,21 @@ Feature: the written model loads and solves under GNU MathProg
     And the system has a representative period "S2/D1" from "2020-01-01T02:00:00" of 2 hours with weight 4380
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log does not contain "state a number that GNU MathProg cannot hold"
+    And the log does not contain "no span of the year that the leg can read"
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
+  Scenario: a floor above the ceiling that the written model holds gives a model that loads
+    Two components can reach one technology, and the pass that keeps one row of each key keeps
+    the first. So the pass that reads a floor beside its ceiling reads the first ceiling of the
+    key, which is the ceiling that the written model states.
+    Given the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 500.0}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 100.0}
+    And the system has a conversion extension record "GAS" with "bus0" set to "R1/coal"
+    And the system has a conversion extension record "GAS" with "bus1" set to "R1/gas"
+    And the system has a conversion extension record "GAS" with "e_sum_max" set to {"2020": 2000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "floor(s) of one year sit above the ceiling of that year"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a share of the year far below 1 gives a model that loads

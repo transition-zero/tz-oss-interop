@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 import polars as pl
 
+from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.osemosys_sienna_constants import InvestmentParameter
 from interop.ports.outbound.reporting import SourceField
@@ -50,7 +51,18 @@ def build_stated_number(number: float) -> float:
     return float(f"{number:g}")
 
 
-def _build_digit_step(number: float) -> float:
+def build_stated_table(table: pl.DataFrame) -> pl.DataFrame:
+    """One parameter table, with each value as a data file of the written model states it.
+
+    The leg compares a written value with another written value in several places, and GNU
+    MathProg reads six digits of each, so the table holds the number that the model file reads
+    and no caller models the writer of the data file.
+    """
+    stated = [None if value is None else build_stated_number(value) for value in table[VALUE_COL]]
+    return table.with_columns(pl.Series(VALUE_COL, stated, dtype=pl.Float64))
+
+
+def build_digit_step(number: float) -> float:
     """One unit of the last digit that a data file of the written model states."""
     return 10.0 ** (math.floor(math.log10(abs(number))) - WRITTEN_DIGITS + 1)
 
@@ -59,9 +71,9 @@ def _build_largest_held(start: float, is_held: Callable[[float], bool]) -> float
     """The largest number that a data file states and that the rule holds, from a first guess."""
     number = build_stated_number(start)
     while not is_held(number):
-        number = build_stated_number(number - _build_digit_step(number))
-    while is_held(build_stated_number(number + _build_digit_step(number))):
-        number = build_stated_number(number + _build_digit_step(number))
+        number = build_stated_number(number - build_digit_step(number))
+    while is_held(build_stated_number(number + build_digit_step(number))):
+        number = build_stated_number(number + build_digit_step(number))
     return number
 
 
@@ -69,9 +81,9 @@ def _build_smallest_held(start: float, is_held: Callable[[float], bool]) -> floa
     """The smallest number that a data file states and that the rule holds, from a first guess."""
     number = build_stated_number(start)
     while not is_held(number):
-        number = build_stated_number(number + _build_digit_step(number))
-    while is_held(build_stated_number(number - _build_digit_step(number))):
-        number = build_stated_number(number - _build_digit_step(number))
+        number = build_stated_number(number + build_digit_step(number))
+    while is_held(build_stated_number(number - build_digit_step(number))):
+        number = build_stated_number(number - build_digit_step(number))
     return number
 
 
@@ -311,7 +323,7 @@ def _build_smallest_stated(number: float) -> float:
     stated = build_stated_number(number)
     if stated >= number:
         return stated
-    return build_stated_number(stated + _build_digit_step(stated))
+    return build_stated_number(stated + build_digit_step(stated))
 
 
 @cache
