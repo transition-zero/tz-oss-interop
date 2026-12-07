@@ -104,7 +104,18 @@ def _list_absolute_paths(*paths: Path) -> list[str]:
 
 def _read_command_output(arguments: Sequence[str], run_dir: Path) -> str:
     """What one command of the gate printed, or a stop that carries that output."""
-    finished = subprocess.run(
+    finished = _read_finished_command(arguments, run_dir)
+    output = f"{finished.stdout}{finished.stderr}"
+    if finished.returncode != 0:
+        raise OsemosysModelError(_build_failed_note(arguments, finished.returncode, output))
+    return output
+
+
+def _read_finished_command(
+    arguments: Sequence[str], run_dir: Path
+) -> subprocess.CompletedProcess[str]:
+    """One command of the gate, run to its end, whatever it returned."""
+    return subprocess.run(
         arguments,
         cwd=run_dir,
         capture_output=True,
@@ -112,10 +123,6 @@ def _read_command_output(arguments: Sequence[str], run_dir: Path) -> str:
         timeout=_RUN_TIMEOUT_SECONDS,
         check=False,
     )
-    output = f"{finished.stdout}{finished.stderr}"
-    if finished.returncode != 0:
-        raise OsemosysModelError(_build_failed_note(arguments, finished.returncode, output))
-    return output
 
 
 def _reject_absent_message(output: str, expected: str, arguments: Sequence[str]) -> None:

@@ -151,13 +151,14 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
     And the file "decisions.md" contains "a life of 0 or below is no life of a component"
 
   Scenario: a life that a double cannot tell from 0 reaches no OperationalLife row
-    A double rounds 1 plus the discount rate to the power of minus 1e-15 to 1, so the divisor
-    of CapitalRecoveryFactor is 0 although the life is above 0.
+    CapitalRecoveryFactor divides by 1 less 1 plus the discount rate to the power of minus the
+    life. That term falls below the step of a double at 1 for a life of 1e-15, so a double
+    cannot state it although the life is above 0.
     Given the system has a conversion extension record "GASIFIER" with "lifetime_years" set to 1e-15
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/OperationalLife.csv" holds no row
-    And the log contains "state a life so small that the divisor of the model file rounds to 0"
+    And the log contains "state a life so small that a double cannot state the divisor of the model file"
 
   Scenario: what the technology costs to build and to keep, and how long it runs
     A record holds the build values of a candidate, and OSeMOSYS states each one against the

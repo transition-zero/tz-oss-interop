@@ -158,6 +158,22 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the file "decisions.md" contains "so it holds no share of this technology"
     And the file "decisions.md" contains "`sienna.RenewableDispatch.TINY.base_power` = 1e-20 MW"
 
+  Scenario: a share of the fleet near 0 reaches the written model as it stands
+    The model file multiplies the share of a timeslice, and GLPK holds a product that
+    underflows as 0. A timeslice with no row takes the default share of the whole fleet, so a
+    share near 0 that reached no row would state the opposite of what the source states.
+    Given the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 1 rating 1 active_power 0 marginal_cost 0 prime_mover "WT"
+    And the RenewableDispatch "WIND" has a max_active_power series 1e-70 1.0 1.0 1.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
+      | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
+      | R1     | WIND       | 1         | 2020 | 1e-70 |
+      | R1     | WIND       | 2         | 2020 | 1.0   |
+      | R1     | WIND       | 3         | 2020 | 1.0   |
+      | R1     | WIND       | 4         | 2020 | 1.0   |
+    And the log does not contain "state a share of the fleet that the written model cannot hold"
+
   Scenario: a generator that can use its whole fleet in every hour gets no capacity factor
     `CapacityFactor` defaults to 1, so a generator whose output limit is its whole base power
     and which states no series needs no row at all.

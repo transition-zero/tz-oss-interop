@@ -119,16 +119,23 @@ def build_short_series(
     too, and the written model then holds no value of that component at all.
     """
     whole = hours.select(pl.col(timeslice).n_unique()).item()
+    covered = _build_covered_timeslices(series, hours, component, timeslice)
+    short = covered.filter(pl.col(_COVERED) < whole)
+    return dict(zip(short[component].to_list(), short[_COVERED].to_list(), strict=True))
+
+
+def _build_covered_timeslices(
+    series: pl.LazyFrame, hours: pl.DataFrame, component: str, timeslice: str
+) -> pl.DataFrame:
+    """How many timeslices of the calendar each component of the series states an hour for."""
     stated = series.select(pl.col(component)).unique()
     matched = (
         series.join(hours.lazy(), on=StagedTimeSeriesCol.SNAPSHOT, how="inner")
         .group_by(component)
         .agg(pl.col(timeslice).n_unique().alias(_COVERED))
     )
-    covered = (
+    return (
         stated.join(matched, on=component, how="left")
         .with_columns(pl.col(_COVERED).fill_null(_NO_TIMESLICE))
         .collect()
     )
-    short = covered.filter(pl.col(_COVERED) < whole)
-    return dict(zip(short[component].to_list(), short[_COVERED].to_list(), strict=True))

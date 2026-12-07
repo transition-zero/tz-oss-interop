@@ -17,7 +17,7 @@ from a `generator` record of the sidecar and fills the same columns.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -367,11 +367,15 @@ def _report_unpriced_curves(state: State, table: pl.DataFrame, recorder: ScopedR
     for name, sienna_type, note in unpriced:
         source = build_sienna_source(sienna_type, name, _CURVE_ATTRIBUTE)
         recorder.append(build_not_mapped([source], note))
-    if unpriced:
-        names = [name for name, _, _ in unpriced]
-        log.warning(
-            _UNPRICED_CURVE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
-        )
+    _warn_about_unpriced_curves(unpriced)
+
+
+def _warn_about_unpriced_curves(unpriced: Sequence[tuple[str, str, str]]) -> None:
+    """One warning naming a few of the generators, where the system holds any."""
+    if not unpriced:
+        return
+    names = [name for name, _, _ in unpriced]
+    log.warning(_UNPRICED_CURVE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _list_unpriced_curves(staged: pl.DataFrame, held: set[str]) -> list[tuple[str, str, str]]:

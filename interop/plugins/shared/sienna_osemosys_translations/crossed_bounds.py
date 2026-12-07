@@ -166,16 +166,24 @@ def _list_year_sums(floors: pl.DataFrame | None, keys: list[str]) -> dict[tuple[
     year is 0, so every key of the horizon table then reads a sum of 0.
     """
     sums: dict[tuple[Any, ...], float] = {}
-    if floors is None:
-        return sums
-    read = floors.sort(YEAR) if YEAR in floors.columns else floors
-    for row in read.iter_rows(named=True):
+    for row in _build_sorted_floors(floors).iter_rows(named=True):
         stated = build_stated_number(row[VALUE_COL])
         if stated == _NO_BOUND:
             continue
         key = tuple(row[column] for column in keys)
         sums[key] = sums.get(key, _NO_BOUND) + stated
     return sums
+
+
+def _build_sorted_floors(floors: pl.DataFrame | None) -> pl.DataFrame:
+    """The annual floors in the order that the check of the model file sums them.
+
+    The check sums the floors of the years in order, so the sum that the leg compares holds
+    the same rounding that GNU MathProg reaches.
+    """
+    if floors is None:
+        return pl.DataFrame({VALUE_COL: []}, schema={VALUE_COL: pl.Float64})
+    return floors.sort(YEAR) if YEAR in floors.columns else floors
 
 
 def _find_table(tables: dict[str, pl.LazyFrame], parameter: str) -> pl.DataFrame | None:

@@ -37,9 +37,6 @@ PRODUCT_LIMIT = 0.999 * sys.float_info.max
 # `YearSplit`, `TotalAnnualMaxCapacity`, `AvailabilityFactor` and `CapacityToActivityUnit`.
 LONGEST_PRODUCT = 5
 
-# The value of a written number that every limit below holds, whatever the other numbers are.
-NO_NUMBER = 0.0
-
 
 def build_stated_number(number: float) -> float:
     """The number as a data file of the written model states it, in six significant digits."""
@@ -61,6 +58,16 @@ def _build_largest_held(start: float, is_held: Callable[[float], bool]) -> float
     return number
 
 
+def _build_smallest_held(start: float, is_held: Callable[[float], bool]) -> float:
+    """The smallest number that a data file states and that the rule holds, from a first guess."""
+    number = build_stated_number(start)
+    while not is_held(number):
+        number = build_stated_number(number + _build_digit_step(number))
+    while is_held(build_stated_number(number - _build_digit_step(number))):
+        number = build_stated_number(number - _build_digit_step(number))
+    return number
+
+
 def _is_product_held(number: float) -> bool:
     """Whether GNU MathProg holds the longest product of this number with itself."""
     try:
@@ -70,43 +77,47 @@ def _is_product_held(number: float) -> bool:
 
 
 # The largest magnitude that the written model holds. The model file multiplies up to
-# `LONGEST_PRODUCT` values of a data file in one term, and it divides one by another, so a
-# magnitude up to this makes every such product and every such quotient a number.
+# `LONGEST_PRODUCT` values of a data file in one term, so a magnitude up to this makes every
+# such product a number.
 LARGEST_NUMBER = _build_largest_held(PRODUCT_LIMIT ** (1.0 / LONGEST_PRODUCT), _is_product_held)
 
-# The smallest magnitude that the written model holds, other than 0. The reciprocal of the
-# largest keeps a quotient of two written numbers a number, and it sits far above the smallest
-# double, which the reader of GNU MathProg reads as 0.
-SMALLEST_NUMBER = 1.0 / LARGEST_NUMBER
+
+def _is_quotient_held(number: float) -> bool:
+    """Whether GNU MathProg holds the longest product of the largest number over this number."""
+    try:
+        return LARGEST_NUMBER ** (LONGEST_PRODUCT - 1) / number <= PRODUCT_LIMIT
+    except (OverflowError, ZeroDivisionError):
+        return False
+
+
+# The smallest magnitude that the written model holds for a value that the model file divides
+# by. One term divides a product of `LONGEST_PRODUCT` less 1 values by one value, so a divisor
+# at this magnitude or above makes every such quotient a number. A smaller magnitude that the
+# model file multiplies is a number of the written model: GLPK holds a product that underflows
+# as 0, and it refuses a quotient alone.
+SMALLEST_NUMBER = _build_smallest_held(
+    LARGEST_NUMBER ** (LONGEST_PRODUCT - 1) / PRODUCT_LIMIT, _is_quotient_held
+)
 
 # What a report says against one value that the written model holds no row for.
 UNHELD_NUMBER_NOTE = (
     "the value of {parameter} comes to {value}, which the written model holds no row for. The "
-    "model file multiplies up to {longest:d} values of a data file in one term. So the written "
-    "model holds 0 alone, or a magnitude of {smallest:g} to {largest:g}"
+    "model file multiplies up to {longest:d} values of a data file in one term, so the written "
+    "model holds a magnitude of {largest:g} or below"
 )
 UNHELD_NUMBER_WARNING = (
     "%s: %d value(s) of the group come to a number that the written model cannot hold, so it "
     "holds no row for each: %s"
 )
 
-# The smallest life that the written model holds. The model file states
-# `CapitalRecoveryFactor` as a `param :=` of every region and every technology, and it divides
-# by `1 - (1 + DiscountRateIdv) ^ -OperationalLife`, so a life that makes that divisor 0 stops
-# GNU MathProg before it generates the model.
+# The life that is no life of a component, which every life of the written model is above.
 SMALLEST_LIFE = 0.0
 
-# Each parameter that states a life that the model file divides by. `OperationalLifeStorage`
-# and `OperationalLifeTrade` stay out: the model file declares no `CapitalRecoveryFactorStorage`
-# and no trade life, and it divides by a storage life in `SI7_SalvageValueStorageAtEndOfPeriod2`
-# alone, which runs where the storage discount rate is 0 and the written rate is above 0.
-DIVISOR_PARAMETERS: frozenset[str] = frozenset({InvestmentParameter.LIFETIME})
-
-# Each parameter that states a life that the model file raises the discount rate to the power
-# of. `SV1_SalvageValueAtEndOfPeriod1` states that power over a technology life, and
-# `SI8_SalvageValueStorageAtEndOfPeriod3` states it over a storage life. The written model
-# states `DepreciationMethod` 1 and a storage rate above 0, so both constraints run.
-EXPONENT_PARAMETERS: frozenset[str] = frozenset(
+# Each parameter that states a life. The model file divides by a term that 1 plus a discount
+# rate to the power of a life gives, and it raises that power itself, so a life has a smallest
+# value and a largest value of its own. `OperationalLifeTrade` stays out, because the model
+# file declares no trade life.
+LIFE_PARAMETERS: frozenset[str] = frozenset(
     {InvestmentParameter.LIFETIME, InvestmentParameter.STORAGE_LIFETIME}
 )
 
@@ -122,13 +133,14 @@ NO_LIFE_WARNING = (
 
 # What a report says against one life so small that the divisor of the model file rounds to 0.
 ZERO_DIVISOR_NOTE = (
-    "the value of {parameter} comes to {value}, and the model file divides by 1 less 1 plus the "
-    "discount rate of {rate:g} to the power of minus that life, which a double rounds to 1, so "
-    "the written model holds no row for this key"
+    "the value of {parameter} comes to {value}, and the model file divides by a term that 1 "
+    "plus the discount rate of {rate:g} to the power of that life gives. A double cannot state "
+    "that term for a life below {smallest:g}, because the term falls below the step of a double "
+    "at 1, so the written model holds no row for this key"
 )
 ZERO_DIVISOR_WARNING = (
-    "%s: %d value(s) of the group state a life so small that the divisor of the model file "
-    "rounds to 0, so the written model holds no row for each: %s"
+    "%s: %d value(s) of the group state a life so small that a double cannot state the divisor "
+    "of the model file, so the written model holds no row for each: %s"
 )
 
 # What a report says against one life that the model file cannot raise the discount rate to.
@@ -156,11 +168,7 @@ UNHELD_YEAR_WARNING = (
 def build_unheld_number_note(parameter: str, number: float) -> str:
     """What a report says against one value that the written model holds no row for."""
     return UNHELD_NUMBER_NOTE.format(
-        parameter=parameter,
-        value=number,
-        longest=LONGEST_PRODUCT,
-        smallest=SMALLEST_NUMBER,
-        largest=LARGEST_NUMBER,
+        parameter=parameter, value=number, longest=LONGEST_PRODUCT, largest=LARGEST_NUMBER
     )
 
 
@@ -182,7 +190,10 @@ def build_long_life_note(parameter: str, number: float) -> str:
 def build_zero_divisor_note(parameter: str, number: float) -> str:
     """What a report says against one life whose divisor in the model file rounds to 0."""
     return ZERO_DIVISOR_NOTE.format(
-        parameter=parameter, value=number, rate=read_written_discount_rate()
+        parameter=parameter,
+        value=number,
+        rate=read_written_discount_rate(),
+        smallest=build_smallest_life(),
     )
 
 
@@ -195,24 +206,29 @@ def is_number_held(number: float) -> bool:
     """Whether a data file of the written model states this number.
 
     The leg sums two Sienna fields for one key of some parameters, and a sum of two numbers
-    that each fit a double is not always one. A magnitude outside the range stops GNU MathProg
-    where the model file multiplies or divides the value.
+    that each fit a double is not always one. A magnitude above the largest stops GNU MathProg
+    where the model file multiplies the value.
     """
-    if not math.isfinite(number):
-        return False
-    return number == NO_NUMBER or SMALLEST_NUMBER <= abs(number) <= LARGEST_NUMBER
+    return math.isfinite(number) and abs(number) <= LARGEST_NUMBER
+
+
+def is_divisor_held(number: float) -> bool:
+    """Whether a data file of the written model states this number, which the model divides by.
+
+    A magnitude below the smallest makes a quotient of the model file overflow, and the reader
+    of GNU MathProg reads a magnitude below the smallest double as 0.
+    """
+    return is_number_held(number) and abs(number) >= SMALLEST_NUMBER
 
 
 def express_is_number_held(column: str) -> pl.Expr:
     """Whether a data file of the written model states the number in this column of a table."""
-    magnitude = pl.col(column).abs()
-    inside = (magnitude >= SMALLEST_NUMBER) & (magnitude <= LARGEST_NUMBER)
-    return pl.col(column).is_finite() & (inside | (pl.col(column) == NO_NUMBER))
+    return pl.col(column).is_finite() & (pl.col(column).abs() <= LARGEST_NUMBER)
 
 
 def is_life_held(parameter: str, number: float) -> bool:
     """Whether the written model holds this life, which a component of a model can hold."""
-    return parameter not in DIVISOR_PARAMETERS or number > SMALLEST_LIFE
+    return parameter not in LIFE_PARAMETERS or number > SMALLEST_LIFE
 
 
 def is_long_life_held(parameter: str, number: float) -> bool:
@@ -221,18 +237,16 @@ def is_long_life_held(parameter: str, number: float) -> bool:
     `SV1_SalvageValueAtEndOfPeriod1` and `SI8_SalvageValueStorageAtEndOfPeriod3` state that
     power, so a life above the limit stops GNU MathProg while it generates the model.
     """
-    return parameter not in EXPONENT_PARAMETERS or number <= build_largest_life()
+    return parameter not in LIFE_PARAMETERS or number <= build_largest_life()
 
 
-def is_divisor_held(parameter: str, number: float) -> bool:
+def is_life_divisor_held(parameter: str, number: float) -> bool:
     """Whether the divisor of the model file holds a number other than 0 at this life.
 
     The leg writes no `DiscountRate` row, so the written model states the default of the
     canonical schema and that one rate fixes the divisor of every technology.
     """
-    if parameter not in DIVISOR_PARAMETERS:
-        return True
-    return build_life_divisor(number) != NO_DIVISOR
+    return parameter not in LIFE_PARAMETERS or number >= build_smallest_life()
 
 
 def build_life_divisor(life: float) -> float:
@@ -257,6 +271,26 @@ def build_largest_life() -> float:
     rate = read_written_discount_rate()
     start = LARGEST_LOGARITHM / math.log1p(rate)
     return _build_largest_held(start, lambda life: _is_power_held(rate, life))
+
+
+@cache
+def build_smallest_life() -> float:
+    """The smallest life whose divisor in the model file is a number other than 0.
+
+    1 plus the discount rate to the power of minus a life near 0 rounds to 1, so the divisor
+    `1 - that power` falls below the step of a double at 1 and comes to 0. At this limit the
+    power sits two steps below 1, so the divisor is a number other than 0 at every life above.
+    """
+    start = sys.float_info.epsilon / math.log1p(read_written_discount_rate())
+    return _build_smallest_stated(start)
+
+
+def _build_smallest_stated(number: float) -> float:
+    """The smallest number that a data file of the written model states at this number or above."""
+    stated = build_stated_number(number)
+    if stated >= number:
+        return stated
+    return build_stated_number(stated + _build_digit_step(stated))
 
 
 @cache

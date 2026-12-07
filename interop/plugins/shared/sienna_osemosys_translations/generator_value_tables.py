@@ -59,10 +59,8 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_values import
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    DIVISOR_PARAMETERS,
-    EXPONENT_PARAMETERS,
+    LIFE_PARAMETERS,
     LONG_LIFE_WARNING,
-    NO_DIVISOR,
     NO_LIFE_WARNING,
     SMALLEST_LIFE,
     UNHELD_NUMBER_WARNING,
@@ -71,11 +69,11 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     build_largest_life,
     build_long_life_note,
     build_no_life_note,
+    build_smallest_life,
     build_unheld_number_note,
     build_unheld_year_note,
     build_zero_divisor_note,
     express_is_number_held,
-    read_written_discount_rate,
 )
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
@@ -155,24 +153,17 @@ def _express_is_life_held() -> pl.Expr:
 
 def _express_is_long_life_held() -> pl.Expr:
     """Whether the model file can raise 1 plus the discount rate to the power of this life."""
-    return _express_is_other_life() | (pl.col(VALUE_COL) <= build_largest_life())
-
-
-def _express_is_other_life() -> pl.Expr:
-    """Whether the row states a parameter that the model file raises no power to."""
-    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in EXPONENT_PARAMETERS))
+    return _express_is_other_parameter() | (pl.col(VALUE_COL) <= build_largest_life())
 
 
 def _express_is_divisor_held() -> pl.Expr:
     """Whether the divisor of the model file holds a number other than 0 at this life."""
-    rate = pl.lit(1.0 + read_written_discount_rate())
-    divisor = 1.0 - rate.pow(-pl.col(VALUE_COL))
-    return _express_is_other_parameter() | (divisor != NO_DIVISOR)
+    return _express_is_other_parameter() | (pl.col(VALUE_COL) >= build_smallest_life())
 
 
 def _express_is_other_parameter() -> pl.Expr:
     """Whether the row states a parameter that holds no life, which no life rule applies to."""
-    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in DIVISOR_PARAMETERS))
+    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in LIFE_PARAMETERS))
 
 
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (

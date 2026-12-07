@@ -56,7 +56,7 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     build_unheld_number_note,
     build_unheld_year_note,
     build_zero_divisor_note,
-    is_divisor_held,
+    is_life_divisor_held,
     is_life_held,
     is_long_life_held,
     is_number_held,
@@ -125,7 +125,7 @@ def _is_long_life_unheld(value: WrittenValue) -> bool:
 
 def _is_divisor_unheld(value: WrittenValue) -> bool:
     """A life so small that the divisor of the model file rounds to 0 stops GNU MathProg."""
-    return not is_divisor_held(value.parameter, value.value)
+    return not is_life_divisor_held(value.parameter, value.value)
 
 
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (

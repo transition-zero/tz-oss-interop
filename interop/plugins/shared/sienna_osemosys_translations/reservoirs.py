@@ -99,7 +99,7 @@ from interop.plugins.shared.translation_runner import (
     report_not_mapped,
 )
 from interop.plugins.shared.warning_text import name_a_few
-from interop.ports.outbound.reporting import SourceField
+from interop.ports.outbound.reporting import SourceField, TranslationEvent
 
 log = logging.getLogger(__name__)
 
@@ -317,11 +317,16 @@ def _report_mode_links(reservoirs: Sequence[ReservoirRow], recorder: ScopedRecor
         if not turbine.is_held
     ]
     for reservoir, turbine in named:
-        attribute = f"{EXTENSIONS_PREFIX}operating_modes.{turbine.mode}"
-        stated = StatedField(attribute, WHOLE_LINK, UNIT_PER_UNIT)
-        note = _MODE_LINK_NOTE.format(mode=turbine.mode)
-        recorder.append(build_not_mapped([reservoir.build_source(stated)], note))
+        recorder.append(_build_mode_link_event(reservoir, turbine))
     _warn_mode_links(named)
+
+
+def _build_mode_link_event(reservoir: ReservoirRow, turbine: TurbineDraw) -> TranslationEvent:
+    """The event of one turbine mode whose storage link no Sienna field states."""
+    attribute = f"{EXTENSIONS_PREFIX}operating_modes.{turbine.mode}"
+    stated = StatedField(attribute, WHOLE_LINK, UNIT_PER_UNIT)
+    note = _MODE_LINK_NOTE.format(mode=turbine.mode)
+    return build_not_mapped([reservoir.build_source(stated)], note)
 
 
 def _warn_mode_links(named: Sequence[tuple[ReservoirRow, TurbineDraw]]) -> None:
@@ -615,15 +620,20 @@ def _report_inflow_series(state: State, reservoirs: pl.DataFrame, recorder: Scop
     named = _list_inflow_series_names(state)
     if not named:
         return
-    report = _build_report(
-        "state an inflow that follows a series",
-        _INFLOW_SERIES_NOTE,
-        SkippedAttribute(SiennaHydroReservoirCol.INFLOW, UNIT_MW),
-    )
+    report = _build_inflow_series_report()
     marked = reservoirs.with_columns(
         pl.col(SiennaHydroReservoirCol.NAME).is_in(named).alias(_FOLLOWS_SERIES)
     )
     report_not_mapped(marked, ~pl.col(_FOLLOWS_SERIES), report, recorder)
+
+
+def _build_inflow_series_report() -> SkipReport:
+    """What a report says about each reservoir whose inflow follows a series."""
+    return _build_report(
+        "state an inflow that follows a series",
+        _INFLOW_SERIES_NOTE,
+        SkippedAttribute(SiennaHydroReservoirCol.INFLOW, UNIT_MW),
+    )
 
 
 def _list_inflow_series_names(state: State) -> list[str]:

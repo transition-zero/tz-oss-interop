@@ -54,6 +54,7 @@ from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     build_stated_number,
+    is_divisor_held,
     is_number_held,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -197,8 +198,8 @@ _DISAGREEING_DAYS_NOTE = (
     "day type, so the leg leaves this value out"
 )
 _UNUSABLE_DAYS_WARNING = (
-    "%s: %d representative period record(s) state a day count that is no count of days, so "
-    "the written model takes the default of DaysInDayType for each: %s"
+    "%s: %d representative period record(s) state a day count that the written model holds no "
+    "row of, so the written model takes the default of DaysInDayType for each: %s"
 )
 _SLOTLESS_DAYS_WARNING = (
     "%s: %d representative period record(s) state a day count and no season or no day type, so "
@@ -220,8 +221,9 @@ _ABSENT_DAYS_NOTE = (
     "because the records state more than one day type"
 )
 _UNUSABLE_DAYS_NOTE = (
-    "{days} is no count of days, so the leg writes no DaysInDayType row for this season and "
-    "day type, and the written model takes the default of {default}"
+    "{days} is no count of days that the written model holds, so the leg writes no "
+    "DaysInDayType row for this season and day type, and the written model takes the default "
+    "of {default}"
 )
 
 
@@ -782,7 +784,7 @@ def _is_share_held(weight: float) -> bool:
     GNU MathProg reads a number below the smallest double as 0.
     """
     share = weight / HOURS_PER_YEAR
-    return share != NO_YEAR_SPLIT and is_number_held(share)
+    return share != NO_YEAR_SPLIT and is_divisor_held(share)
 
 
 # The share of the year that stops the model file, which divides a demand by it.
@@ -990,7 +992,7 @@ def _is_day_count_unusable(
         return False
     if _build_day_type_key(record.season, record.day_type) in kept:
         return False
-    return not math.isfinite(days) or days <= 0
+    return not _is_day_count_held(days)
 
 
 def _record_unusable_days(record: RepresentativePeriodExtension, recorder: ScopedRecorder) -> None:
@@ -1007,15 +1009,28 @@ def _read_days_default() -> float | None:
 def _find_record_days(record: RepresentativePeriodExtension) -> DayTypeDays | None:
     """The days of the day type that one record states, or None where it states none it can.
 
-    A count of days that is not a finite number above 0 is no count of days, so it reaches no
-    `DaysInDayType` row.
+    A count of days that is not a number above 0 that the written model holds is no count of
+    days, so it reaches no `DaysInDayType` row.
     """
     days = record.days_in_day_type
     if record.season is None or record.day_type is None or days is None:
         return None
-    if not math.isfinite(days) or days <= 0:
+    if not _is_day_count_held(days):
         return None
     return DayTypeDays(record.season, record.day_type, days, record.name)
+
+
+# The count of days of a day type that is no count of days.
+NO_DAYS = 0.0
+
+
+def _is_day_count_held(days: float) -> bool:
+    """Whether the written model holds this count of days of one day type.
+
+    `S11_and_S12_StorageLevelDayTypeStart` multiplies the count, so a count outside the range
+    of a written number stops GNU MathProg where the model holds a storage.
+    """
+    return days > NO_DAYS and is_number_held(days)
 
 
 def _record_disagreeing_days(

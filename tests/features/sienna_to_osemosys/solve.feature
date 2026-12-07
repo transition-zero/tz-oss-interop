@@ -14,8 +14,9 @@ Feature: the written model loads and solves under GNU MathProg
   is the work of the OSeMOSYS project. A scenario below is left out where one of the three is
   absent, and CI sets `INTEROP_REQUIRE_OSEMOSYS_SOLVER` so that there an absent tool fails.
 
-  Each scenario after the first states a value that stopped GNU MathProg before this leg
-  read it. The leg leaves that value out and reports it, so the model still loads.
+  Each scenario after the first states a value at a limit of GNU MathProg, or outside one.
+  The leg leaves a value outside a limit out and reports it, and it writes a value at a
+  limit, so the model still loads either way.
 
   Background:
     Given a Sienna system
@@ -152,6 +153,16 @@ Feature: the written model loads and solves under GNU MathProg
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
+  Scenario: a share of the fleet near 0 gives a model that loads and solves
+    CAa4_Constraint_Capacity multiplies the share of a timeslice by other values of the data
+    file, and GLPK holds a product that underflows as 0. So the leg writes a share near 0 as
+    the source states it, and the reader of the model takes no default share for that hour.
+    Given the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 1 rating 1 active_power 0 marginal_cost 0 prime_mover "WT"
+    And the RenewableDispatch "WIND" has a max_active_power series 1e-70 1.0 1.0 1.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" solves under GNU MathProg
 
   Scenario: two fuel ports that sum past a double give a model that still loads
     Two ports of one key sum, so two ratios of 1e308 come to a number that no double holds.

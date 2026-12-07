@@ -18,7 +18,7 @@ from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.sienna_osemosys_translations import (
     GeneratorSources,
     build_generator_sources,
-    drop_unwritable_capacity,
+    drop_unheld_capacity,
     set_generator_tables,
     set_generator_value_tables,
 )
@@ -37,7 +37,7 @@ def map_generators(
     hold reaches no parameter of it and no later step reads that generator.
     """
     read = build_generator_sources(state, extensions.read(GeneratorExtension), recorder)
-    sources = replace(read, table=drop_unwritable_capacity(read.table, recorder))
+    sources = replace(read, table=drop_unheld_capacity(read.table, recorder))
     set_generator_tables(state, sources, hours, years, recorder)
     set_generator_value_tables(state, sources, years, recorder)
     return sources

@@ -793,24 +793,38 @@ it leaves the rest out. A value that such a year keys reaches no row either, bec
 written model holds no row of that year. The report names the record of the sidecar that states
 the year.
 
-**Every written number sits in one range, which GNU MathProg holds whatever it does with it.**
-GLPK guards each floating-point operation at `0.999` of the limit of a double: it refuses a
-product above `0.999` of the largest double, and it refuses a power whose exponent times the
-logarithm of its base is above `0.999` of the logarithm of the largest double. The longest run
-of data file values that one term of the model file multiplies is five, which the 'Minimum
-Annual activity' check states. So the written model holds 0, or a magnitude from the fifth root
-of that product limit down to its reciprocal, which is 2.2e-62 to 4.47e61. Five numbers of that
-range multiply to a number, and one divided by another is a number too, so no arithmetic of the
-model file over the data of the written model overflows.
+**Every written number sits under one limit, and a number that the model file divides by sits
+above a second one.** GLPK guards each floating-point operation at `0.999` of the limit of a
+double: it refuses a product above `0.999` of the largest double, and it refuses a power whose
+exponent times the logarithm of its base is above `0.999` of the logarithm of the largest
+double. The longest run of data file values that one term of the model file multiplies is five,
+which the 'Minimum Annual activity' check states. So the written model holds a magnitude up to
+the fifth root of that product limit, which is 4.47565e61, and five numbers of that size
+multiply to a number.
 
-The range also keeps every written number above the smallest double, which the reader of GNU
-MathProg reads as 0. A `YearSplit` that reaches the model as 0 stops `EQ_SpecifiedDemand`
-wherever a fuel states a demand, so that one rule covers the reader as well as the arithmetic.
+One term divides a product of four such values by one value, so a value that the model file
+divides by sits at 2.23431e-62 or above. A smaller magnitude that the model file only
+multiplies is a number of the written model, because GLPK holds a product that underflows as 0.
+A floor over every parameter would state the opposite of a source value near 0, because a row
+that reaches no file takes the default of its parameter, and that default is the whole fleet
+for `CapacityFactor` and no limit at all for an annual ceiling. `YearSplit` and
+`OperationalLife` are the values of this leg that the model file divides by.
+
+The floor also keeps such a value above the smallest double, which the reader of GNU MathProg
+reads as 0. A `YearSplit` that reaches the model as 0 stops `EQ_SpecifiedDemand` wherever a
+fuel states a demand, so that one rule covers the reader as well as the arithmetic.
+
+The two limits bound the products and the quotients of the model file that this leg measured.
+GLPK guards a sum as well, and the 'Minimum Annual activity' check sums a product over every
+timeslice, so the limits alone prove nothing about a sum. That check reads
+`TotalAnnualMaxCapacity`, which no step of this leg writes, and the default of -1 keeps the
+check out of the model.
 
 otoole writes a data file with the format `%g`, which states six significant digits, so a
-written value reaches GNU MathProg rounded. The limit itself is a number of six digits, and
-rounding to six digits never raises a value above it, so the leg compares the value that the
-sidecar states and the model reads the same verdict.
+written value reaches GNU MathProg rounded. Each limit is itself a number of six digits, so
+rounding moves no value across one and the model holds every value that the leg keeps. The
+reverse holds in the last digit of a limit alone: a value of 4.475651e61 states the 4.47565e61
+that the model holds, and the leg drops it and reports the drop.
 
 The writer of the values of each component group reports a value outside the range against the
 Sienna field behind it. A group that writes a table of its own reaches no such writer, so a
@@ -843,24 +857,26 @@ where the sum falls outside the band, so the user reads the gap before a solver 
 **A share of the fleet that the written model cannot hold leaves its technology no share at
 all.** The share of a timeslice is the megawatts of its hour over the fleet of the technology,
 so a fleet far below the megawatts states a share outside the range although both numbers sit
-inside it. A timeslice with no row takes the default share of the whole fleet, and GNU MathProg
-refuses a parameter that states some keys of a group and not others, so the writer of the shares
-drops every share of that one technology rather than the one share. The fleet of the technology
+inside it. A timeslice with no row takes the default share of the whole fleet, so the writer of the
+shares drops every share of that one technology rather than the one share. The fleet of the technology
 then bounds what it can make, and the report names the base power behind the share.
 
 **A life that no component holds reaches no row of the written model.** The model file states
 `CapitalRecoveryFactor` as 1 less the discount rate to the power of minus 1, over 1 less that
 rate to the power of minus the life. The statement is a `param :=` of every region and every
 technology, so glpsol evaluates it for each pair and one fault stops the model before it
-generates. Three rules of the writer of the values drop a row of `OperationalLife`.
+generates. Three rules of the writer of the values drop a row of `OperationalLife` or
+`OperationalLifeStorage`.
 
 - A life of 0 or below is no life of a component, so the row goes out and the report names the
   life. The divisor is 0 at a life of 0, and it is a number other than 0 at a life below 0, so
   the report of a life below 0 names no division.
 - A life above 0 that a double cannot tell from 0 gives a divisor of 0 too, because the power
   of the model file rounds to 1. The leg writes no `DiscountRate` row, so the written model
-  states the one default of the canonical schema and the leg reads that rate to find the
-  divisor. At the default of 0.05 a life of 1e-15 reaches this rule.
+  states the one default of the canonical schema and the leg reads that rate to find the limit.
+  At the default of 0.05 the limit is 4.55102e-15 years. At that life the power sits two steps
+  of a double below 1, so every life above the limit gives a divisor other than 0, whatever the
+  last digits of the life are. A life of 1e-15 reaches this rule.
 - A life that the model file cannot raise 1 plus the discount rate to overflows a power.
   `SV1_SalvageValueAtEndOfPeriod1` states that power over a technology life, and
   `SI8_SalvageValueStorageAtEndOfPeriod3` states it over a storage life, so this one rule covers
@@ -872,11 +888,15 @@ Each drop records a `NOT_MAPPED` against the Sienna field behind the value, and 
 writes one warning that names a few. The technology keeps every other value that it states, and
 the written model reads the default of 1 year that the canonical schema states.
 
-`OperationalLife` alone takes the two rules of a divisor. The model file declares no
-`CapitalRecoveryFactorStorage`, and it divides by a storage life in
-`SI7_SalvageValueStorageAtEndOfPeriod2` alone, which runs where the storage discount rate is 0
-and the written rate is above 0. `SI8` needs a storage life above 1 year before it runs, so its
-own divisor is never 0 either. The model file declares no trade life at all.
+Both lives take all three rules, because a life is a property of a component and not only a
+number that the model file divides by. The arithmetic alone would leave `OperationalLifeStorage`
+out of the first two rules: the model file declares no `CapitalRecoveryFactorStorage`, it
+divides by a storage life in `SI7_SalvageValueStorageAtEndOfPeriod2` alone, which runs where the
+storage discount rate is 0 and the written rate is above 0, and `SI8` needs a storage life above
+1 year before it runs. So a storage life at or below 0, or below 4.55102e-15 years, reaches no
+row although the model file would hold it, and the written model reads the default of 1 year
+instead. The model file declares no trade life at all, so `OperationalLifeTrade` takes none of
+the three rules.
 
 **The ratio of one key reaches no row where the written model cannot hold its sum.** An
 activity ratio states how much of one fuel one unit of the activity of a mode moves, and two

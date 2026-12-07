@@ -830,8 +830,23 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log contains "state a day count that is no count of days"
-    And the file "decisions.md" contains "0 is no count of days"
+    And the log contains "state a day count that the written model holds no row of"
+    And the file "decisions.md" contains "0 is no count of days that the written model holds"
+    And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
+
+  Scenario: a day count that the written model cannot hold names the field that states it
+    `S11_and_S12_StorageLevelDayTypeStart` multiplies the count, so a count above the range of
+    a written number stops GNU MathProg. The report names the field of the record, and not the
+    row of the written model, so a reader of the audit trail reaches the number that went in.
+    Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 8760
+    And the system has a representative_period extension record "A" with "season" set to "1"
+    And the system has a representative_period extension record "A" with "day_type" set to "1"
+    And the system has a representative_period extension record "A" with "days_in_day_type" set to 1e90
+    And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "state a day count that the written model holds no row of"
+    And the file "decisions.md" contains "`sienna.representative_period.A.days_in_day_type` = 1e+90"
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
 
   Scenario: a day count that another record of the same day type states reaches no report
@@ -848,7 +863,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the log does not contain "state a day count that is no count of days"
+    And the log does not contain "state a day count that the written model holds no row of"
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" states the values:
       | SEASON | DAYTYPE | YEAR | VALUE |
       | 1      | 1       | 2030 | 3     |

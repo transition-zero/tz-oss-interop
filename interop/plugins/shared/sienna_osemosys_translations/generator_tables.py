@@ -99,8 +99,8 @@ _FLOW_PARAMETERS = (
 )
 _GENERATOR_COMPONENT = "Generator"
 _GENERATOR_COUNTED_NOUN = "generators"
-_UNWRITABLE_REASON = "state a base power that is no number of megawatts of the written model"
-_UNWRITABLE_NOTE = (
+_UNHELD_POWER_REASON = "state a base power that is no number of megawatts of the written model"
+_UNHELD_POWER_NOTE = (
     "the base power of this generator is no number of megawatts that the written model holds, "
     "so no data file of it states the power"
 )
@@ -181,29 +181,32 @@ def _read_base_power_attribute(row: dict[str, Any]) -> str:
     return str(row[BASE_POWER_ATTRIBUTE])
 
 
-def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
+# What a report says about each generator whose base power the written model holds no row of.
+_POWER_REPORT = SkipReport(
+    pipeline=SIENNA_TO_OSEMOSYS_PIPELINE,
+    framework=Framework.SIENNA,
+    component=_GENERATOR_COMPONENT,
+    name_col=TECHNOLOGY,
+    reason=_UNHELD_POWER_REASON,
+    counted_noun=_GENERATOR_COUNTED_NOUN,
+    note=_UNHELD_POWER_NOTE,
+    attribute_col=BASE_POWER_MW,
+    attribute_name=_read_base_power_attribute,
+    attribute_unit=UNIT_MW,
+)
+
+
+def drop_unheld_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
     """Each generator whose base power a data file of the written model states.
 
     A base power that is not finite reaches the data file as `inf`, which GNU MathProg refuses
     as no numeric data.
     """
-    report = SkipReport(
-        pipeline=SIENNA_TO_OSEMOSYS_PIPELINE,
-        framework=Framework.SIENNA,
-        component=_GENERATOR_COMPONENT,
-        name_col=TECHNOLOGY,
-        reason=_UNWRITABLE_REASON,
-        counted_noun=_GENERATOR_COUNTED_NOUN,
-        note=_UNWRITABLE_NOTE,
-        attribute_col=BASE_POWER_MW,
-        attribute_name=_read_base_power_attribute,
-        attribute_unit=UNIT_MW,
-    )
-    held, _ = filter_component(generators, _express_is_writable_capacity(), report, recorder)
+    held, _ = filter_component(generators, _express_is_held_capacity(), _POWER_REPORT, recorder)
     return held
 
 
-def _express_is_writable_capacity() -> pl.Expr:
+def _express_is_held_capacity() -> pl.Expr:
     """Whether a data file of the written model states the base power of the row."""
     return express_is_number_held(BASE_POWER_MW)
 
@@ -220,12 +223,22 @@ def _set_no_investment(
     cost, so that one builds and takes no limit.
     """
     held = generators.filter(~pl.col(IS_BUILT))
-    rows = [
+    rows = _list_no_investment_rows(held, years)
+    append_parameter_rows(state, InvestmentParameter.MAX_CAPACITY_INVESTMENT, rows)
+    _record_no_investment(held, recorder)
+
+
+def _list_no_investment_rows(held: pl.DataFrame, years: Sequence[int]) -> ParameterRows:
+    """A limit of 0 on what each generator of the fleet builds, in each year of the model."""
+    return [
         {REGION: row[REGION], TECHNOLOGY: row[TECHNOLOGY], YEAR: year, VALUE_COL: NO_INVESTMENT}
         for row in held.iter_rows(named=True)
         for year in years
     ]
-    append_parameter_rows(state, InvestmentParameter.MAX_CAPACITY_INVESTMENT, rows)
+
+
+def _record_no_investment(held: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """One event for each generator of the fleet that the written model builds nothing of."""
     for row in held.iter_rows(named=True):
         source = _build_source(row, row[BASE_POWER_ATTRIBUTE], row[BASE_POWER_MW], UNIT_MW)
         destination = build_osemosys_parameter(
@@ -273,17 +286,17 @@ def _set_activity_ratios(
     for parameter in _FLOW_PARAMETERS:
         stated = flows.filter(pl.col(PARAMETER) == parameter)
         keyed = _build_keyed_flows(stated)
-        written = keyed.filter(_express_is_writable_flow().fill_null(value=False))
+        written = keyed.filter(_express_is_held_flow().fill_null(value=False))
         append_parameter_rows(state, parameter, _list_flow_rows(written, years))
-        _record_flows(_report_unwritable_flows(stated, keyed, recorder), parameter, recorder)
+        _record_flows(_report_unheld_flows(stated, keyed, recorder), parameter, recorder)
 
 
-def _express_is_writable_flow() -> pl.Expr:
+def _express_is_held_flow() -> pl.Expr:
     """Whether a data file of the written model states the summed ratio of one key."""
     return express_is_number_held(VALUE_COL)
 
 
-def _report_unwritable_flows(
+def _report_unheld_flows(
     stated: pl.DataFrame, keyed: pl.DataFrame, recorder: ScopedRecorder
 ) -> pl.DataFrame:
     """The ports of each key that the written model holds, with a report for every other port.
@@ -292,18 +305,18 @@ def _report_unwritable_flows(
     not. The whole key then reaches no row, and each port of it takes a `NOT_MAPPED` that names
     the sum, because no port of the key reaches the written model.
     """
-    unwritable = keyed.filter(~_express_is_writable_flow().fill_null(value=False))
-    if unwritable.height == 0:
+    unheld = keyed.filter(~_express_is_held_flow().fill_null(value=False))
+    if unheld.height == 0:
         return stated
-    dropped = stated.join(unwritable, on=_FLOW_KEYS, how="inner", suffix=_SUM_SUFFIX)
+    dropped = stated.join(unheld, on=_FLOW_KEYS, how="inner", suffix=_SUM_SUFFIX)
     for row in dropped.iter_rows(named=True):
-        recorder.append(_build_unwritable_flow_event(row))
-    names = [_build_flow_name(row) for row in unwritable.iter_rows(named=True)]
+        recorder.append(_build_unheld_flow_event(row))
+    names = [_build_flow_name(row) for row in unheld.iter_rows(named=True)]
     log.warning(UNHELD_NUMBER_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
-    return stated.join(unwritable.select(_FLOW_KEYS), on=_FLOW_KEYS, how="anti")
+    return stated.join(unheld.select(_FLOW_KEYS), on=_FLOW_KEYS, how="anti")
 
 
-def _build_unwritable_flow_event(row: dict[str, Any]) -> TranslationEvent:
+def _build_unheld_flow_event(row: dict[str, Any]) -> TranslationEvent:
     """The event of one port of a key that the written model holds no row of.
 
     A port that no Sienna field states is one whose ratio the leg fixed itself, so the event
@@ -497,7 +510,18 @@ def _fill_short_series(
     if not short:
         return shares
     held = shares.filter(~pl.col(TECHNOLOGY).is_in(short))
-    filled = (
+    filled = _build_filled_shares(shares, fleets, hours, short)
+    return pl.concat([held, filled])
+
+
+def _build_filled_shares(
+    shares: pl.LazyFrame,
+    fleets: GeneratorSources,
+    hours: pl.DataFrame,
+    short: Sequence[str],
+) -> pl.LazyFrame:
+    """One row for each timeslice of each short technology, at the share that it states or 0."""
+    return (
         fleets.table.lazy()
         .filter(pl.col(TECHNOLOGY).is_in(short))
         .select(REGION, TECHNOLOGY)
@@ -506,7 +530,6 @@ def _fill_short_series(
         .join(shares, on=[REGION, TECHNOLOGY, TIMESLICE], how="left")
         .with_columns(pl.col(SHARE).fill_null(_NO_SHARE))
     )
-    return pl.concat([held, filled])
 
 
 def _list_fleets(sources: GeneratorSources) -> GeneratorSources:
