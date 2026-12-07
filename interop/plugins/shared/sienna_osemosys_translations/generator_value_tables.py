@@ -60,23 +60,21 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_values import
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     DIVISOR_PARAMETERS,
-    FACTOR_PARAMETERS,
-    LARGE_FACTOR_WARNING,
-    LARGEST_FACTOR,
+    EXPONENT_PARAMETERS,
     LONG_LIFE_WARNING,
     NO_DIVISOR,
     NO_LIFE_WARNING,
     SMALLEST_LIFE,
+    UNHELD_NUMBER_WARNING,
     UNHELD_YEAR_WARNING,
-    UNWRITABLE_WARNING,
     ZERO_DIVISOR_WARNING,
-    build_large_factor_note,
-    build_largest_exponent,
+    build_largest_life,
     build_long_life_note,
     build_no_life_note,
+    build_unheld_number_note,
     build_unheld_year_note,
-    build_unwritable_note,
     build_zero_divisor_note,
+    express_is_number_held,
     read_written_discount_rate,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -145,19 +143,9 @@ class _ValueFault(NamedTuple):
     warning: str
 
 
-def _express_is_writable() -> pl.Expr:
+def _express_is_number_held() -> pl.Expr:
     """Whether a data file of the written model states the value of the row."""
-    return pl.col(VALUE_COL).is_finite()
-
-
-def _express_is_factor_held() -> pl.Expr:
-    """Whether the product of the factor of the row and 8760 is still a number."""
-    return _express_is_other_factor() | (pl.col(VALUE_COL).abs() <= LARGEST_FACTOR)
-
-
-def _express_is_other_factor() -> pl.Expr:
-    """Whether the row states a parameter that 8760 never multiplies."""
-    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in FACTOR_PARAMETERS))
+    return express_is_number_held(VALUE_COL)
 
 
 def _express_is_life_held() -> pl.Expr:
@@ -167,7 +155,12 @@ def _express_is_life_held() -> pl.Expr:
 
 def _express_is_long_life_held() -> pl.Expr:
     """Whether the model file can raise 1 plus the discount rate to the power of this life."""
-    return _express_is_other_parameter() | (pl.col(VALUE_COL) <= build_largest_exponent())
+    return _express_is_other_life() | (pl.col(VALUE_COL) <= build_largest_life())
+
+
+def _express_is_other_life() -> pl.Expr:
+    """Whether the row states a parameter that the model file raises no power to."""
+    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in EXPONENT_PARAMETERS))
 
 
 def _express_is_divisor_held() -> pl.Expr:
@@ -183,8 +176,7 @@ def _express_is_other_parameter() -> pl.Expr:
 
 
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
-    _ValueFault(_express_is_writable, build_unwritable_note, UNWRITABLE_WARNING),
-    _ValueFault(_express_is_factor_held, build_large_factor_note, LARGE_FACTOR_WARNING),
+    _ValueFault(_express_is_number_held, build_unheld_number_note, UNHELD_NUMBER_WARNING),
     _ValueFault(_express_is_life_held, build_no_life_note, NO_LIFE_WARNING),
     _ValueFault(_express_is_long_life_held, build_long_life_note, LONG_LIFE_WARNING),
     _ValueFault(_express_is_divisor_held, build_zero_divisor_note, ZERO_DIVISOR_WARNING),

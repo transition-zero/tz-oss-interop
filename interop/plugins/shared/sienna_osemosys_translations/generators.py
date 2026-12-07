@@ -363,20 +363,25 @@ def _report_unpriced_curves(state: State, table: pl.DataFrame, recorder: ScopedR
     staged = state.source_topology.get(SiennaTable.GENERATORS)
     if staged is None or table.height == 0:
         return
-    held = set(table[TECHNOLOGY].to_list())
-    unpriced = [
-        (str(row[SiennaGeneratorCol.NAME]), str(row[SiennaGeneratorCol.SIENNA_TYPE]), note)
-        for row in staged.collect().iter_rows(named=True)
-        if str(row[SiennaGeneratorCol.NAME]) in held and (note := _find_unpriced_note(row))
-    ]
-    for name, sienna_type, note in sorted(unpriced):
+    unpriced = _list_unpriced_curves(staged.collect(), set(table[TECHNOLOGY].to_list()))
+    for name, sienna_type, note in unpriced:
         source = build_sienna_source(sienna_type, name, _CURVE_ATTRIBUTE)
         recorder.append(build_not_mapped([source], note))
     if unpriced:
-        names = [name for name, _, _ in sorted(unpriced)]
+        names = [name for name, _, _ in unpriced]
         log.warning(
             _UNPRICED_CURVE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
         )
+
+
+def _list_unpriced_curves(staged: pl.DataFrame, held: set[str]) -> list[tuple[str, str, str]]:
+    """The name, the Sienna type and the note of each generator whose curve states no price."""
+    unpriced = [
+        (str(row[SiennaGeneratorCol.NAME]), str(row[SiennaGeneratorCol.SIENNA_TYPE]), note)
+        for row in staged.iter_rows(named=True)
+        if str(row[SiennaGeneratorCol.NAME]) in held and (note := _find_unpriced_note(row))
+    ]
+    return sorted(unpriced)
 
 
 def _find_unpriced_note(row: dict[str, Any]) -> str:

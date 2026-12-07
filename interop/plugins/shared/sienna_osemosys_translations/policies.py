@@ -78,7 +78,7 @@ HAS_KEY = "has_key"
 # The span of one limit, the parameter that holds it, and the value and the year that it states.
 SPAN = "span"
 LIMIT_PARAMETER = "limit_parameter"
-LIMIT_YEAR = "limit_year"
+LIMIT_INDEX = "limit_index"
 LIMIT_VALUE = "limit_value"
 
 # The record fields that a policy comes from.
@@ -102,7 +102,7 @@ LIMITS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     POLICY_NAME: pl.Utf8,
     SPAN: pl.Utf8,
     LIMIT_PARAMETER: pl.Utf8,
-    LIMIT_YEAR: pl.Int64,
+    LIMIT_INDEX: pl.Int64,
     LIMIT_VALUE: pl.Float64,
 }
 
@@ -298,11 +298,15 @@ def _build_report(reason: str, note: str = _NO_POLICY_NOTE) -> SkipReport:
 def _list_limit_values(
     policies: Sequence[PolicyRow], recorder: ScopedRecorder
 ) -> Iterator[WrittenValue]:
-    """One value for each right-hand side that an OSeMOSYS parameter holds."""
+    """One value for each right-hand side that an OSeMOSYS parameter holds.
+
+    The year of a limit stays out of the table, because a sidecar can state a year that no
+    `Int64` column holds and a model's data never stops a translation. The table carries the
+    place of the limit instead, and `value_tables.py` reports a year that no row keys.
+    """
     by_name = {policy.name: policy for policy in policies}
-    rows = [
-        _build_limit_row(policy, limit) for policy in policies for limit in policy.record.limits
-    ]
+    limits = [(policy, limit) for policy in policies for limit in policy.record.limits]
+    rows = [_build_limit_row(place, policy, limit) for place, (policy, limit) in enumerate(limits)]
     kept, _ = report_not_mapped(
         pl.DataFrame(rows, schema=LIMITS_SCHEMA),
         pl.col(LIMIT_PARAMETER).is_not_null(),
@@ -310,16 +314,16 @@ def _list_limit_values(
         recorder,
     )
     for row in kept.iter_rows(named=True):
-        yield _build_limit_value(by_name[row[POLICY_NAME]], row)
+        _, limit = limits[row[LIMIT_INDEX]]
+        yield _build_limit_value(by_name[row[POLICY_NAME]], row, limit)
 
 
-def _build_limit_row(policy: PolicyRow, limit: ConstraintLimit) -> dict[str, Any]:
-    is_yearly = limit.period is ConstraintPeriod.YEAR
+def _build_limit_row(place: int, policy: PolicyRow, limit: ConstraintLimit) -> dict[str, Any]:
     return {
         POLICY_NAME: policy.name,
         SPAN: _build_span(limit),
         LIMIT_PARAMETER: _find_limit_parameter(policy.spec, limit),
-        LIMIT_YEAR: limit.investment_period if is_yearly else None,
+        LIMIT_INDEX: place,
         LIMIT_VALUE: limit.value,
     }
 
@@ -342,7 +346,9 @@ def _find_limit_parameter(spec: PolicySpec, limit: ConstraintLimit) -> str | Non
     return spec.horizon if limit.period is ConstraintPeriod.HORIZON else None
 
 
-def _build_limit_value(policy: PolicyRow, row: dict[str, Any]) -> WrittenValue:
+def _build_limit_value(
+    policy: PolicyRow, row: dict[str, Any], limit: ConstraintLimit
+) -> WrittenValue:
     stated = StatedField(f"{LIMITS_FIELD}.{row[SPAN]}", row[LIMIT_VALUE], policy.spec.unit)
     return WrittenValue(
         row[LIMIT_PARAMETER],
@@ -351,8 +357,15 @@ def _build_limit_value(policy: PolicyRow, row: dict[str, Any]) -> WrittenValue:
         policy.spec.unit,
         policy.build_source(stated),
         _LIMIT_DERIVATION,
-        year=row[LIMIT_YEAR],
+        year=_find_limit_year(limit),
     )
+
+
+def _find_limit_year(limit: ConstraintLimit) -> int | None:
+    """The one year that the limit holds in, or `None` where it holds in every year."""
+    if limit.period is ConstraintPeriod.YEAR:
+        return limit.investment_period
+    return None
 
 
 def _build_limit_report() -> SkipReport:

@@ -35,6 +35,20 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the otoole CSV file "outputs/model/csv/EMISSION.csv" has 1 rows
     And the file "decisions.md" contains "AnnualEmissionLimit"
 
+  Scenario: a limit of a year that no Int64 column holds does not stop the translation
+    A sidecar states the year of a limit as a whole number of any size, and the written model
+    keys a year by an `Int64` column. A model's data never stops a translation, so the leg
+    keeps the year of the limit out of its own table and reports the limit instead.
+    Given the system has a constraint extension record "CO2" with "type" set to "primary_energy"
+    And the system has a constraint extension record "CO2" with "carrier_attribute" set to "CO2"
+    And the system has a constraint extension record "CO2" with "limits" set to [{"period": "year", "value": 1000, "unit": "t", "investment_period": 2020}, {"period": "year", "value": 800, "unit": "t", "investment_period": 9223372036854775808}]
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/AnnualEmissionLimit.csv" states the values:
+      | REGION | EMISSION | YEAR | VALUE |
+      | R1     | CO2      | 2020 | 1000  |
+    And the log contains "hold in a year that the written model holds no row of"
+
   Scenario: the exogenous emission that the forward leg merged into the limit reaches no row
     The forward leg wrote the limit less the exogenous emission as one number, so no Sienna
     field states the exogenous emission on its own. The written model states none of it, and

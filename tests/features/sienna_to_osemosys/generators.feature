@@ -134,12 +134,15 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | WIND       | 3         | 2020 | 0.5   |
       | R1     | WIND       | 4         | 2020 | 1     |
 
-  Scenario: a share of the fleet that 8760 overflows leaves the technology its whole fleet
+  Scenario: a share of the fleet that the written model cannot hold leaves its whole fleet
     `CAa4_Constraint_Capacity` multiplies the share of a timeslice by the 8760 of
-    `CapacityToActivityUnit`, so a share above that quotient of the largest double stops GNU
+    `CapacityToActivityUnit`, so a share outside the range of a written number stops GNU
     MathProg. A timeslice with no row takes the default share of the whole fleet, so the leg
     drops every share of that one technology and keeps the shares of every other one.
-    Given the system contains a RenewableDispatch "TINY" on bus "R1/electricity" with base_power 1e-305 rating 1 active_power 0 marginal_cost 0 prime_mover "WT"
+
+    The share is the megawatts of the hour over the fleet, and both of those numbers sit
+    inside the range, so only their quotient falls outside it.
+    Given the system contains a RenewableDispatch "TINY" on bus "R1/electricity" with base_power 1e-20 rating 1e45 active_power 0 marginal_cost 0 prime_mover "WT"
     And the RenewableDispatch "TINY" has a max_active_power series 1 1 1 1
     And the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 100 rating 50 active_power 0 marginal_cost 0 prime_mover "WT"
     And the RenewableDispatch "WIND" has a max_active_power series 0.2 0.4 0.6 0.8
@@ -151,9 +154,9 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | WIND       | 2         | 2020 | 0.2   |
       | R1     | WIND       | 3         | 2020 | 0.3   |
       | R1     | WIND       | 4         | 2020 | 0.4   |
-    And the log contains "1 technology(ies) state a share of the fleet that the model file overflows"
-    And the file "decisions.md" contains "the written model holds no share of this technology"
-    And the file "decisions.md" contains "`sienna.RenewableDispatch.TINY.base_power` = 1e-305 MW"
+    And the log contains "1 technology(ies) state a share of the fleet that the written model cannot hold"
+    And the file "decisions.md" contains "so it holds no share of this technology"
+    And the file "decisions.md" contains "`sienna.RenewableDispatch.TINY.base_power` = 1e-20 MW"
 
   Scenario: a generator that can use its whole fleet in every hour gets no capacity factor
     `CapacityFactor` defaults to 1, so a generator whose output limit is its whole base power

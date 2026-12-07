@@ -1,22 +1,22 @@
 """Keep the floors of the written model under its ceilings, which the model file demands.
 
-The model file states eight `check` statements over the data of a model, and GNU MathProg
-stops before it generates the model where one of them fails. Two of the eight read a pair of
-bounds that this leg writes:
+The model file states eight `check` statements over the data of a model. GNU MathProg stops
+before it generates the model where one of them fails. Two of the eight read a pair of bounds
+that this leg writes:
 
 - the annual activity check, which refuses a floor of one year above the ceiling of that year;
 - the model period activity check, which refuses a floor of the whole horizon below the sum of
   the floors of the years.
 
-Each component group writes its own rows, so no group sees the bound that another group wrote,
-and a sidecar can state a floor above a ceiling of one technology. The other six checks read
-`TotalAnnualMinCapacityInvestment` and `TotalAnnualMaxCapacity`, which no step of this leg
-writes, so the written model leaves each of those checks at its own condition and never fails
-it.
+Each component group writes its own rows, so no group sees the bound that another group wrote.
+A sidecar can state a floor above a ceiling of one technology. Four of the other six checks
+read `TotalAnnualMinCapacityInvestment` and `TotalAnnualMaxCapacity`, which no step of this leg
+writes. The last two check the sum of `YearSplit`, which `calendar.py` reports on, so the
+written model never fails one of the six.
 
 This pass runs over the finished tables and drops the floor of each pair that crosses. The
-ceiling stays, because a ceiling bounds the model where a floor forces it, and the default of
-a floor is 0, which every check holds. A finished table holds no Sienna component, so a report
+ceiling stays, because a ceiling bounds the model where a floor forces it. The default of a
+floor is 0, which every check holds. A finished table holds no Sienna component, so a report
 names the key of the row and not the component that wrote it.
 """
 
@@ -33,7 +33,7 @@ from interop.plugins.shared.osemosys_canonical.canonical_stage import (
     CanonicalTable,
     set_destination_canonical_table,
 )
-from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL, TableKind
+from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL, YEAR, TableKind
 from interop.plugins.shared.osemosys_sienna_constants import ActivityParameter, SupplyParameter
 from interop.plugins.shared.sienna_osemosys_translations.constants import (
     NAME_SEPARATOR,
@@ -45,6 +45,9 @@ from interop.plugins.shared.sienna_osemosys_translations.destination import (
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_not_mapped,
     build_osemosys_parameter,
+)
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    build_stated_number,
 )
 from interop.plugins.shared.warning_text import name_a_few
 
@@ -61,6 +64,7 @@ _NO_BOUND = 0.0
 
 # The columns that mark one row while the pass reads it, which no canonical table holds.
 _OTHER_VALUE = "other_value"
+_STATED = "stated_value"
 _PARAMETER = "parameter"
 _NOTE = "note"
 
@@ -91,12 +95,13 @@ def drop_crossed_bounds(state: State, recorder: ScopedRecorder) -> None:
 def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
     """Drop each floor of one year that sits above the ceiling of that year."""
     tables = list_destination_parameter_tables(state)
-    floors, ceilings = _read_pair(tables, _FLOOR, _CEILING)
+    floors = _find_table(tables, _FLOOR)
+    ceilings = _find_table(tables, _CEILING)
     if floors is None or ceilings is None:
         return []
     beside = _build_beside(floors, ceilings, _list_keys(floors))
     crossed = beside.filter(_express_is_crossed())
-    _write_kept(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
+    _set_kept(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
     return _list_dropped(crossed, _FLOOR, _CROSSED_NOTE)
 
 
@@ -112,36 +117,68 @@ def _express_is_crossed() -> pl.Expr:
 def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
     """Drop each floor of the whole horizon that sits below the sum of the floors of the years."""
     tables = list_destination_parameter_tables(state)
-    horizons, floors = _read_pair(tables, _HORIZON_FLOOR, _FLOOR)
-    if horizons is None or floors is None:
+    horizons = _find_table(tables, _HORIZON_FLOOR)
+    if horizons is None:
         return []
-    sums = _build_year_sums(floors, _list_keys(horizons))
-    beside = _build_beside(horizons, sums, _list_keys(horizons))
+    keys = _list_keys(horizons)
+    sums = _build_year_sums(_find_table(tables, _FLOOR), horizons)
+    beside = _build_stated(_build_beside(horizons, sums, keys))
     low = beside.filter(_express_is_low())
-    _write_kept(state, _HORIZON_FLOOR, beside.filter(~_express_is_low()), horizons.columns)
+    _set_kept(state, _HORIZON_FLOOR, beside.filter(~_express_is_low()), horizons.columns)
     return _list_dropped(low, _HORIZON_FLOOR, _LOW_HORIZON_NOTE)
+
+
+def _build_stated(beside: pl.DataFrame) -> pl.DataFrame:
+    """Each row, with its own value as a data file states it and an absent sum read as 0.
+
+    The model file sums over the years that state a floor, and a sum of no year is 0, so a
+    technology with no annual floor still fails the check where its horizon floor is below 0.
+    """
+    stated = [build_stated_number(value) for value in beside[VALUE_COL]]
+    return beside.with_columns(
+        pl.Series(_STATED, stated, dtype=pl.Float64),
+        pl.col(_OTHER_VALUE).fill_null(_NO_BOUND),
+    )
 
 
 def _express_is_low() -> pl.Expr:
     """Whether the floor of the horizon sits below the sum that the model file reads."""
-    held = pl.col(_OTHER_VALUE).is_not_null()
-    return held & (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) < pl.col(_OTHER_VALUE))
+    return (pl.col(_STATED) != _NO_BOUND) & (pl.col(_STATED) < pl.col(_OTHER_VALUE))
 
 
-def _build_year_sums(floors: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
-    """The sum of the floors of the years of each key, over the floors that the check reads."""
-    read = floors.filter(pl.col(VALUE_COL) != _NO_BOUND)
-    return read.group_by(keys).agg(pl.col(VALUE_COL).sum().alias(VALUE_COL))
+def _build_year_sums(floors: pl.DataFrame | None, horizons: pl.DataFrame) -> pl.DataFrame:
+    """The sum of the floors of the years of each key, as the model file sums them.
+
+    GNU MathProg adds the floors one year at a time, over the years in order, and it adds the
+    value that the data file states. A compensated sum gives another number for the same rows.
+    """
+    keys = _list_keys(horizons)
+    empty = horizons.select(keys).clear().with_columns(pl.lit(_NO_BOUND).alias(VALUE_COL))
+    sums = _list_year_sums(floors, keys)
+    rows = [{**dict(zip(keys, key, strict=True)), VALUE_COL: total} for key, total in sums.items()]
+    return pl.DataFrame(rows, schema=empty.schema) if rows else empty
 
 
-def _read_pair(
-    tables: dict[str, pl.LazyFrame], one: str, other: str
-) -> tuple[pl.DataFrame | None, pl.DataFrame | None]:
-    """Both tables of one pair, as whole tables, or `None` where the leg wrote neither row."""
-    return _read_table(tables, one), _read_table(tables, other)
+def _list_year_sums(floors: pl.DataFrame | None, keys: list[str]) -> dict[tuple[Any, ...], float]:
+    """One running sum for each key, over the floors that the check of the model file reads.
+
+    The leg writes no table of annual floors where no technology states one, and the sum of no
+    year is 0, so every key of the horizon table then reads a sum of 0.
+    """
+    sums: dict[tuple[Any, ...], float] = {}
+    if floors is None:
+        return sums
+    read = floors.sort(YEAR) if YEAR in floors.columns else floors
+    for row in read.iter_rows(named=True):
+        stated = build_stated_number(row[VALUE_COL])
+        if stated == _NO_BOUND:
+            continue
+        key = tuple(row[column] for column in keys)
+        sums[key] = sums.get(key, _NO_BOUND) + stated
+    return sums
 
 
-def _read_table(tables: dict[str, pl.LazyFrame], parameter: str) -> pl.DataFrame | None:
+def _find_table(tables: dict[str, pl.LazyFrame], parameter: str) -> pl.DataFrame | None:
     """One finished parameter table, or `None` where the leg wrote no row of it."""
     table = tables.get(parameter)
     if table is None:
@@ -161,7 +198,7 @@ def _list_keys(table: pl.DataFrame) -> list[str]:
     return [column for column in table.columns if column != VALUE_COL]
 
 
-def _write_kept(state: State, parameter: str, kept: pl.DataFrame, columns: list[str]) -> None:
+def _set_kept(state: State, parameter: str, kept: pl.DataFrame, columns: list[str]) -> None:
     """Write back the rows of one table that the pass keeps."""
     set_destination_canonical_table(
         state, CanonicalTable(TableKind.PARAMETER, parameter, kept.select(columns).lazy())
@@ -198,6 +235,6 @@ def _build_name(row: dict[str, Any]) -> str:
     members = [
         str(value)
         for column, value in row.items()
-        if column not in (VALUE_COL, _OTHER_VALUE, _PARAMETER, _NOTE)
+        if column not in (VALUE_COL, _OTHER_VALUE, _STATED, _PARAMETER, _NOTE)
     ]
     return NAME_SEPARATOR.join(members)

@@ -9,54 +9,85 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import NamedTuple
 
+import polars as pl
+
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
-from interop.plugins.shared.osemosys_sienna_constants import (
-    InvestmentParameter,
-    SupplyParameter,
-)
-from interop.plugins.shared.sienna_osemosys_translations.constants import CAPACITY_TO_ACTIVITY
+from interop.plugins.shared.osemosys_sienna_constants import InvestmentParameter
 from interop.ports.outbound.reporting import SourceField
 
 # The name of the first operating mode of a model, which OSeMOSYS numbers from 1.
 FIRST_MODE = "1"
 
-# The largest factor that the written model holds. `CAa4_Constraint_Capacity` and
-# `CAb1_PlannedMaintenance` multiply the factor of a capacity by the 8760 of
-# `CapacityToActivityUnit`, so a factor above this stops GNU MathProg.
-LARGEST_FACTOR = sys.float_info.max / CAPACITY_TO_ACTIVITY
+# The number of significant digits that a data file of the written model states. otoole writes
+# the data file with the format `%g`, which states six of them, so a written value reaches GNU
+# MathProg rounded and every limit below holds for the rounded value.
+WRITTEN_DIGITS = 6
 
-# Each parameter of a factor that the model file multiplies by `CapacityToActivityUnit`. Every
-# other value of the written model meets a variable of the model there, and GNU MathProg holds
-# the coefficient of a variable as it stands. `AvailabilityFactorTrade` stays out, because the
-# model file does not declare it.
-FACTOR_PARAMETERS: frozenset[str] = frozenset(
-    {SupplyParameter.CAPACITY_FACTOR, SupplyParameter.AVAILABILITY_FACTOR}
-)
+# The largest result that GNU MathProg holds for a product. GLPK refuses a product above
+# `0.999` of the largest double: it holds `8.97e307 * 2` and refuses `8.98e307 * 2`.
+PRODUCT_LIMIT = 0.999 * sys.float_info.max
 
-# What a report says against one value that no data file of the written model holds.
-UNWRITABLE_NOTE = (
-    "the value of {parameter} comes to {value}, which is no number that a data file states, so "
-    "the written model holds no row for this key"
+# The longest run of data file values that one term of the model file multiplies. The
+# 'Minimum Annual activity' check states the longest: it multiplies `CapacityFactor`,
+# `YearSplit`, `TotalAnnualMaxCapacity`, `AvailabilityFactor` and `CapacityToActivityUnit`.
+LONGEST_PRODUCT = 5
+
+# The value of a written number that every limit below holds, whatever the other numbers are.
+NO_NUMBER = 0.0
+
+
+def build_stated_number(number: float) -> float:
+    """The number as a data file of the written model states it, in six significant digits."""
+    return float(f"{number:g}")
+
+
+def _build_digit_step(number: float) -> float:
+    """One unit of the last digit that a data file of the written model states."""
+    return 10.0 ** (math.floor(math.log10(abs(number))) - WRITTEN_DIGITS + 1)
+
+
+def _build_largest_held(start: float, is_held: Callable[[float], bool]) -> float:
+    """The largest number that a data file states and that the rule holds, from a first guess."""
+    number = build_stated_number(start)
+    while not is_held(number):
+        number = build_stated_number(number - _build_digit_step(number))
+    while is_held(build_stated_number(number + _build_digit_step(number))):
+        number = build_stated_number(number + _build_digit_step(number))
+    return number
+
+
+def _is_product_held(number: float) -> bool:
+    """Whether GNU MathProg holds the longest product of this number with itself."""
+    try:
+        return number**LONGEST_PRODUCT <= PRODUCT_LIMIT
+    except OverflowError:
+        return False
+
+
+# The largest magnitude that the written model holds. The model file multiplies up to
+# `LONGEST_PRODUCT` values of a data file in one term, and it divides one by another, so a
+# magnitude up to this makes every such product and every such quotient a number.
+LARGEST_NUMBER = _build_largest_held(PRODUCT_LIMIT ** (1.0 / LONGEST_PRODUCT), _is_product_held)
+
+# The smallest magnitude that the written model holds, other than 0. The reciprocal of the
+# largest keeps a quotient of two written numbers a number, and it sits far above the smallest
+# double, which the reader of GNU MathProg reads as 0.
+SMALLEST_NUMBER = 1.0 / LARGEST_NUMBER
+
+# What a report says against one value that the written model holds no row for.
+UNHELD_NUMBER_NOTE = (
+    "the value of {parameter} comes to {value}, which the written model holds no row for. The "
+    "model file multiplies up to {longest:d} values of a data file in one term. So the written "
+    "model holds 0 alone, or a magnitude of {smallest:g} to {largest:g}"
 )
-UNWRITABLE_WARNING = (
+UNHELD_NUMBER_WARNING = (
     "%s: %d value(s) of the group come to a number that the written model cannot hold, so it "
     "holds no row for each: %s"
-)
-
-# What a report says against one factor whose product with 8760 is above the largest double.
-LARGE_FACTOR_NOTE = (
-    "the value of {parameter} comes to {value}, and the model file multiplies the factor of a "
-    "capacity by the 8760 of CapacityToActivityUnit, which a factor above {largest} overflows, "
-    "so the written model holds no row for this key"
-)
-LARGE_FACTOR_WARNING = (
-    "%s: %d factor(s) of the group come to a number that the model file overflows where it "
-    "multiplies by 8760, so the written model holds no row for each: %s"
 )
 
 # The smallest life that the written model holds. The model file states
@@ -65,11 +96,19 @@ LARGE_FACTOR_WARNING = (
 # GNU MathProg before it generates the model.
 SMALLEST_LIFE = 0.0
 
-# Each parameter that states the life of a component, which the model file divides by.
-# `OperationalLifeStorage` and `OperationalLifeTrade` stay out: the model file declares no
-# `CapitalRecoveryFactorStorage`, it divides by a storage life inside a conditional constraint
-# alone, and it declares no trade life at all.
+# Each parameter that states a life that the model file divides by. `OperationalLifeStorage`
+# and `OperationalLifeTrade` stay out: the model file declares no `CapitalRecoveryFactorStorage`
+# and no trade life, and it divides by a storage life in `SI7_SalvageValueStorageAtEndOfPeriod2`
+# alone, which runs where the storage discount rate is 0 and the written rate is above 0.
 DIVISOR_PARAMETERS: frozenset[str] = frozenset({InvestmentParameter.LIFETIME})
+
+# Each parameter that states a life that the model file raises the discount rate to the power
+# of. `SV1_SalvageValueAtEndOfPeriod1` states that power over a technology life, and
+# `SI8_SalvageValueStorageAtEndOfPeriod3` states it over a storage life. The written model
+# states `DepreciationMethod` 1 and a storage rate above 0, so both constraints run.
+EXPONENT_PARAMETERS: frozenset[str] = frozenset(
+    {InvestmentParameter.LIFETIME, InvestmentParameter.STORAGE_LIFETIME}
+)
 
 # What a report says against one value of a life that no component holds.
 NO_LIFE_NOTE = (
@@ -83,7 +122,7 @@ NO_LIFE_WARNING = (
 
 # What a report says against one life so small that the divisor of the model file rounds to 0.
 ZERO_DIVISOR_NOTE = (
-    "the value of {parameter} comes to {value}, and the model file divides by 1 less the "
+    "the value of {parameter} comes to {value}, and the model file divides by 1 less 1 plus the "
     "discount rate of {rate:g} to the power of minus that life, which a double rounds to 1, so "
     "the written model holds no row for this key"
 )
@@ -95,7 +134,7 @@ ZERO_DIVISOR_WARNING = (
 # What a report says against one life that the model file cannot raise the discount rate to.
 LONG_LIFE_NOTE = (
     "the value of {parameter} comes to {value}, and the model file raises 1 plus the discount "
-    "rate of {rate:g} to the power of that life, which a life above {largest:d} overflows, so "
+    "rate of {rate:g} to the power of that life, which a life above {largest:g} overflows, so "
     "the written model holds no row for this key"
 )
 LONG_LIFE_WARNING = (
@@ -114,14 +153,15 @@ UNHELD_YEAR_WARNING = (
 )
 
 
-def build_unwritable_note(parameter: str, number: float) -> str:
-    """What a report says against one value that no data file of the written model holds."""
-    return UNWRITABLE_NOTE.format(parameter=parameter, value=number)
-
-
-def build_large_factor_note(parameter: str, number: float) -> str:
-    """What a report says against one factor whose product with 8760 is no number."""
-    return LARGE_FACTOR_NOTE.format(parameter=parameter, value=number, largest=LARGEST_FACTOR)
+def build_unheld_number_note(parameter: str, number: float) -> str:
+    """What a report says against one value that the written model holds no row for."""
+    return UNHELD_NUMBER_NOTE.format(
+        parameter=parameter,
+        value=number,
+        longest=LONGEST_PRODUCT,
+        smallest=SMALLEST_NUMBER,
+        largest=LARGEST_NUMBER,
+    )
 
 
 def build_no_life_note(parameter: str, number: float) -> str:
@@ -135,7 +175,7 @@ def build_long_life_note(parameter: str, number: float) -> str:
         parameter=parameter,
         value=number,
         rate=read_written_discount_rate(),
-        largest=build_largest_exponent(),
+        largest=build_largest_life(),
     )
 
 
@@ -151,18 +191,23 @@ def build_unheld_year_note(parameter: str, year: int | None) -> str:
     return UNHELD_YEAR_NOTE.format(parameter=parameter, year=year)
 
 
-def is_writable_number(number: float) -> bool:
+def is_number_held(number: float) -> bool:
     """Whether a data file of the written model states this number.
 
     The leg sums two Sienna fields for one key of some parameters, and a sum of two numbers
-    that each fit a double is not always one.
+    that each fit a double is not always one. A magnitude outside the range stops GNU MathProg
+    where the model file multiplies or divides the value.
     """
-    return math.isfinite(number)
+    if not math.isfinite(number):
+        return False
+    return number == NO_NUMBER or SMALLEST_NUMBER <= abs(number) <= LARGEST_NUMBER
 
 
-def is_factor_held(parameter: str, number: float) -> bool:
-    """Whether the product of this factor and `CapacityToActivityUnit` is still a number."""
-    return parameter not in FACTOR_PARAMETERS or abs(number) <= LARGEST_FACTOR
+def express_is_number_held(column: str) -> pl.Expr:
+    """Whether a data file of the written model states the number in this column of a table."""
+    magnitude = pl.col(column).abs()
+    inside = (magnitude >= SMALLEST_NUMBER) & (magnitude <= LARGEST_NUMBER)
+    return pl.col(column).is_finite() & (inside | (pl.col(column) == NO_NUMBER))
 
 
 def is_life_held(parameter: str, number: float) -> bool:
@@ -176,7 +221,7 @@ def is_long_life_held(parameter: str, number: float) -> bool:
     `SV1_SalvageValueAtEndOfPeriod1` and `SI8_SalvageValueStorageAtEndOfPeriod3` state that
     power, so a life above the limit stops GNU MathProg while it generates the model.
     """
-    return parameter not in DIVISOR_PARAMETERS or number <= build_largest_exponent()
+    return parameter not in EXPONENT_PARAMETERS or number <= build_largest_life()
 
 
 def is_divisor_held(parameter: str, number: float) -> bool:
@@ -195,33 +240,37 @@ def build_life_divisor(life: float) -> float:
     return float(1.0 - (1.0 + read_written_discount_rate()) ** (-life))
 
 
-# The largest result that GNU MathProg holds for a power. GLPK refuses `2 ** 1023`, which is
-# exactly half of the largest double, and it holds `1.05 ** 14533`, which is below that half.
-LARGEST_POWER = sys.float_info.max / 2
+# The largest logarithm that GNU MathProg holds for a power. GLPK reads a power through the
+# logarithm of its base, and it refuses a power whose exponent times that logarithm is above
+# `0.999` of the logarithm of the largest double: it holds `1.05 ** 14533.1` and refuses
+# `1.05 ** 14533.2`.
+LARGEST_LOGARITHM = 0.999 * math.log(sys.float_info.max)
+
+
+@cache
+def build_largest_life() -> float:
+    """The largest life that 1 plus the discount rate holds as a power under GNU MathProg.
+
+    The model file raises that base to the life of a technology and to the life of a storage,
+    and a life states a fraction of a year, so the limit is no whole number.
+    """
+    rate = read_written_discount_rate()
+    start = LARGEST_LOGARITHM / math.log1p(rate)
+    return _build_largest_held(start, lambda life: _is_power_held(rate, life))
 
 
 @cache
 def build_largest_exponent() -> int:
     """The largest whole exponent that 1 plus the discount rate holds under GNU MathProg.
 
-    The model file raises that base to the span of the years of the model and to the life of a
-    technology, so a wider exponent stops GNU MathProg before it writes the model.
+    The model file raises that base to the span of the years of the model, which is whole.
     """
-    rate = read_written_discount_rate()
-    exponent = int(math.log(LARGEST_POWER) / math.log1p(rate))
-    while not _is_power_held(rate, exponent):
-        exponent -= 1
-    while _is_power_held(rate, exponent + 1):
-        exponent += 1
-    return exponent
+    return int(build_largest_life())
 
 
-def _is_power_held(rate: float, exponent: int) -> bool:
-    """Whether GNU MathProg holds 1 plus the rate to the power of this whole exponent."""
-    try:
-        return (1.0 + rate) ** exponent < LARGEST_POWER
-    except OverflowError:
-        return False
+def _is_power_held(rate: float, exponent: float) -> bool:
+    """Whether GNU MathProg holds 1 plus the rate to the power of this exponent."""
+    return abs(exponent * math.log1p(rate)) <= LARGEST_LOGARITHM
 
 
 # The divisor that stops GNU MathProg where `CapitalRecoveryFactor` comes to it.

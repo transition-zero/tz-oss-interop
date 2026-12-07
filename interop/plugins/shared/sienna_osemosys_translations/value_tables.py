@@ -43,31 +43,31 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    LARGE_FACTOR_WARNING,
     LONG_LIFE_WARNING,
     NO_LIFE_WARNING,
+    UNHELD_NUMBER_WARNING,
     UNHELD_YEAR_WARNING,
-    UNWRITABLE_WARNING,
     ZERO_DIVISOR_WARNING,
     AbsentValue,
     WrittenValue,
     WrittenValues,
-    build_large_factor_note,
     build_long_life_note,
     build_no_life_note,
+    build_unheld_number_note,
     build_unheld_year_note,
-    build_unwritable_note,
     build_zero_divisor_note,
     is_divisor_held,
-    is_factor_held,
     is_life_held,
     is_long_life_held,
-    is_writable_number,
+    is_number_held,
 )
 from interop.plugins.shared.sienna_osemosys_translations.years import is_year_written
 from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
+
+# What keys one row of a parameter table: the parameter, its key columns and its own year.
+_ValueKey = tuple[str, tuple[tuple[str, str], ...], int | None]
 
 _REPEATED_NOTE = (
     "another component of the group states {kept:g} for this key of {parameter}, and an "
@@ -107,15 +107,10 @@ class _ValueFault(NamedTuple):
     warning: str
 
 
-def _is_unwritable(value: WrittenValue) -> bool:
+def _is_number_unheld(value: WrittenValue) -> bool:
     """A Sienna field can state a number whose own units reach the written model as a number
-    that no datafile holds."""
-    return not is_writable_number(value.value)
-
-
-def _is_factor_unheld(value: WrittenValue) -> bool:
-    """A factor whose product with 8760 is above the largest double stops GNU MathProg."""
-    return not is_factor_held(value.parameter, value.value)
+    that no data file holds, or that the model file overflows where it multiplies it."""
+    return not is_number_held(value.value)
 
 
 def _is_life_unheld(value: WrittenValue) -> bool:
@@ -134,8 +129,7 @@ def _is_divisor_unheld(value: WrittenValue) -> bool:
 
 
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
-    _ValueFault(_is_unwritable, build_unwritable_note, UNWRITABLE_WARNING),
-    _ValueFault(_is_factor_unheld, build_large_factor_note, LARGE_FACTOR_WARNING),
+    _ValueFault(_is_number_unheld, build_unheld_number_note, UNHELD_NUMBER_WARNING),
     _ValueFault(_is_life_unheld, build_no_life_note, NO_LIFE_WARNING),
     _ValueFault(_is_long_life_unheld, build_long_life_note, LONG_LIFE_WARNING),
     _ValueFault(_is_divisor_unheld, build_zero_divisor_note, ZERO_DIVISOR_WARNING),
@@ -212,21 +206,36 @@ def _list_single_values(values: Sequence[WrittenValue], recorder: ScopedRecorder
     The values that reach here state a number that the default of their parameter does not
     hold, so each one writes a row and two of one key would write two rows of it.
     """
-    kept: dict[tuple[str, tuple[tuple[str, str], ...], int | None], WrittenValue] = {}
-    agreed: list[WrittenValue] = []
-    repeated: list[tuple[WrittenValue, WrittenValue]] = []
+    keyed = _build_keyed_values(values)
+    _report_repeated(keyed.repeated, recorder)
+    written = list(keyed.kept.values())
+    return _SingleValues(written, [*written, *keyed.agreed])
+
+
+class _KeyedValues(NamedTuple):
+    """The value that each key holds, and each later value of a key that one already holds.
+
+    `agreed` holds each later value that states the number that its key already holds, and
+    `repeated` pairs each later value that states another number with the value that it reads.
+    """
+
+    kept: dict[_ValueKey, WrittenValue]
+    agreed: list[WrittenValue]
+    repeated: list[tuple[WrittenValue, WrittenValue]]
+
+
+def _build_keyed_values(values: Sequence[WrittenValue]) -> _KeyedValues:
+    """Each value of the group, against the key that it writes a row of."""
+    keyed = _KeyedValues({}, [], [])
     for value in values:
         key = _build_key(value)
-        held = kept.get(key)
-        if held is None or value.parameter in _SUMMED_PARAMETERS:
-            kept[key] = _build_summed_value(held, value)
-        elif held.value == value.value:
-            agreed.append(value)
+        if key not in keyed.kept or value.parameter in _SUMMED_PARAMETERS:
+            keyed.kept[key] = _build_summed_value(keyed.kept.get(key), value)
+        elif keyed.kept[key].value == value.value:
+            keyed.agreed.append(value)
         else:
-            repeated.append((value, held))
-    _report_repeated(repeated, recorder)
-    written = list(kept.values())
-    return _SingleValues(written, [*written, *agreed])
+            keyed.repeated.append((value, keyed.kept[key]))
+    return keyed
 
 
 def _build_summed_value(held: WrittenValue | None, value: WrittenValue) -> WrittenValue:
@@ -243,7 +252,7 @@ def _build_summed_value(held: WrittenValue | None, value: WrittenValue) -> Writt
     )
 
 
-def _build_key(value: WrittenValue) -> tuple[str, tuple[tuple[str, str], ...], int | None]:
+def _build_key(value: WrittenValue) -> _ValueKey:
     """What one row of the written model is keyed by: its parameter, its keys and its year."""
     return value.parameter, tuple(sorted(value.keys.items())), value.year
 

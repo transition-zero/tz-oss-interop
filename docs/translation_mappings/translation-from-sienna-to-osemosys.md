@@ -793,6 +793,31 @@ it leaves the rest out. A value that such a year keys reaches no row either, bec
 written model holds no row of that year. The report names the record of the sidecar that states
 the year.
 
+**Every written number sits in one range, which GNU MathProg holds whatever it does with it.**
+GLPK guards each floating-point operation at `0.999` of the limit of a double: it refuses a
+product above `0.999` of the largest double, and it refuses a power whose exponent times the
+logarithm of its base is above `0.999` of the logarithm of the largest double. The longest run
+of data file values that one term of the model file multiplies is five, which the 'Minimum
+Annual activity' check states. So the written model holds 0, or a magnitude from the fifth root
+of that product limit down to its reciprocal, which is 2.2e-62 to 4.47e61. Five numbers of that
+range multiply to a number, and one divided by another is a number too, so no arithmetic of the
+model file over the data of the written model overflows.
+
+The range also keeps every written number above the smallest double, which the reader of GNU
+MathProg reads as 0. A `YearSplit` that reaches the model as 0 stops `EQ_SpecifiedDemand`
+wherever a fuel states a demand, so that one rule covers the reader as well as the arithmetic.
+
+otoole writes a data file with the format `%g`, which states six significant digits, so a
+written value reaches GNU MathProg rounded. The limit itself is a number of six digits, and
+rounding to six digits never raises a value above it, so the leg compares the value that the
+sidecar states and the model reads the same verdict.
+
+The writer of the values of each component group reports a value outside the range against the
+Sienna field behind it. A group that writes a table of its own reaches no such writer, so a
+pass over the finished tables, `drop_unheld_numbers`, drops what is left and names the key of
+the row. The demand of a load is the one value that a group derives over a whole series, so a
+load of 6e304 MW reaches the written model through that pass and not through a writer.
+
 **A floor above its own ceiling reaches no row of the written model.** The model file states
 eight `check` statements over the data of a model, and GNU MathProg stops before it generates
 the model where one of them fails. Two of the eight read a pair of bounds that this leg writes:
@@ -801,23 +826,27 @@ model period activity check refuses a floor of the whole horizon below the sum o
 the years. Each component group writes its own rows, so no group sees the bound that another
 group wrote. A pass over the finished tables, `drop_crossed_bounds`, drops the floor of each
 pair that crosses and keeps the ceiling, because a ceiling bounds the model where a floor
-forces it and the default of a floor is 0. The other six checks read
-`TotalAnnualMinCapacityInvestment` and `TotalAnnualMaxCapacity`, which no step of this leg
-writes, so each of those checks reads its own condition and never fails.
+forces it and the default of a floor is 0.
 
-**A factor whose product with 8760 is no finite number reaches no row either.**
-`CAa4_Constraint_Capacity` and `CAb1_PlannedMaintenance` are the two equations that multiply a
-factor by the 8760 of `CapacityToActivityUnit`, so the rule covers `CapacityFactor` and
-`AvailabilityFactor` alone. Every other value of the written model meets no such product,
-because the capacity beside it is the variable `TotalCapacityAnnual` and not a parameter.
+The pass reads the horizon check the way GNU MathProg reads it. It sums the floors of the years
+one at a time, in the order of the `YEAR` set, over the values that the data file states, so
+the sum of 1.000006 and 1.000006 is the 2.00002 that the model reads and not the 2.000012 that
+a compensated sum gives. The sum of no year is 0, so a floor of the whole horizon below 0 goes
+out although no year of that technology states a floor at all.
 
-**A share of the fleet that 8760 overflows leaves its technology no share at all.** The share
-of a timeslice is the megawatts of its hour over the fleet of the technology, so a fleet far
-below the megawatts states a share that the product overflows. A timeslice with no row takes
-the default share of the whole fleet, and GNU MathProg refuses a parameter that states some
-keys of a group and not others, so the writer of the shares drops every share of that one
-technology rather than the one share. The fleet of the technology then bounds what it can make,
-and the report names the base power behind the share.
+Four of the other six checks read `TotalAnnualMinCapacityInvestment` and
+`TotalAnnualMaxCapacity`, which no step of this leg writes. The last two check that the
+`YearSplit` of a year sums to between 0.9999 and 1.0001. The reader of the calendar checks that
+sum over the shares that the data file states, and it reports the hours that the records cover
+where the sum falls outside the band, so the user reads the gap before a solver does.
+
+**A share of the fleet that the written model cannot hold leaves its technology no share at
+all.** The share of a timeslice is the megawatts of its hour over the fleet of the technology,
+so a fleet far below the megawatts states a share outside the range although both numbers sit
+inside it. A timeslice with no row takes the default share of the whole fleet, and GNU MathProg
+refuses a parameter that states some keys of a group and not others, so the writer of the shares
+drops every share of that one technology rather than the one share. The fleet of the technology
+then bounds what it can make, and the report names the base power behind the share.
 
 **A life that no component holds reaches no row of the written model.** The model file states
 `CapitalRecoveryFactor` as 1 less the discount rate to the power of minus 1, over 1 less that
@@ -833,19 +862,21 @@ generates. Three rules of the writer of the values drop a row of `OperationalLif
   states the one default of the canonical schema and the leg reads that rate to find the
   divisor. At the default of 0.05 a life of 1e-15 reaches this rule.
 - A life that the model file cannot raise 1 plus the discount rate to overflows a power.
-  `SV1_SalvageValueAtEndOfPeriod1` states that power, and GNU MathProg refuses a power at or
-  above half of the largest double, which `2 ** 1023` is. At the rate of 0.05 the largest whole
-  exponent is 14533, so a life above 14533 years reaches this rule.
+  `SV1_SalvageValueAtEndOfPeriod1` states that power over a technology life, and
+  `SI8_SalvageValueStorageAtEndOfPeriod3` states it over a storage life, so this one rule covers
+  `OperationalLife` and `OperationalLifeStorage`. A life states a fraction of a year and the
+  model file raises the rate to the life itself, so the limit is no whole number: at the rate of
+  0.05 it is 14533.1 years, and the leg writes that life and drops 14533.2.
 
 Each drop records a `NOT_MAPPED` against the Sienna field behind the value, and each rule
 writes one warning that names a few. The technology keeps every other value that it states, and
 the written model reads the default of 1 year that the canonical schema states.
 
-`OperationalLifeStorage` and `OperationalLifeTrade` take no such rule. The model file declares
-no `CapitalRecoveryFactorStorage`, and it divides by a storage life inside `SI7` and `SI8`
-alone, which hold for one depreciation method and one window of years. The canonical default of
-`OperationalLifeStorage` is 0, so a drop would write the same number that it rejects. The model
-file declares no trade life at all.
+`OperationalLife` alone takes the two rules of a divisor. The model file declares no
+`CapitalRecoveryFactorStorage`, and it divides by a storage life in
+`SI7_SalvageValueStorageAtEndOfPeriod2` alone, which runs where the storage discount rate is 0
+and the written rate is above 0. `SI8` needs a storage life above 1 year before it runs, so its
+own divisor is never 0 either. The model file declares no trade life at all.
 
 **The ratio of one key reaches no row where the written model cannot hold its sum.** An
 activity ratio states how much of one fuel one unit of the activity of a mode moves, and two
@@ -864,6 +895,11 @@ number, so the leg drops the `YEAR` member of each year above 9007199254740992 a
 value that holds in it. Each drop records a `NOT_MAPPED` against the Sienna field
 behind it and writes one warning that names a few. Every other year of the sidecar, and every
 other value of the same component, still reaches the written model.
+
+A reader of the components keeps such a year out of its own table too, because the table would
+stop the translation before any rule could report the year. The reader of the constraint records
+carries the place of a limit in the table and reads the year from the record itself, so a limit
+of the year 9223372036854775808 reports like any other year that no row keys.
 
 **The `DaySplit` of a day structure that the leg writes is a translator default.** One bracket of
 such a structure covers one step inside one day, which the hours of one date of the calendar
@@ -1815,7 +1851,7 @@ was taken, and it reports the sum where the records of the sidecar cover part of
 states `DiscountFactor` as 1 plus the discount rate, to the power of the year less the first
 year of the set. The leg writes one `YEAR` member for each year that a `ByYear` field of the
 sidecar names, and nothing bounds the span between the first and the last of them. At the
-default rate of 0.05 that power overflows a double at a span near 14,550 years, and a lower
+default rate of 0.05 that power overflows at a span near 14,533 years, and a lower
 rate holds a wider span. The leg cannot know the rate that a reader of the written model sets,
 so a report written now would name a fault that another rate removes. A later rung could report
 the span against the rate of the model, which is about 15 lines in the frame step.

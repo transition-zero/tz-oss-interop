@@ -183,11 +183,11 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
       | R1     | DAM     | 700800 |
     And the file "decisions.md" contains "`sienna.HydroTurbine.DAM_G.base_power` = 50.0 MW<br>`sienna.HydroTurbine.DAM_H.base_power` = 30.0 MW"
 
-  Scenario: a rate that is no finite number reaches no row of the written model
-    A Sienna field can state a number whose rate over a year is no finite number, and GNU
-    MathProg reads no such number in a datafile, so the leg writes no row for it and keeps
-    every other value of the reservoir.
-    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 1e308
+  Scenario: a rate that the written model cannot hold reaches no row of the written model
+    A Sienna field can state an inflow whose rate over a year sits outside the range of a
+    written number, which GNU MathProg overflows where the model file multiplies it, so the
+    leg writes no row for the rate and keeps every other value of the reservoir.
+    Given the system contains a HydroReservoir "DAM" with max_level 1000 initial_level 600 inflow 1e58
     And the HydroReservoir "DAM" states "level_data_type" set to "ENERGY"
     And the HydroReservoir "DAM" feeds the HydroTurbine "DAM_G"
     When I write the Sienna system out as an otoole model in "outputs/model"
@@ -196,11 +196,11 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE  |
       | R1     | DAM_G      | 2020 | 50     |
-      | R1     | DAM_inflow | 2020 | 1e+308 |
+      | R1     | DAM_inflow | 2020 | 1e+58  |
     And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
       | REGION | STORAGE | VALUE  |
       | R1     | DAM     | 438000 |
-    And the file "decisions.md" contains "is no number that a data file states"
+    And the file "decisions.md" contains "which the written model holds no row for"
     And the log contains "value(s) of the group come to a number that the written model cannot hold"
 
   Scenario: the outflow of the reservoir reaches no table, and is reported

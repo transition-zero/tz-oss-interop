@@ -151,13 +151,13 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
   Scenario: a representative period whose share of the year rounds to 0 is left out
     EQ_SpecifiedDemand divides the annual demand of a fuel by the YearSplit of each timeslice,
     so a share of 0 stops GNU MathProg wherever a fuel states a demand. A weight of 5e-324 is
-    above 0 and gives a share of 0, because a double holds no smaller number.
+    above 0 and gives a share that a data file of the written model states as 0.
     Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 24 hours with weight 5e-324
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 4 rows
     And the file "decisions.md" contains "`sienna.representative_period.S1/D1.weight` = 5e-324"
-    And the file "decisions.md" contains "that weight over the 8760 hours of a year is 0 in a double"
+    And the file "decisions.md" contains "over the 8760 hours of a year is no share that a data file states"
     And the log contains "no span of the year that the leg can read"
 
   Scenario: a representative period whose last hour no calendar can hold is left out

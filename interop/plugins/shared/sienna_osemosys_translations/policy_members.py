@@ -19,7 +19,7 @@ model already states for it.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import polars as pl
 
@@ -157,29 +157,9 @@ def _report_binary_tags(members: pl.DataFrame, recorder: ScopedRecorder) -> None
 def _report_members(members: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
     """Each member that reaches a row, of the three that keep a member out of the model."""
     kept = members
-    for keep, report in _list_member_rules():
-        kept, _ = report_not_mapped(kept, keep, report, recorder)
+    for rule in _MEMBER_RULES:
+        kept, _ = report_not_mapped(kept, rule.keep, rule.report, recorder)
     return kept
-
-
-def _list_member_rules() -> list[tuple[pl.Expr, SkipReport]]:
-    """Each member that no parameter holds, that no region places, or whose share is no share."""
-    return [
-        (
-            pl.col(MEMBER_PARAMETER).is_not_null(),
-            _build_report("name a member that no tag of the policy holds", _NO_PARAMETER_NOTE),
-        ),
-        (
-            pl.col(MEMBER_REGION).is_not_null(),
-            _build_report("name no region of the written model", _NO_REGION_NOTE),
-        ),
-        (
-            _express_is_share_held(),
-            _build_report(
-                "state a weight that a share of the written model cannot hold", _build_share_note
-            ),
-        ),
-    ]
 
 
 def _express_is_share_held() -> pl.Expr:
@@ -190,6 +170,13 @@ def _express_is_share_held() -> pl.Expr:
         | stated.is_null()
         | ((stated >= SMALLEST_SHARE) & (stated <= LARGEST_SHARE))
     )
+
+
+class _MemberRule(NamedTuple):
+    """One reason that a member of a policy reaches no row, and what a report says."""
+
+    keep: pl.Expr
+    report: SkipReport
 
 
 def _build_share_note(row: dict[str, Any]) -> str:
@@ -297,6 +284,25 @@ def _build_share(row: dict[str, Any]) -> float:
     if _is_binary_tag(row):
         return MEMBERSHIP_FLAG if float(stated) > 0 else NO_MEMBERSHIP_FLAG
     return float(stated)
+
+
+# Each reason that a member of a policy reaches no row of the written model, in order.
+_MEMBER_RULES: tuple[_MemberRule, ...] = (
+    _MemberRule(
+        pl.col(MEMBER_PARAMETER).is_not_null(),
+        _build_report("name a member that no tag of the policy holds", _NO_PARAMETER_NOTE),
+    ),
+    _MemberRule(
+        pl.col(MEMBER_REGION).is_not_null(),
+        _build_report("name no region of the written model", _NO_REGION_NOTE),
+    ),
+    _MemberRule(
+        _express_is_share_held(),
+        _build_report(
+            "state a weight that a share of the written model cannot hold", _build_share_note
+        ),
+    ),
+)
 
 
 def _is_binary_tag(row: dict[str, Any]) -> bool:

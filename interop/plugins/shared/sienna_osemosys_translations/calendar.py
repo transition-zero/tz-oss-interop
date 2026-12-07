@@ -52,6 +52,10 @@ from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
     normalise_member_name,
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    build_stated_number,
+    is_number_held,
+)
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
 
@@ -69,8 +73,9 @@ _UNUSABLE_WEIGHT_REASON = (
     "states a weight of {weight}, which is no share of a year above 0, so the leg leaves it out"
 )
 _SMALL_WEIGHT_REASON = (
-    "states a weight of {weight}, and that weight over the {year:g} hours of a year is 0 in a "
-    "double, which the model file divides a demand by, so the leg leaves the record out"
+    "states a weight of {weight}, and that weight over the {year:g} hours of a year is no "
+    "share that a data file states, which the model file divides a demand by, so the leg "
+    "leaves the record out"
 )
 _UNREACHABLE_REASON = (
     "states the first hour of {hours} hour(s) at {timestamp}, and the last of them is no "
@@ -658,7 +663,7 @@ def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: Scop
     written model covers 24 hours too. The user reads the hours and decides.
     """
     covered = sum(timeslice.weight for timeslice in timeslices)
-    if _is_year_split_held(covered):
+    if _is_year_split_held(timeslices):
         return
     hours = f"{covered:g}"
     destination = build_osemosys_member(TIMESLICE, ALL_COMPONENTS)
@@ -672,14 +677,16 @@ def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: Scop
     log.warning(_PART_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, hours, HOURS_PER_YEAR)
 
 
-def _is_year_split_held(covered: float) -> bool:
-    """Whether the model file accepts the shares of a year that cover this many hours.
+def _is_year_split_held(timeslices: Sequence[Timeslice]) -> bool:
+    """Whether the model file accepts the shares of a year that these timeslices state.
 
-    The leg reports the hours and not the shares, because a user reads the hours of the
-    records. The model file checks the sum of the shares, so the check reads that sum.
+    The model file sums the share of each timeslice as a data file states it, which holds six
+    significant digits, so the check sums the stated shares in that same order.
     """
-    share = covered / HOURS_PER_YEAR
-    return _LOWEST_YEAR_SPLIT_SUM <= share <= _HIGHEST_YEAR_SPLIT_SUM
+    stated = NO_YEAR_SPLIT
+    for timeslice in timeslices:
+        stated += build_stated_number(timeslice.weight / HOURS_PER_YEAR)
+    return _LOWEST_YEAR_SPLIT_SUM <= stated <= _HIGHEST_YEAR_SPLIT_SUM
 
 
 class _RecordFault(NamedTuple):
@@ -768,12 +775,14 @@ def _build_unreachable_fault(record: RepresentativePeriodExtension) -> _RecordFa
 
 
 def _is_share_held(weight: float) -> bool:
-    """Whether the share of the year that this weight gives is a number above 0.
+    """Whether the share of the year that this weight gives is a number the model file holds.
 
-    `EQ_SpecifiedDemand` divides an annual demand by `YearSplit`, so a share of 0 stops GNU
-    MathProg wherever a fuel of the model states a demand.
+    `EQ_SpecifiedDemand` divides an annual demand by `YearSplit`, so a share that a data file
+    states as 0 stops GNU MathProg wherever a fuel of the model states a demand. The reader of
+    GNU MathProg reads a number below the smallest double as 0.
     """
-    return weight / HOURS_PER_YEAR > NO_YEAR_SPLIT
+    share = weight / HOURS_PER_YEAR
+    return share != NO_YEAR_SPLIT and is_number_held(share)
 
 
 # The share of the year that stops the model file, which divides a demand by it.
@@ -833,26 +842,46 @@ def _build_day_type_days(
     records: list[RepresentativePeriodExtension], recorder: ScopedRecorder
 ) -> tuple[DayTypeDays, ...]:
     kept: dict[_DayTypeKey, DayTypeDays] = {}
-    disagreeing = []
-    for record in records:
-        found = _find_record_days(record)
-        if found is None:
-            continue
-        held = kept.setdefault(_build_day_type_key(found.season, found.day_type), found)
-        if held.days != found.days:
-            _record_disagreeing_days(record, held.days, recorder)
-            disagreeing.append(record.name)
-    if disagreeing:
-        log.warning(
-            _DISAGREEING_DAYS_WARNING,
-            SIENNA_TO_OSEMOSYS_PIPELINE,
-            len(disagreeing),
-            name_a_few(sorted(disagreeing)),
-        )
+    disagreeing = [
+        record.name for record in records if _is_record_disagreeing(record, kept, recorder)
+    ]
+    _warn_about_disagreeing_days(disagreeing)
     _report_unusable_days(records, kept, recorder)
     _report_absent_days(records, kept, recorder)
     _report_slotless_days(records, recorder)
     return tuple(kept.values())
+
+
+def _is_record_disagreeing(
+    record: RepresentativePeriodExtension,
+    kept: dict[_DayTypeKey, DayTypeDays],
+    recorder: ScopedRecorder,
+) -> bool:
+    """Whether the record states other days for a day type that an earlier record states.
+
+    The first record of each day type goes into `kept`, so a later record of that day type
+    reads the days that the written model holds and states its own against them.
+    """
+    found = _find_record_days(record)
+    if found is None:
+        return False
+    held = kept.setdefault(_build_day_type_key(found.season, found.day_type), found)
+    if held.days == found.days:
+        return False
+    _record_disagreeing_days(record, held.days, recorder)
+    return True
+
+
+def _warn_about_disagreeing_days(disagreeing: list[str]) -> None:
+    """One warning naming a few of the records that state other days for one day type."""
+    if not disagreeing:
+        return
+    log.warning(
+        _DISAGREEING_DAYS_WARNING,
+        SIENNA_TO_OSEMOSYS_PIPELINE,
+        len(disagreeing),
+        name_a_few(sorted(disagreeing)),
+    )
 
 
 def _report_unusable_days(

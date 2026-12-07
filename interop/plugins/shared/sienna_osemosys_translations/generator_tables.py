@@ -71,9 +71,9 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_flows import 
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.series import build_short_series
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    LARGEST_FACTOR,
-    UNWRITABLE_NOTE,
-    UNWRITABLE_WARNING,
+    UNHELD_NUMBER_WARNING,
+    build_unheld_number_note,
+    express_is_number_held,
 )
 from interop.plugins.shared.translation_runner import SkipReport, filter_component
 from interop.plugins.shared.warning_text import name_a_few
@@ -99,20 +99,19 @@ _FLOW_PARAMETERS = (
 )
 _GENERATOR_COMPONENT = "Generator"
 _GENERATOR_COUNTED_NOUN = "generators"
-_UNWRITABLE_REASON = "state a base power that is no number of megawatts, which stops GNU MathProg"
+_UNWRITABLE_REASON = "state a base power that is no number of megawatts of the written model"
 _UNWRITABLE_NOTE = (
-    "the base power of this generator is no number of megawatts, so no data file of the "
-    "written model states it"
+    "the base power of this generator is no number of megawatts that the written model holds, "
+    "so no data file of it states the power"
 )
 _LARGE_SHARE_NOTE = (
     "the share of the fleet that one timeslice of this technology states comes to a number "
-    "that the model file overflows where it multiplies a share above {largest} by the 8760 of "
-    "CapacityToActivityUnit, so the written model holds no share of this technology and its "
+    "that the written model holds no row for, so it holds no share of this technology and its "
     "fleet alone bounds what it can make"
 )
 _LARGE_SHARE_WARNING = (
-    "%s: %d technology(ies) state a share of the fleet that the model file overflows where it "
-    "multiplies by 8760, so the written model holds no share of each: %s"
+    "%s: %d technology(ies) state a share of the fleet that the written model cannot hold, so "
+    "it holds no share of each: %s"
 )
 _NO_INVESTMENT_DERIVATION = (
     "0, because the base power of the generator is its fleet and the written model prices no "
@@ -206,7 +205,7 @@ def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder)
 
 def _express_is_writable_capacity() -> pl.Expr:
     """Whether a data file of the written model states the base power of the row."""
-    return pl.col(BASE_POWER_MW).is_finite()
+    return express_is_number_held(BASE_POWER_MW)
 
 
 def _set_no_investment(
@@ -281,7 +280,7 @@ def _set_activity_ratios(
 
 def _express_is_writable_flow() -> pl.Expr:
     """Whether a data file of the written model states the summed ratio of one key."""
-    return pl.col(VALUE_COL).is_finite()
+    return express_is_number_held(VALUE_COL)
 
 
 def _report_unwritable_flows(
@@ -300,7 +299,7 @@ def _report_unwritable_flows(
     for row in dropped.iter_rows(named=True):
         recorder.append(_build_unwritable_flow_event(row))
     names = [_build_flow_name(row) for row in unwritable.iter_rows(named=True)]
-    log.warning(UNWRITABLE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    log.warning(UNHELD_NUMBER_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
     return stated.join(unwritable.select(_FLOW_KEYS), on=_FLOW_KEYS, how="anti")
 
 
@@ -310,7 +309,7 @@ def _build_unwritable_flow_event(row: dict[str, Any]) -> TranslationEvent:
     A port that no Sienna field states is one whose ratio the leg fixed itself, so the event
     names the row of the written model that the key reached no row of.
     """
-    note = UNWRITABLE_NOTE.format(parameter=row[PARAMETER], value=row[_SUMMED_VALUE])
+    note = build_unheld_number_note(str(row[PARAMETER]), row[_SUMMED_VALUE])
     destination = build_osemosys_parameter(
         str(row[PARAMETER]), _build_flow_name(row), row[_SUMMED_VALUE], UNIT_PER_UNIT
     )
@@ -386,11 +385,11 @@ def _drop_large_shares(
     """The shares of each technology that the model file can multiply by 8760.
 
     `CAa4_Constraint_Capacity` multiplies the share of a timeslice by the 8760 of
-    `CapacityToActivityUnit`, so a share above the limit stops GNU MathProg. A timeslice with
-    no row takes the default share of the whole fleet, so the leg drops every share of that one
-    technology rather than the one share, and the fleet alone then bounds what it can make.
+    `CapacityToActivityUnit`, so a share that the written model holds no row for stops GNU
+    MathProg. A timeslice with no row takes the default share of the whole fleet, so the leg
+    drops every share of that one technology rather than the one share.
     """
-    large = pl.col(SHARE).abs() > LARGEST_FACTOR
+    large = ~express_is_number_held(SHARE)
     named = shares.filter(large.any().over(REGION, TECHNOLOGY)).select(REGION, TECHNOLOGY).unique()
     if named.height == 0:
         return shares
@@ -405,9 +404,7 @@ def _report_large_shares(
     unheld = generators.join(named, on=[REGION, TECHNOLOGY], how="semi")
     for row in unheld.iter_rows(named=True):
         source = _build_source(row, row[BASE_POWER_ATTRIBUTE], row[BASE_POWER_MW], UNIT_MW)
-        recorder.append(
-            build_not_mapped([source], _LARGE_SHARE_NOTE.format(largest=LARGEST_FACTOR))
-        )
+        recorder.append(build_not_mapped([source], _LARGE_SHARE_NOTE))
     names = unheld[TECHNOLOGY].to_list()
     log.warning(_LARGE_SHARE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
