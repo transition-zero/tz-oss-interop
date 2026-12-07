@@ -15,12 +15,16 @@ reader therefore gives a year outside the exact range back on its own, and the c
 from __future__ import annotations
 
 import functools
+from collections.abc import Sequence
 from typing import NamedTuple, get_args, get_origin
 
 from pydantic import BaseModel
 
 from interop.core.extension_records import ByYear, ExtensionRecord, FlagByYear
 from interop.core.extensions import ExtensionReader, Extensions
+from interop.plugins.shared.sienna_osemosys_translations.written_values import (
+    build_largest_exponent,
+)
 
 _YEAR_KEYED = (ByYear, FlagByYear)
 # The field that a nested record names one year of its own under.
@@ -40,37 +44,67 @@ class RecordYear(NamedTuple):
 
 
 class SidecarYears(NamedTuple):
-    """The years that the sidecar names: the ones the written model holds, and the rest."""
+    """The years that the sidecar names: the ones the written model holds, and the rest.
+
+    `unheld` holds each year that no canonical table keys. `wide` holds each year that sits so
+    far from the first year of the model that GNU MathProg cannot raise the discount rate to
+    the span between them.
+    """
 
     held: list[int]
     unheld: list[RecordYear]
+    wide: list[RecordYear]
 
 
 def list_sidecar_years(reader: ExtensionReader) -> SidecarYears:
     """The years of the whole sidecar, in order. Reading them marks no record as read."""
-    held: set[int] = set()
-    unheld: list[RecordYear] = []
-    for kind, model in _build_models_by_kind().items():
-        for record in reader.read(model).list_records():
-            for year in sorted(_list_record_years(record)):
-                _add_year(RecordYear(kind, record.name, year), held, unheld)
-    return SidecarYears(sorted(held), unheld)
+    stated = _list_stated_years_of_sidecar(reader)
+    unheld = [record for record in stated if not is_year_held(record.year)]
+    inside = [record for record in stated if is_year_held(record.year)]
+    first = min((record.year for record in inside), default=None)
+    wide = [record for record in inside if not _is_span_held(first, record.year)]
+    held = {record.year for record in inside} - {record.year for record in wide}
+    return SidecarYears(sorted(held), unheld, wide)
 
 
-def _add_year(stated: RecordYear, held: set[int], unheld: list[RecordYear]) -> None:
-    """Put the year with the ones the written model holds, or with the ones it does not."""
-    if is_year_held(stated.year):
-        held.add(stated.year)
-    else:
-        unheld.append(stated)
+def _list_stated_years_of_sidecar(reader: ExtensionReader) -> list[RecordYear]:
+    """One entry for each year that each record of the sidecar states."""
+    return [
+        RecordYear(kind, record.name, year)
+        for kind, model in _build_models_by_kind().items()
+        for record in reader.read(model).list_records()
+        for year in sorted(_list_record_years(record))
+    ]
 
 
 def is_year_held(year: int | None) -> bool:
-    """Whether the written model holds this year under a name of its own.
+    """Whether a canonical table keys this year under a name of its own.
 
     A value with no year of its own holds in every year of the model, so every table keys it.
     """
     return year is None or SMALLEST_YEAR <= year <= LARGEST_YEAR
+
+
+def is_year_written(year: int | None, years: Sequence[int]) -> bool:
+    """Whether the written model holds a row of this year.
+
+    A value with no year of its own holds in every year of the model, so every table keys it.
+    """
+    return year is None or year in years
+
+
+def _is_span_held(first: int | None, year: int) -> bool:
+    """Whether GNU MathProg can raise the discount rate to the span from the first year."""
+    return first is None or year - first <= build_largest_span()
+
+
+def build_largest_span() -> int:
+    """The widest span of years that GNU MathProg holds, at the rate the written model states.
+
+    `SV4_SalvageValueDiscountedToStartYear` and `SI9_SalvageValueStorageDiscountedToStartYear`
+    raise 1 plus the discount rate to the power of 1 more than that span.
+    """
+    return build_largest_exponent() - 1
 
 
 def _build_models_by_kind() -> dict[str, type[ExtensionRecord]]:

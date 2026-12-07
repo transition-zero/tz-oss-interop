@@ -58,6 +58,7 @@ from interop.plugins.shared.sienna_osemosys_translations.years import (
     LARGEST_YEAR,
     SMALLEST_YEAR,
     RecordYear,
+    build_largest_span,
     list_sidecar_years,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -78,6 +79,15 @@ _UNHELD_YEAR_NOTE = (
 _UNHELD_YEAR_WARNING = (
     "%s: %d year(s) of the sidecar sit outside the range that a canonical table holds, so the "
     "written model holds no row of each: %s"
+)
+_WIDE_YEAR_NOTE = (
+    "the model file raises 1 plus the discount rate to the power of 1 more than the span of "
+    "the years of the model, and GNU MathProg holds no span above {largest:d}, so the written "
+    "model holds no row of this year"
+)
+_WIDE_YEAR_WARNING = (
+    "%s: %d year(s) of the sidecar sit further from the first year of the model than GNU "
+    "MathProg can raise the discount rate to, so the written model holds no row of each: %s"
 )
 
 
@@ -134,6 +144,7 @@ def build_model_years(
     """
     named = list_sidecar_years(reader)
     _report_unheld_years(named.unheld, recorder)
+    _report_wide_years(named.wide, recorder)
     if named.held:
         return named.held
     return [_build_undated_year(records, window, recorder)]
@@ -153,6 +164,22 @@ def _report_unheld_years(unheld: list[RecordYear], recorder: ScopedRecorder) -> 
         recorder.append(build_not_mapped([source], note))
     names = [f"{stated.name} {stated.year}" for stated in unheld]
     log.warning(_UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+
+
+def _report_wide_years(wide: list[RecordYear], recorder: ScopedRecorder) -> None:
+    """One `NOT_MAPPED` event for each year that sits too far from the first year of the model.
+
+    The leg keeps every year that the model file can raise the discount rate to, and it leaves
+    the rest out. The event names the record that states the year.
+    """
+    if not wide:
+        return
+    for stated in wide:
+        source = build_sienna_source(stated.kind, stated.name, _YEAR_FIELD, stated.year)
+        note = _WIDE_YEAR_NOTE.format(largest=build_largest_span())
+        recorder.append(build_not_mapped([source], note))
+    names = [f"{stated.name} {stated.year}" for stated in wide]
+    log.warning(_WIDE_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _build_undated_year(

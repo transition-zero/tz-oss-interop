@@ -193,11 +193,14 @@ Feature: sienna-to-osemosys-csv turns each Sienna reservoir into an OSeMOSYS sto
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/StorageMaxChargeRate.csv" holds no row
-    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" has 1 rows
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE  |
+      | R1     | DAM_G      | 2020 | 50     |
+      | R1     | DAM_inflow | 2020 | 1e+308 |
     And the otoole CSV file "outputs/model/csv/StorageMaxDischargeRate.csv" states the values:
       | REGION | STORAGE | VALUE  |
       | R1     | DAM     | 438000 |
-    And the file "decisions.md" contains "overflows the model file"
+    And the file "decisions.md" contains "is no number that a data file states"
     And the log contains "value(s) of the group come to a number that the written model cannot hold"
 
   Scenario: the outflow of the reservoir reaches no table, and is reported

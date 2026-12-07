@@ -43,25 +43,28 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_osemosys_parameter,
 )
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    LARGEST_VALUE,
-    NO_LIFE_NOTE,
+    LARGE_FACTOR_WARNING,
+    LONG_LIFE_WARNING,
     NO_LIFE_WARNING,
-    SMALLEST_LIFE,
-    UNHELD_YEAR_NOTE,
     UNHELD_YEAR_WARNING,
-    UNWRITABLE_NOTE,
     UNWRITABLE_WARNING,
-    ZERO_DIVISOR_NOTE,
     ZERO_DIVISOR_WARNING,
     AbsentValue,
     WrittenValue,
     WrittenValues,
+    build_large_factor_note,
+    build_long_life_note,
+    build_no_life_note,
+    build_unheld_year_note,
+    build_unwritable_note,
+    build_zero_divisor_note,
     is_divisor_held,
+    is_factor_held,
     is_life_held,
+    is_long_life_held,
     is_writable_number,
-    read_written_discount_rate,
 )
-from interop.plugins.shared.sienna_osemosys_translations.years import is_year_held
+from interop.plugins.shared.sienna_osemosys_translations.years import is_year_written
 from interop.plugins.shared.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
@@ -86,7 +89,8 @@ def set_value_tables(
     state: State, sources: WrittenValues, years: Sequence[int], recorder: ScopedRecorder
 ) -> None:
     """Write each value that the group states, over every year that its parameter keys."""
-    written = _drop_faulty(sources.values, recorder)
+    held = _drop_faulty(sources.values, recorder)
+    written = _drop_unwritten_years(held, years, recorder)
     for parameter in _list_parameters(written):
         stated = [value for value in written if _is_stated(value, parameter)]
         single = _list_single_values(stated, recorder)
@@ -99,7 +103,7 @@ class _ValueFault(NamedTuple):
     """One reason that the written model holds no row of a value, and what a report says."""
 
     is_faulty: Callable[[WrittenValue], bool]
-    build_note: Callable[[WrittenValue], str]
+    build_note: Callable[[str, float], str]
     warning: str
 
 
@@ -109,19 +113,9 @@ def _is_unwritable(value: WrittenValue) -> bool:
     return not is_writable_number(value.value)
 
 
-def _build_unwritable_note(value: WrittenValue) -> str:
-    return UNWRITABLE_NOTE.format(
-        parameter=value.parameter, value=value.value, largest=LARGEST_VALUE
-    )
-
-
-def _is_year_unheld(value: WrittenValue) -> bool:
-    """The year column of a canonical table is an `Int64`, so a wider year reaches no table."""
-    return not is_year_held(value.year)
-
-
-def _build_unheld_year_note(value: WrittenValue) -> str:
-    return UNHELD_YEAR_NOTE.format(parameter=value.parameter, year=value.year)
+def _is_factor_unheld(value: WrittenValue) -> bool:
+    """A factor whose product with 8760 is above the largest double stops GNU MathProg."""
+    return not is_factor_held(value.parameter, value.value)
 
 
 def _is_life_unheld(value: WrittenValue) -> bool:
@@ -129,8 +123,9 @@ def _is_life_unheld(value: WrittenValue) -> bool:
     return not is_life_held(value.parameter, value.value)
 
 
-def _build_no_life_note(value: WrittenValue) -> str:
-    return NO_LIFE_NOTE.format(parameter=value.parameter, value=value.value, smallest=SMALLEST_LIFE)
+def _is_long_life_unheld(value: WrittenValue) -> bool:
+    """A life that the model file cannot raise the discount rate to stops GNU MathProg."""
+    return not is_long_life_held(value.parameter, value.value)
 
 
 def _is_divisor_unheld(value: WrittenValue) -> bool:
@@ -138,17 +133,12 @@ def _is_divisor_unheld(value: WrittenValue) -> bool:
     return not is_divisor_held(value.parameter, value.value)
 
 
-def _build_zero_divisor_note(value: WrittenValue) -> str:
-    return ZERO_DIVISOR_NOTE.format(
-        parameter=value.parameter, value=value.value, rate=read_written_discount_rate()
-    )
-
-
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
-    _ValueFault(_is_unwritable, _build_unwritable_note, UNWRITABLE_WARNING),
-    _ValueFault(_is_life_unheld, _build_no_life_note, NO_LIFE_WARNING),
-    _ValueFault(_is_divisor_unheld, _build_zero_divisor_note, ZERO_DIVISOR_WARNING),
-    _ValueFault(_is_year_unheld, _build_unheld_year_note, UNHELD_YEAR_WARNING),
+    _ValueFault(_is_unwritable, build_unwritable_note, UNWRITABLE_WARNING),
+    _ValueFault(_is_factor_unheld, build_large_factor_note, LARGE_FACTOR_WARNING),
+    _ValueFault(_is_life_unheld, build_no_life_note, NO_LIFE_WARNING),
+    _ValueFault(_is_long_life_unheld, build_long_life_note, LONG_LIFE_WARNING),
+    _ValueFault(_is_divisor_unheld, build_zero_divisor_note, ZERO_DIVISOR_WARNING),
 )
 
 
@@ -163,6 +153,24 @@ def _drop_faulty(values: Sequence[WrittenValue], recorder: ScopedRecorder) -> li
     return [value for value, held in found if held is None]
 
 
+def _drop_unwritten_years(
+    values: Sequence[WrittenValue], years: Sequence[int], recorder: ScopedRecorder
+) -> list[WrittenValue]:
+    """Each value of a year that the written model holds, with a report for each other value.
+
+    The leg drops a year that no canonical table keys and a year that sits too far from the
+    first year of the model, so a value of such a year reaches no row.
+    """
+    unwritten = [value for value in values if not is_year_written(value.year, years)]
+    for value in unwritten:
+        note = build_unheld_year_note(value.parameter, value.year)
+        recorder.append(build_not_mapped(value.sources, note))
+    if unwritten:
+        names = [f"{value.parameter} {_build_name(value)}" for value in unwritten]
+        log.warning(UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+    return [value for value in values if is_year_written(value.year, years)]
+
+
 def _find_fault(value: WrittenValue) -> _ValueFault | None:
     """The first reason that the written model holds no row of the value, where one holds."""
     return next((fault for fault in _VALUE_FAULTS if fault.is_faulty(value)), None)
@@ -175,7 +183,8 @@ def _report_fault(
     if not faulty:
         return
     for value in faulty:
-        recorder.append(build_not_mapped(value.sources, fault.build_note(value)))
+        note = fault.build_note(value.parameter, value.value)
+        recorder.append(build_not_mapped(value.sources, note))
     names = [f"{value.parameter} {_build_name(value)}" for value in faulty]
     log.warning(fault.warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
@@ -205,17 +214,12 @@ def _list_single_values(values: Sequence[WrittenValue], recorder: ScopedRecorder
     """
     kept: dict[tuple[str, tuple[tuple[str, str], ...], int | None], WrittenValue] = {}
     agreed: list[WrittenValue] = []
-    repeated = []
+    repeated: list[tuple[WrittenValue, WrittenValue]] = []
     for value in values:
         key = _build_key(value)
         held = kept.get(key)
-        if held is None:
-            kept[key] = value
-        elif value.parameter in _SUMMED_PARAMETERS:
-            kept[key] = held._replace(
-                value=held.value + value.value,
-                other_sources=(*held.other_sources, *value.sources),
-            )
+        if held is None or value.parameter in _SUMMED_PARAMETERS:
+            kept[key] = _build_summed_value(held, value)
         elif held.value == value.value:
             agreed.append(value)
         else:
@@ -223,6 +227,20 @@ def _list_single_values(values: Sequence[WrittenValue], recorder: ScopedRecorder
     _report_repeated(repeated, recorder)
     written = list(kept.values())
     return _SingleValues(written, [*written, *agreed])
+
+
+def _build_summed_value(held: WrittenValue | None, value: WrittenValue) -> WrittenValue:
+    """The value that one key holds once this value joins it, which names every field behind it.
+
+    A technology can take one fuel in through two ports, and OSeMOSYS holds one ratio for the
+    fuel, so the two values of that key sum.
+    """
+    if held is None:
+        return value
+    return held._replace(
+        value=held.value + value.value,
+        other_sources=(*held.other_sources, *value.sources),
+    )
 
 
 def _build_key(value: WrittenValue) -> tuple[str, tuple[tuple[str, str], ...], int | None]:

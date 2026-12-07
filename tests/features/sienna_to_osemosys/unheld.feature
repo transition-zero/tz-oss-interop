@@ -55,9 +55,9 @@ Feature: sienna-to-osemosys-csv reports each part of a Sienna system that it can
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | UNIT       | 2020 | 100   |
-    And the log contains "value(s) repeat a key that another component of the system already wrote"
+    And the log contains "value(s) repeat a key that an earlier row of the same table already states"
     And the file "decisions.md" contains "the written model gives one key one value"
-    And the file "decisions.md" contains "already wrote 100.0 at this key of residual_capacity"
+    And the file "decisions.md" contains "an earlier row of residual_capacity already states 100.0 at this key"
     And the file "decisions.md" contains "osemosys.ResidualCapacity.R1/UNIT/2020` = 50.0"
 
   Scenario: a load and a generator of one name reach two kinds of member and are no clash

@@ -334,23 +334,47 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     The year column of a canonical table is an Int64, and GNU MathProg reads the name of a year
     as a double. So a year above 9007199254740992 takes the name of its neighbour, and a year
     above the Int64 range stops the table itself. The leg keeps every year up to that one and
-    leaves the rest out.
+    leaves the rest out. Each year here sits beside the next, so the span of the model is small
+    and the span rule below leaves none of them out.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
-    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1000.0, "9007199254740992": 2000.0, "9007199254740993": 3000.0}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"9007199254740991": 1000.0, "9007199254740992": 2000.0, "9007199254740993": 3000.0}
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows:
       | VALUE            |
-      | 2020             |
+      | 9007199254740991 |
       | 9007199254740992 |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
       | REGION | TECHNOLOGY | YEAR             | VALUE  |
-      | R1     | GAS        | 2020             | 1000.0 |
+      | R1     | GAS        | 9007199254740991 | 1000.0 |
       | R1     | GAS        | 9007199254740992 | 2000.0 |
     And the log contains "year(s) of the sidecar sit outside the range that a canonical table holds"
-    And the log contains "value(s) of the group hold in a year that no canonical table keys"
+    And the log contains "value(s) of the group hold in a year that the written model holds no row of"
     And the file "decisions.md" contains "GNU MathProg reads the name of a year as a double"
     And the file "decisions.md" contains "`sienna.generator.GAS.year` = 9007199254740993"
+
+  Scenario: a year further from the first than the model file can raise is left out
+    SV4_SalvageValueDiscountedToStartYear raises 1 plus the discount rate to the power of 1
+    more than the span of the years of the model, and GNU MathProg holds no power at or above
+    half of the largest double. At the rate of 0.05 that the written model states, that limit
+    is a span of 14532 years. The leg keeps the years inside the span of the first year and
+    leaves the rest out.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1000.0, "16552": 2000.0, "16553": 3000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows:
+      | VALUE |
+      | 2020  |
+      | 16552 |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR  | VALUE  |
+      | R1     | GAS        | 2020  | 1000.0 |
+      | R1     | GAS        | 16552 | 2000.0 |
+    And the log contains "year(s) of the sidecar sit further from the first year of the model"
+    And the log contains "value(s) of the group hold in a year that the written model holds no row of"
+    And the file "decisions.md" contains "GNU MathProg holds no span above 14532"
+    And the file "decisions.md" contains "`sienna.generator.GAS.year` = 16553"
 
   Scenario: the day structure weighs each daily time bracket as one step of the series
     OSeMOSYS reads `YearSplit` for the level at the start of a season and `DaySplit` times

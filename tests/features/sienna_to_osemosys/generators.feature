@@ -134,6 +134,27 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | WIND       | 3         | 2020 | 0.5   |
       | R1     | WIND       | 4         | 2020 | 1     |
 
+  Scenario: a share of the fleet that 8760 overflows leaves the technology its whole fleet
+    `CAa4_Constraint_Capacity` multiplies the share of a timeslice by the 8760 of
+    `CapacityToActivityUnit`, so a share above that quotient of the largest double stops GNU
+    MathProg. A timeslice with no row takes the default share of the whole fleet, so the leg
+    drops every share of that one technology and keeps the shares of every other one.
+    Given the system contains a RenewableDispatch "TINY" on bus "R1/electricity" with base_power 1e-305 rating 1 active_power 0 marginal_cost 0 prime_mover "WT"
+    And the RenewableDispatch "TINY" has a max_active_power series 1 1 1 1
+    And the system contains a RenewableDispatch "WIND" on bus "R1/electricity" with base_power 100 rating 50 active_power 0 marginal_cost 0 prime_mover "WT"
+    And the RenewableDispatch "WIND" has a max_active_power series 0.2 0.4 0.6 0.8
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapacityFactor.csv" states the values:
+      | REGION | TECHNOLOGY | TIMESLICE | YEAR | VALUE |
+      | R1     | WIND       | 1         | 2020 | 0.1   |
+      | R1     | WIND       | 2         | 2020 | 0.2   |
+      | R1     | WIND       | 3         | 2020 | 0.3   |
+      | R1     | WIND       | 4         | 2020 | 0.4   |
+    And the log contains "1 technology(ies) state a share of the fleet that the model file overflows"
+    And the file "decisions.md" contains "the written model holds no share of this technology"
+    And the file "decisions.md" contains "`sienna.RenewableDispatch.TINY.base_power` = 1e-305 MW"
+
   Scenario: a generator that can use its whole fleet in every hour gets no capacity factor
     `CapacityFactor` defaults to 1, so a generator whose output limit is its whole base power
     and which states no series needs no row at all.
@@ -197,9 +218,9 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the file "decisions.md" contains "extensions.fuel_buses.R1/electricity`"
 
   Scenario: two fuel buses whose sum the written model cannot hold reach no row
-    The model file multiplies a ratio by a capacity and by CapacityToActivityUnit, so a sum
-    above that quotient of the largest double stops GNU MathProg. Two ports that each fit a
-    double can sum to one that does not, so the leg reads the sum and not the port.
+    A datafile states no row for a ratio that is no finite number, and GNU MathProg refuses
+    such a row as no numeric data. Two ports that each fit a double can sum to one that does
+    not, so the leg reads the sum and not the port.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the ThermalStandard "GAS" has ext "fuel_buses" set to {"R1": 1e308, "R1/electricity": 1e308}
     When I write the Sienna system out as an otoole model in "outputs/model"
@@ -312,12 +333,16 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | GAS        | 2020 | 0     |
 
-  Scenario: a generator whose base power overflows the model file is left out
-    `CAa4_Constraint_Capacity` multiplies a capacity by `CapacityToActivityUnit`, so a base
-    power above that quotient of the largest double stops GNU MathProg while it reads the
-    model. The leg leaves that one generator out and keeps every other one.
-    Given the system contains a ThermalStandard "HUGE" on bus "R1/electricity" with base_power 1e308 rating 1 active_power_min 0 active_power_max 1 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+  Scenario: a generator whose base power is no number of megawatts is left out
+    A datafile states no row for a capacity that is no finite number, and GNU MathProg reads
+    no such number. SiennaSchemas refuses such a number on a component, so a `generator`
+    record of the sidecar is the one input that states one. The record states `p_nom` where a
+    Sienna component states `base_power`, so the report names the field that the leg read. The
+    leg leaves that one generator out and keeps every other one.
+    Given the system contains a bus "R1/gas" in area "R1"
     And the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a generator extension record "HUGE" with "bus" set to "R1/gas"
+    And the system has a generator extension record "HUGE" with "p_nom" set to 1e309
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
@@ -329,26 +354,14 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
       | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
       | R1     | GAS        | 1                 | 2020 | 25    |
-    And the log contains "generators state a base power above"
-    And the file "decisions.md" contains "the model file multiplies a capacity by CapacityToActivityUnit"
-    And the file "decisions.md" contains "`sienna.Generator.HUGE.base_power` = 1e+308 MW"
-
-  Scenario: a generator record whose capacity overflows the model file names its own field
-    A `generator` record of the sidecar states `p_nom` where a Sienna component states
-    `base_power`, so the report names the field that the leg read.
-    Given the system contains a bus "R1/gas" in area "R1"
-    And the system has a generator extension record "HUGE" with "bus" set to "R1/gas"
-    And the system has a generator extension record "HUGE" with "p_nom" set to 1e308
-    When I write the Sienna system out as an otoole model in "outputs/model"
-    Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" holds no row
-    And the log contains "generators state a base power above"
-    And the file "decisions.md" contains "`sienna.Generator.HUGE.extensions.p_nom` = 1e+308 MW"
+    And the log contains "generators state a base power"
+    And the file "decisions.md" contains "`sienna.Generator.HUGE.extensions.p_nom` = inf MW"
 
   Scenario: a cost that the model file cannot hold writes no row and keeps the generator
-    A Sienna field can state a cost whose number no datafile holds. The leg leaves that one
-    value out, and the generator keeps its capacity and every other value.
-    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 1e308 prime_mover "CT" fuel "NATURAL_GAS"
+    A `generator` record of the sidecar can state a cost whose number no datafile holds. The
+    leg leaves that one value out, and the generator keeps its capacity and every other value.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the system has a generator extension record "GAS" with "own_marginal_cost" set to 1e309
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
@@ -356,7 +369,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
       | R1     | GAS        | 2020 | 100   |
     And the otoole CSV file "outputs/model/csv/VariableCost.csv" holds no row
     And the log contains "value(s) of the group come to a number that the written model cannot hold"
-    And the file "decisions.md" contains "the value of variable_operation_cost comes to 1e+308"
+    And the file "decisions.md" contains "the value of variable_operation_cost comes to inf"
 
   Scenario: a cost curve of fuel states no cost, so the technology reaches none
     A `FUEL` curve states how much fuel one MWh of the activity burns, such as 10 MMBtu for

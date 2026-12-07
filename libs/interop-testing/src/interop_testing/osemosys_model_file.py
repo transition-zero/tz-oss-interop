@@ -17,8 +17,8 @@ OSEMOSYS_URL = (
     "https://raw.githubusercontent.com/OSeMOSYS/OSeMOSYS_GNU_MathProg/"
     f"{OSEMOSYS_TAG}/src/osemosys.txt"
 )
-# The SHA-256 of that release. A download of any other bytes stops the fetch, so the gate
-# never reads a model file that this harness did not state.
+# The SHA-256 of that release. A download of any other bytes stops the fetch. A file already
+# in the cache, and a file that `INTEROP_OSEMOSYS_MODEL_FILE` names, reach no such check.
 OSEMOSYS_DIGEST = "addb7b7e1dc9aebaf0c26f4a649bfecad699bad5d21b4276d309aeaa5cfd7404"
 # Under the root of the project. `.gitignore` already holds `.cache`.
 CACHE_DIRECTORY = Path(".cache") / "osemosys"

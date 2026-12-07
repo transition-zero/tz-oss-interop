@@ -7,7 +7,10 @@ key. GNU MathProg refuses a datafile that gives one key two values, so the model
 load at all.
 
 This pass runs over the finished tables, keeps the first row of each key and reports each row
-that it drops.
+that it drops. A finished table holds no Sienna component, so a report names the key and the
+value of the row and not the component that wrote it. Two records of one sidecar kind reach one
+key too, such as two representative periods that state one season, so the row that the pass
+keeps is not always the row of another component.
 """
 
 from __future__ import annotations
@@ -40,12 +43,12 @@ from interop.plugins.shared.warning_text import name_a_few
 log = logging.getLogger(__name__)
 
 _REPEATED_NOTE = (
-    "another component of the system already wrote {kept} at this key of {parameter}, and the "
-    "written model gives one key one value, so this value is left out"
+    "an earlier row of {parameter} already states {kept} at this key, and the written model "
+    "gives one key one value, so this value is left out"
 )
 _REPEATED_WARNING = (
-    "%s: %d value(s) repeat a key that another component of the system already wrote, so each "
-    "is left out: %s"
+    "%s: %d value(s) repeat a key that an earlier row of the same table already states, so "
+    "each is left out: %s"
 )
 # The columns that mark one row while the pass reads it, which no canonical table holds.
 _ROW_ORDER = "row_order"

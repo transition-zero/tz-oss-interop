@@ -71,7 +71,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_flows import 
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.series import build_short_series
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    LARGEST_VALUE,
+    LARGEST_FACTOR,
     UNWRITABLE_NOTE,
     UNWRITABLE_WARNING,
 )
@@ -99,13 +99,20 @@ _FLOW_PARAMETERS = (
 )
 _GENERATOR_COMPONENT = "Generator"
 _GENERATOR_COUNTED_NOUN = "generators"
-_UNWRITABLE_REASON = (
-    "state a base power above the {largest} MW that the written model holds, which stops GNU "
-    "MathProg"
-)
+_UNWRITABLE_REASON = "state a base power that is no number of megawatts, which stops GNU MathProg"
 _UNWRITABLE_NOTE = (
-    "the base power of this generator is above the {largest} MW that the written model holds, "
-    "because the model file multiplies a capacity by CapacityToActivityUnit"
+    "the base power of this generator is no number of megawatts, so no data file of the "
+    "written model states it"
+)
+_LARGE_SHARE_NOTE = (
+    "the share of the fleet that one timeslice of this technology states comes to a number "
+    "that the model file overflows where it multiplies a share above {largest} by the 8760 of "
+    "CapacityToActivityUnit, so the written model holds no share of this technology and its "
+    "fleet alone bounds what it can make"
+)
+_LARGE_SHARE_WARNING = (
+    "%s: %d technology(ies) state a share of the fleet that the model file overflows where it "
+    "multiplies by 8760, so the written model holds no share of each: %s"
 )
 _NO_INVESTMENT_DERIVATION = (
     "0, because the base power of the generator is its fleet and the written model prices no "
@@ -176,19 +183,19 @@ def _read_base_power_attribute(row: dict[str, Any]) -> str:
 
 
 def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder) -> pl.DataFrame:
-    """Each generator whose base power the written model holds as a number.
+    """Each generator whose base power a data file of the written model states.
 
-    `CAa4_Constraint_Capacity` multiplies a capacity by `CapacityToActivityUnit`, so a
-    capacity above `LARGEST_VALUE` stops GNU MathProg before it reads the whole model.
+    A base power that is not finite reaches the data file as `inf`, which GNU MathProg refuses
+    as no numeric data.
     """
     report = SkipReport(
         pipeline=SIENNA_TO_OSEMOSYS_PIPELINE,
         framework=Framework.SIENNA,
         component=_GENERATOR_COMPONENT,
         name_col=TECHNOLOGY,
-        reason=_UNWRITABLE_REASON.format(largest=LARGEST_VALUE),
+        reason=_UNWRITABLE_REASON,
         counted_noun=_GENERATOR_COUNTED_NOUN,
-        note=_UNWRITABLE_NOTE.format(largest=LARGEST_VALUE),
+        note=_UNWRITABLE_NOTE,
         attribute_col=BASE_POWER_MW,
         attribute_name=_read_base_power_attribute,
         attribute_unit=UNIT_MW,
@@ -198,8 +205,8 @@ def drop_unwritable_capacity(generators: pl.DataFrame, recorder: ScopedRecorder)
 
 
 def _express_is_writable_capacity() -> pl.Expr:
-    """Whether the base power of the row is a number that the written model holds."""
-    return pl.col(BASE_POWER_MW).is_finite() & (pl.col(BASE_POWER_MW).abs() <= LARGEST_VALUE)
+    """Whether a data file of the written model states the base power of the row."""
+    return pl.col(BASE_POWER_MW).is_finite()
 
 
 def _set_no_investment(
@@ -273,8 +280,8 @@ def _set_activity_ratios(
 
 
 def _express_is_writable_flow() -> pl.Expr:
-    """Whether the written model holds the ratio of one key, which it must still multiply."""
-    return pl.col(VALUE_COL).is_finite() & (pl.col(VALUE_COL).abs() <= LARGEST_VALUE)
+    """Whether a data file of the written model states the summed ratio of one key."""
+    return pl.col(VALUE_COL).is_finite()
 
 
 def _report_unwritable_flows(
@@ -303,9 +310,7 @@ def _build_unwritable_flow_event(row: dict[str, Any]) -> TranslationEvent:
     A port that no Sienna field states is one whose ratio the leg fixed itself, so the event
     names the row of the written model that the key reached no row of.
     """
-    note = UNWRITABLE_NOTE.format(
-        parameter=row[PARAMETER], value=row[_SUMMED_VALUE], largest=LARGEST_VALUE
-    )
+    note = UNWRITABLE_NOTE.format(parameter=row[PARAMETER], value=row[_SUMMED_VALUE])
     destination = build_osemosys_parameter(
         str(row[PARAMETER]), _build_flow_name(row), row[_SUMMED_VALUE], UNIT_PER_UNIT
     )
@@ -369,9 +374,42 @@ def _set_capacity_factor(
     if hours.height == 0:
         return
     short = _report_short_series(sources, hours, recorder)
-    shares = _build_shares(sources, hours, short)
+    built = _build_shares(sources, hours, short)
+    shares = _drop_large_shares(built, sources.table, recorder)
     append_parameter_rows(state, SupplyParameter.CAPACITY_FACTOR, _list_share_rows(shares, years))
     _record_shares(shares, sources.table, recorder)
+
+
+def _drop_large_shares(
+    shares: pl.DataFrame, generators: pl.DataFrame, recorder: ScopedRecorder
+) -> pl.DataFrame:
+    """The shares of each technology that the model file can multiply by 8760.
+
+    `CAa4_Constraint_Capacity` multiplies the share of a timeslice by the 8760 of
+    `CapacityToActivityUnit`, so a share above the limit stops GNU MathProg. A timeslice with
+    no row takes the default share of the whole fleet, so the leg drops every share of that one
+    technology rather than the one share, and the fleet alone then bounds what it can make.
+    """
+    large = pl.col(SHARE).abs() > LARGEST_FACTOR
+    named = shares.filter(large.any().over(REGION, TECHNOLOGY)).select(REGION, TECHNOLOGY).unique()
+    if named.height == 0:
+        return shares
+    _report_large_shares(named, generators, recorder)
+    return shares.join(named, on=[REGION, TECHNOLOGY], how="anti")
+
+
+def _report_large_shares(
+    named: pl.DataFrame, generators: pl.DataFrame, recorder: ScopedRecorder
+) -> None:
+    """One `NOT_MAPPED` event for each technology whose share the model file overflows."""
+    unheld = generators.join(named, on=[REGION, TECHNOLOGY], how="semi")
+    for row in unheld.iter_rows(named=True):
+        source = _build_source(row, row[BASE_POWER_ATTRIBUTE], row[BASE_POWER_MW], UNIT_MW)
+        recorder.append(
+            build_not_mapped([source], _LARGE_SHARE_NOTE.format(largest=LARGEST_FACTOR))
+        )
+    names = unheld[TECHNOLOGY].to_list()
+    log.warning(_LARGE_SHARE_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
 def _report_short_series(

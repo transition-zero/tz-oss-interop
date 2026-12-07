@@ -1,0 +1,203 @@
+"""Keep the floors of the written model under its ceilings, which the model file demands.
+
+The model file states eight `check` statements over the data of a model, and GNU MathProg
+stops before it generates the model where one of them fails. Two of the eight read a pair of
+bounds that this leg writes:
+
+- the annual activity check, which refuses a floor of one year above the ceiling of that year;
+- the model period activity check, which refuses a floor of the whole horizon below the sum of
+  the floors of the years.
+
+Each component group writes its own rows, so no group sees the bound that another group wrote,
+and a sidecar can state a floor above a ceiling of one technology. The other six checks read
+`TotalAnnualMinCapacityInvestment` and `TotalAnnualMaxCapacity`, which no step of this leg
+writes, so the written model leaves each of those checks at its own condition and never fails
+it.
+
+This pass runs over the finished tables and drops the floor of each pair that crosses. The
+ceiling stays, because a ceiling bounds the model where a floor forces it, and the default of
+a floor is 0, which every check holds. A finished table holds no Sienna component, so a report
+names the key of the row and not the component that wrote it.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import polars as pl
+
+from interop.core.pipeline import State
+from interop.core.reporting import ScopedRecorder
+from interop.plugins.shared.osemosys_canonical.canonical_stage import (
+    CanonicalTable,
+    set_destination_canonical_table,
+)
+from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL, TableKind
+from interop.plugins.shared.osemosys_sienna_constants import ActivityParameter, SupplyParameter
+from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NAME_SEPARATOR,
+    SIENNA_TO_OSEMOSYS_PIPELINE,
+)
+from interop.plugins.shared.sienna_osemosys_translations.destination import (
+    list_destination_parameter_tables,
+)
+from interop.plugins.shared.sienna_osemosys_translations.events import (
+    build_not_mapped,
+    build_osemosys_parameter,
+)
+from interop.plugins.shared.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
+
+_FLOOR = SupplyParameter.ACTIVITY_LOWER_LIMIT.value
+_CEILING = SupplyParameter.ACTIVITY_UPPER_LIMIT.value
+_HORIZON_FLOOR = ActivityParameter.MODEL_PERIOD_LOWER_LIMIT.value
+
+# The ceiling that states that a technology holds no ceiling of its own.
+_NO_CEILING = -1.0
+# The value of a bound that every check of the model file holds, whatever the other bound.
+_NO_BOUND = 0.0
+
+# The columns that mark one row while the pass reads it, which no canonical table holds.
+_OTHER_VALUE = "other_value"
+_PARAMETER = "parameter"
+_NOTE = "note"
+
+_CROSSED_NOTE = (
+    f"{_CEILING} at this key states {{other}}, and the model file refuses a floor of one year "
+    "above the ceiling of that year, so this value is left out"
+)
+_CROSSED_WARNING = (
+    "%s: %d floor(s) of one year sit above the ceiling of that year, which the model file "
+    "refuses, so the written model holds no row for each: %s"
+)
+_LOW_HORIZON_NOTE = (
+    "the floors of the years of this technology sum to {other}, and the model file refuses a "
+    "floor of the whole horizon below that sum, so this value is left out"
+)
+_LOW_HORIZON_WARNING = (
+    "%s: %d floor(s) of the whole horizon sit below the sum of the floors of the years, which "
+    "the model file refuses, so the written model holds no row for each: %s"
+)
+
+
+def drop_crossed_bounds(state: State, recorder: ScopedRecorder) -> None:
+    """Drop each floor that the written model cannot hold beside its own ceiling."""
+    dropped = [*_drop_crossed_floors(state), *_drop_low_horizon_floors(state)]
+    _report_dropped(dropped, recorder)
+
+
+def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
+    """Drop each floor of one year that sits above the ceiling of that year."""
+    tables = list_destination_parameter_tables(state)
+    floors, ceilings = _read_pair(tables, _FLOOR, _CEILING)
+    if floors is None or ceilings is None:
+        return []
+    beside = _build_beside(floors, ceilings, _list_keys(floors))
+    crossed = beside.filter(_express_is_crossed())
+    _write_kept(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
+    return _list_dropped(crossed, _FLOOR, _CROSSED_NOTE)
+
+
+def _express_is_crossed() -> pl.Expr:
+    """Whether the floor of the row sits above a ceiling that the model file reads."""
+    held = pl.col(_OTHER_VALUE).is_not_null()
+    read = (pl.col(_OTHER_VALUE) != _NO_CEILING) & (pl.col(_OTHER_VALUE) != _NO_BOUND)
+    return (
+        held & read & (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) > pl.col(_OTHER_VALUE))
+    )
+
+
+def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
+    """Drop each floor of the whole horizon that sits below the sum of the floors of the years."""
+    tables = list_destination_parameter_tables(state)
+    horizons, floors = _read_pair(tables, _HORIZON_FLOOR, _FLOOR)
+    if horizons is None or floors is None:
+        return []
+    sums = _build_year_sums(floors, _list_keys(horizons))
+    beside = _build_beside(horizons, sums, _list_keys(horizons))
+    low = beside.filter(_express_is_low())
+    _write_kept(state, _HORIZON_FLOOR, beside.filter(~_express_is_low()), horizons.columns)
+    return _list_dropped(low, _HORIZON_FLOOR, _LOW_HORIZON_NOTE)
+
+
+def _express_is_low() -> pl.Expr:
+    """Whether the floor of the horizon sits below the sum that the model file reads."""
+    held = pl.col(_OTHER_VALUE).is_not_null()
+    return held & (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) < pl.col(_OTHER_VALUE))
+
+
+def _build_year_sums(floors: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """The sum of the floors of the years of each key, over the floors that the check reads."""
+    read = floors.filter(pl.col(VALUE_COL) != _NO_BOUND)
+    return read.group_by(keys).agg(pl.col(VALUE_COL).sum().alias(VALUE_COL))
+
+
+def _read_pair(
+    tables: dict[str, pl.LazyFrame], one: str, other: str
+) -> tuple[pl.DataFrame | None, pl.DataFrame | None]:
+    """Both tables of one pair, as whole tables, or `None` where the leg wrote neither row."""
+    return _read_table(tables, one), _read_table(tables, other)
+
+
+def _read_table(tables: dict[str, pl.LazyFrame], parameter: str) -> pl.DataFrame | None:
+    """One finished parameter table, or `None` where the leg wrote no row of it."""
+    table = tables.get(parameter)
+    if table is None:
+        return None
+    whole = table.collect()
+    return whole if whole.height > 0 else None
+
+
+def _build_beside(table: pl.DataFrame, other: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """Each row of one table, beside the value that the other table holds at the same key."""
+    named = other.select(*keys, pl.col(VALUE_COL).alias(_OTHER_VALUE))
+    return table.join(named, on=keys, how="left", nulls_equal=True)
+
+
+def _list_keys(table: pl.DataFrame) -> list[str]:
+    """The columns that key one row of a parameter table."""
+    return [column for column in table.columns if column != VALUE_COL]
+
+
+def _write_kept(state: State, parameter: str, kept: pl.DataFrame, columns: list[str]) -> None:
+    """Write back the rows of one table that the pass keeps."""
+    set_destination_canonical_table(
+        state, CanonicalTable(TableKind.PARAMETER, parameter, kept.select(columns).lazy())
+    )
+
+
+def _list_dropped(dropped: pl.DataFrame, parameter: str, note: str) -> list[dict[str, Any]]:
+    """One entry for each row that the pass drops, with the note that a report states."""
+    return [
+        {**row, _PARAMETER: parameter, _NOTE: note.format(other=row[_OTHER_VALUE])}
+        for row in dropped.iter_rows(named=True)
+    ]
+
+
+def _report_dropped(dropped: list[dict[str, Any]], recorder: ScopedRecorder) -> None:
+    """One `NOT_MAPPED` event for each dropped floor, and one warning for each rule."""
+    for row in dropped:
+        parameter = str(row[_PARAMETER])
+        destination = build_osemosys_parameter(parameter, _build_name(row), row[VALUE_COL])
+        recorder.append(build_not_mapped([], str(row[_NOTE]), destinations=[destination]))
+    _warn_dropped(dropped, _FLOOR, _CROSSED_WARNING)
+    _warn_dropped(dropped, _HORIZON_FLOOR, _LOW_HORIZON_WARNING)
+
+
+def _warn_dropped(dropped: list[dict[str, Any]], parameter: str, warning: str) -> None:
+    """One warning that names a few of the rows that one rule dropped."""
+    names = [_build_name(row) for row in dropped if row[_PARAMETER] == parameter]
+    if names:
+        log.warning(warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+
+
+def _build_name(row: dict[str, Any]) -> str:
+    """The key of one row, as the name that a reader of the written model reads it under."""
+    members = [
+        str(value)
+        for column, value in row.items()
+        if column not in (VALUE_COL, _OTHER_VALUE, _PARAMETER, _NOTE)
+    ]
+    return NAME_SEPARATOR.join(members)

@@ -162,6 +162,42 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | REGION | TECHNOLOGY | VALUE |
       | R1     | GAS        | 2000  |
 
+  Scenario: a floor above the ceiling of its own year reaches no row
+    The annual activity check of the model file refuses a floor of one year above the ceiling
+    of that year, and no component group sees the bound that another group wrote. So a pass
+    over the finished tables drops that one floor and keeps the ceiling and every other floor.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2030": 500000.0, "2035": 400000.0}
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2030": 900000.0, "2035": 1000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE  |
+      | R1     | GAS        | 2030 | 500000 |
+      | R1     | GAS        | 2035 | 400000 |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2035 | 1000  |
+    And the log contains "1 floor(s) of one year sit above the ceiling of that year"
+    And the file "decisions.md" contains "total_technology_annual_activity_upper_limit at this key states 500000.0"
+
+  Scenario: a floor of the whole horizon below the floors of the years reaches no row
+    The model period activity check of the model file refuses a floor of the whole horizon
+    below the sum of the floors of the years. So the pass drops that one floor, and the
+    written model takes the default of 0 for it.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2030": 1000.0, "2035": 2000.0}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 500.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2030 | 1000  |
+      | R1     | GAS        | 2035 | 2000  |
+    And the log contains "1 floor(s) of the whole horizon sit below the sum of the floors of the years"
+    And the file "decisions.md" contains "the floors of the years of this technology sum to 3000.0"
+
   Scenario: a bound on one mode reaches the model only when the run asks for every parameter
     A bound on the activity of one mode is no parameter of core OSeMOSYS v1.0.1, so the
     default run leaves its file out and names the parameter.

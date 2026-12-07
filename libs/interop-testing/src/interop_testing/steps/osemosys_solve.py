@@ -30,6 +30,8 @@ from interop_testing.osemosys_solver import (
 
 # Set where the gate must run, so an absent tool reports a failure and not a silent pass.
 REQUIRE_SOLVER_VARIABLE = "INTEROP_REQUIRE_OSEMOSYS_SOLVER"
+# Each value of that variable that leaves the gate optional, with the empty value among them.
+_OPTIONAL_VALUES = frozenset({"", "0", "false", "no"})
 # Names the stock model file for a developer who keeps it outside the cache.
 MODEL_FILE_VARIABLE = "INTEROP_OSEMOSYS_MODEL_FILE"
 
@@ -97,7 +99,11 @@ def _write_datafile(config_path: Path, csv_dir: Path) -> Path:
 
 
 def _report_absent(note: str) -> NoReturn:
-    """Leave the scenario out, or fail it where the environment states the gate must run."""
-    if os.environ.get(REQUIRE_SOLVER_VARIABLE):
+    """Leave the scenario out, or fail it where the environment states the gate must run.
+
+    A value of `0`, `false` or `no` under the variable states that the gate may skip, so a
+    shell that sets the variable to that value reads as a shell that sets none.
+    """
+    if os.environ.get(REQUIRE_SOLVER_VARIABLE, "").strip().lower() not in _OPTIONAL_VALUES:
         raise AssertionError(note)
     pytest.skip(note)

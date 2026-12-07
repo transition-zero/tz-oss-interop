@@ -175,9 +175,10 @@ leave out to keep the model readable belongs in this feature, and the CSV assert
 the report of it stays in the feature of that component group.
 
 The gate needs otoole, the `glpsol` binary of GLPK and a copy of the stock model file, and this
-repository ships none of the three. `make osemosys-model-file` caches the model file, which the
-harness pins by its SHA-256. A clone that holds none of them leaves the scenarios out, and CI
-sets `INTEROP_REQUIRE_OSEMOSYS_SOLVER`, so there an absent tool fails the job instead.
+repository ships none of the three. `make osemosys-model-file` caches the model file, and the
+harness pins the bytes that it downloads by their SHA-256. A clone that holds one of the three
+and not another leaves the scenarios out, and CI sets `INTEROP_REQUIRE_OSEMOSYS_SOLVER`, so
+there an absent tool fails the job instead.
 
 ### A name holds letters, digits and underscores alone
 
@@ -776,19 +777,53 @@ its fault in the note of the event. Every report of this group
 runs where the system holds a storage, because every equation that they name is a storage
 equation.
 
-**A value that the written model cannot hold reaches no row of it.** The model file multiplies
-a capacity by the 8760 of `CapacityToActivityUnit`, in `CAa4_Constraint_Capacity`, so a value
-above the largest double over 8760 stops GNU MathProg even where the datafile holds it. An
-inflow of 1e308 megawatts is such a value, and the rate that it gives is infinity, which no
-datafile holds at all. So the writer of the values drops each value above that limit, records a
+**A value that the written model cannot hold reaches no row of it.** A datafile states no row
+for a value that is no finite number, and GNU MathProg refuses such a row as no numeric data.
+An inflow of 1e308 megawatts gives such a value, because the rate that it gives over a year is
+infinity. So the writer of the values drops each value that is no finite number, records a
 `NOT_MAPPED` against every Sienna field behind it, and writes one warning that names a few.
 Every other value of the same component still reaches the written model.
+
+**A year further from the first year than the model file can raise reaches no row.**
+`SV4_SalvageValueDiscountedToStartYear` and `SI9_SalvageValueStorageDiscountedToStartYear`
+raise 1 plus the discount rate to the power of 1 more than the span of the years of the model,
+and `DiscountFactor` raises it to the span itself. So the reader of the years keeps each year
+inside the widest span that GNU MathProg holds, which is 14532 years at the rate of 0.05, and
+it leaves the rest out. A value that such a year keys reaches no row either, because the
+written model holds no row of that year. The report names the record of the sidecar that states
+the year.
+
+**A floor above its own ceiling reaches no row of the written model.** The model file states
+eight `check` statements over the data of a model, and GNU MathProg stops before it generates
+the model where one of them fails. Two of the eight read a pair of bounds that this leg writes:
+the annual activity check refuses a floor of one year above the ceiling of that year, and the
+model period activity check refuses a floor of the whole horizon below the sum of the floors of
+the years. Each component group writes its own rows, so no group sees the bound that another
+group wrote. A pass over the finished tables, `drop_crossed_bounds`, drops the floor of each
+pair that crosses and keeps the ceiling, because a ceiling bounds the model where a floor
+forces it and the default of a floor is 0. The other six checks read
+`TotalAnnualMinCapacityInvestment` and `TotalAnnualMaxCapacity`, which no step of this leg
+writes, so each of those checks reads its own condition and never fails.
+
+**A factor whose product with 8760 is no finite number reaches no row either.**
+`CAa4_Constraint_Capacity` and `CAb1_PlannedMaintenance` are the two equations that multiply a
+factor by the 8760 of `CapacityToActivityUnit`, so the rule covers `CapacityFactor` and
+`AvailabilityFactor` alone. Every other value of the written model meets no such product,
+because the capacity beside it is the variable `TotalCapacityAnnual` and not a parameter.
+
+**A share of the fleet that 8760 overflows leaves its technology no share at all.** The share
+of a timeslice is the megawatts of its hour over the fleet of the technology, so a fleet far
+below the megawatts states a share that the product overflows. A timeslice with no row takes
+the default share of the whole fleet, and GNU MathProg refuses a parameter that states some
+keys of a group and not others, so the writer of the shares drops every share of that one
+technology rather than the one share. The fleet of the technology then bounds what it can make,
+and the report names the base power behind the share.
 
 **A life that no component holds reaches no row of the written model.** The model file states
 `CapitalRecoveryFactor` as 1 less the discount rate to the power of minus 1, over 1 less that
 rate to the power of minus the life. The statement is a `param :=` of every region and every
 technology, so glpsol evaluates it for each pair and one fault stops the model before it
-generates. Two rules of the writer of the values drop a row of `OperationalLife`.
+generates. Three rules of the writer of the values drop a row of `OperationalLife`.
 
 - A life of 0 or below is no life of a component, so the row goes out and the report names the
   life. The divisor is 0 at a life of 0, and it is a number other than 0 at a life below 0, so
@@ -797,6 +832,10 @@ generates. Two rules of the writer of the values drop a row of `OperationalLife`
   of the model file rounds to 1. The leg writes no `DiscountRate` row, so the written model
   states the one default of the canonical schema and the leg reads that rate to find the
   divisor. At the default of 0.05 a life of 1e-15 reaches this rule.
+- A life that the model file cannot raise 1 plus the discount rate to overflows a power.
+  `SV1_SalvageValueAtEndOfPeriod1` states that power, and GNU MathProg refuses a power at or
+  above half of the largest double, which `2 ** 1023` is. At the rate of 0.05 the largest whole
+  exponent is 14533, so a life above 14533 years reaches this rule.
 
 Each drop records a `NOT_MAPPED` against the Sienna field behind the value, and each rule
 writes one warning that names a few. The technology keeps every other value that it states, and

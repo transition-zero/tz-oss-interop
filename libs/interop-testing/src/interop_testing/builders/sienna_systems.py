@@ -420,16 +420,16 @@ class SiennaSystemBuilder:
     def set_generator_cost_curve_field(self, name: str, field: str, value: str) -> None:
         """Set one scalar field of the variable cost curve of a generator, such as its basis."""
         self._check_not_saved(f"cost curve of generator {name!r}")
-        self._generator_cost_curve(name)[field] = value
+        self._get_generator_cost_curve(name)[field] = value
 
     def set_generator_own_cost(self, name: str, cost: float) -> None:
         """The variable operation and maintenance cost of a generator, in dollars for each
         MWh."""
         self._check_not_saved(f"cost curve of generator {name!r}")
-        curve = self._generator_cost_curve(name)
+        curve = self._get_generator_cost_curve(name)
         curve["vom_cost"]["function_data"]["proportional_term"] = cost
 
-    def _generator_cost_curve(self, name: str) -> dict[str, Any]:
+    def _get_generator_cost_curve(self, name: str) -> dict[str, Any]:
         for row in self._generators:
             if row["name"] == name:
                 curve: dict[str, Any] = row["operation_cost"]["variable_operation_cost"]

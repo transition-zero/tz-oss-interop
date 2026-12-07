@@ -26,6 +26,8 @@ GLPSOL_COMMAND = "glpsol"
 # The model file writes its result files into this directory of the working directory, and
 # it states the name itself, so a solve that finds no such directory stops after it solves.
 RESULTS_DIRECTORY = "results"
+# The one file that the postsolve of the stock model file writes under that directory.
+RESULTS_FILENAME = "SelectedResults.csv"
 
 # What glpsol prints once it holds every value of the model. `--check` stops here.
 _GENERATED_MESSAGE = "Model has been successfully generated"
@@ -37,13 +39,14 @@ _PROCESSED_MESSAGE = "Model has been successfully processed"
 # "INTEGER OPTIMAL SOLUTION FOUND", against "PROBLEM HAS NO PRIMAL FEASIBLE SOLUTION".
 _OPTIMAL_MESSAGE = "OPTIMAL"
 
-# A model of a scenario holds one region and a few hours, so a minute is many times over.
+# A model of a scenario holds one region and a few hours, so five minutes is many times over.
 _RUN_TIMEOUT_SECONDS = 300
 # Enough of the output to carry the fault, and little enough to read in a test report.
 _REPORTED_LINES = 25
 
 _FAILED_MESSAGE = "`{command}` stopped with the exit code {code}:\n\n{output}"
 _NO_MESSAGE = "`{command}` printed no `{expected}`:\n\n{output}"
+_NO_RESULTS_MESSAGE = "`{command}` wrote no results in `{path}`:\n\n{output}"
 
 
 class OsemosysModelError(AssertionError):
@@ -74,12 +77,24 @@ def load_osemosys_model(model_file: Path, datafile_path: Path) -> None:
 
 def solve_osemosys_model(model_file: Path, datafile_path: Path, run_dir: Path) -> None:
     """Solve the model under GNU MathProg, and write its results under the run directory."""
-    (run_dir / RESULTS_DIRECTORY).mkdir(parents=True, exist_ok=True)
+    results = run_dir / RESULTS_DIRECTORY
+    results.mkdir(parents=True, exist_ok=True)
     model, datafile = _list_absolute_paths(model_file, datafile_path)
     arguments = [GLPSOL_COMMAND, "-m", model, "-d", datafile]
     output = _read_command_output(arguments, run_dir)
     _reject_absent_message(output, _OPTIMAL_MESSAGE, arguments)
     _reject_absent_message(output, _PROCESSED_MESSAGE, arguments)
+    _reject_absent_results(results / RESULTS_FILENAME, arguments, output)
+
+
+def _reject_absent_results(written: Path, arguments: Sequence[str], output: str) -> None:
+    """A solve that reached its optimum runs the postsolve, which writes this file."""
+    if written.is_file() and written.stat().st_size > 0:
+        return
+    note = _NO_RESULTS_MESSAGE.format(
+        command=_build_command_note(arguments), path=written, output=_build_tail(output)
+    )
+    raise OsemosysModelError(note)
 
 
 def _list_absolute_paths(*paths: Path) -> list[str]:

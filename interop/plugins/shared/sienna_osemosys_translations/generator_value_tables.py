@@ -60,17 +60,23 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_values import
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     DIVISOR_PARAMETERS,
-    LARGEST_VALUE,
+    FACTOR_PARAMETERS,
+    LARGE_FACTOR_WARNING,
+    LARGEST_FACTOR,
+    LONG_LIFE_WARNING,
     NO_DIVISOR,
-    NO_LIFE_NOTE,
     NO_LIFE_WARNING,
     SMALLEST_LIFE,
-    UNHELD_YEAR_NOTE,
     UNHELD_YEAR_WARNING,
-    UNWRITABLE_NOTE,
     UNWRITABLE_WARNING,
-    ZERO_DIVISOR_NOTE,
     ZERO_DIVISOR_WARNING,
+    build_large_factor_note,
+    build_largest_exponent,
+    build_long_life_note,
+    build_no_life_note,
+    build_unheld_year_note,
+    build_unwritable_note,
+    build_zero_divisor_note,
     read_written_discount_rate,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -107,7 +113,7 @@ def set_generator_value_tables(
     """Write the cost, the emission rate and the bound of each technology, over every year."""
     if sources.table.height == 0:
         return
-    values = build_generator_values(sources)
+    values = build_generator_values(sources, years)
     _report_unheld_years(values.unheld, recorder)
     written = _drop_unusable(values.held, recorder)
     for parameter in GENERATOR_VALUE_PARAMETERS:
@@ -125,7 +131,7 @@ def _report_unheld_years(unheld: Sequence[dict[str, Any]], recorder: ScopedRecor
     if not unheld:
         return
     for row in unheld:
-        note = UNHELD_YEAR_NOTE.format(parameter=row[PARAMETER], year=row[YEAR])
+        note = build_unheld_year_note(row[PARAMETER], row[YEAR])
         recorder.append(build_not_mapped([_build_source(row)], note))
     names = [f"{row[PARAMETER]} {_build_name(row, row[PARAMETER])}" for row in unheld]
     log.warning(UNHELD_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
@@ -135,18 +141,33 @@ class _ValueFault(NamedTuple):
     """One reason that the written model holds no row of a value, and what a report says."""
 
     express_is_held: Callable[[], pl.Expr]
-    build_note: Callable[[dict[str, Any]], str]
+    build_note: Callable[[str, float], str]
     warning: str
 
 
 def _express_is_writable() -> pl.Expr:
-    """Whether the value of the row is a number that the written model holds."""
-    return pl.col(VALUE_COL).is_finite() & (pl.col(VALUE_COL).abs() <= LARGEST_VALUE)
+    """Whether a data file of the written model states the value of the row."""
+    return pl.col(VALUE_COL).is_finite()
+
+
+def _express_is_factor_held() -> pl.Expr:
+    """Whether the product of the factor of the row and 8760 is still a number."""
+    return _express_is_other_factor() | (pl.col(VALUE_COL).abs() <= LARGEST_FACTOR)
+
+
+def _express_is_other_factor() -> pl.Expr:
+    """Whether the row states a parameter that 8760 never multiplies."""
+    return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in FACTOR_PARAMETERS))
 
 
 def _express_is_life_held() -> pl.Expr:
     """Whether the value is a life that a component of a model can hold."""
     return _express_is_other_parameter() | (pl.col(VALUE_COL) > SMALLEST_LIFE)
+
+
+def _express_is_long_life_held() -> pl.Expr:
+    """Whether the model file can raise 1 plus the discount rate to the power of this life."""
+    return _express_is_other_parameter() | (pl.col(VALUE_COL) <= build_largest_exponent())
 
 
 def _express_is_divisor_held() -> pl.Expr:
@@ -161,28 +182,12 @@ def _express_is_other_parameter() -> pl.Expr:
     return ~pl.col(PARAMETER).is_in(sorted(str(parameter) for parameter in DIVISOR_PARAMETERS))
 
 
-def _build_unwritable_note(row: dict[str, Any]) -> str:
-    return UNWRITABLE_NOTE.format(
-        parameter=row[PARAMETER], value=row[VALUE_COL], largest=LARGEST_VALUE
-    )
-
-
-def _build_no_life_note(row: dict[str, Any]) -> str:
-    return NO_LIFE_NOTE.format(
-        parameter=row[PARAMETER], value=row[VALUE_COL], smallest=SMALLEST_LIFE
-    )
-
-
-def _build_zero_divisor_note(row: dict[str, Any]) -> str:
-    return ZERO_DIVISOR_NOTE.format(
-        parameter=row[PARAMETER], value=row[VALUE_COL], rate=read_written_discount_rate()
-    )
-
-
 _VALUE_FAULTS: tuple[_ValueFault, ...] = (
-    _ValueFault(_express_is_writable, _build_unwritable_note, UNWRITABLE_WARNING),
-    _ValueFault(_express_is_life_held, _build_no_life_note, NO_LIFE_WARNING),
-    _ValueFault(_express_is_divisor_held, _build_zero_divisor_note, ZERO_DIVISOR_WARNING),
+    _ValueFault(_express_is_writable, build_unwritable_note, UNWRITABLE_WARNING),
+    _ValueFault(_express_is_factor_held, build_large_factor_note, LARGE_FACTOR_WARNING),
+    _ValueFault(_express_is_life_held, build_no_life_note, NO_LIFE_WARNING),
+    _ValueFault(_express_is_long_life_held, build_long_life_note, LONG_LIFE_WARNING),
+    _ValueFault(_express_is_divisor_held, build_zero_divisor_note, ZERO_DIVISOR_WARNING),
 )
 
 
@@ -207,7 +212,8 @@ def _report_fault(faulty: pl.DataFrame, fault: _ValueFault, recorder: ScopedReco
         return
     rows = list(faulty.iter_rows(named=True))
     for row in rows:
-        recorder.append(build_not_mapped([_build_source(row)], fault.build_note(row)))
+        note = fault.build_note(row[PARAMETER], row[VALUE_COL])
+        recorder.append(build_not_mapped([_build_source(row)], note))
     names = [f"{row[PARAMETER]} {_build_name(row, row[PARAMETER])}" for row in rows]
     log.warning(fault.warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 

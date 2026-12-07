@@ -6,6 +6,10 @@ key of a parameter, so this step builds it from the parameter tables and writes 
 no parameter table names. The defaults table follows the same rule: a parameter the leg writes
 states a default, so the written configuration states one number for it.
 
+The model file refuses a floor above its own ceiling, and no component group sees the bound
+that another group wrote, so the pass that drops a crossed floor runs here too. It runs before
+the set tables, because a set holds no member that no parameter table names.
+
 A name of the written model holds letters, digits and underscores alone, because GNU
 MathProg ends a symbolic name at any other character, so this step renames each member
 that a Sienna name gave another character to. The rename can give two members one name, so
@@ -26,10 +30,14 @@ from interop.plugins.shared.sienna_osemosys_translations import (
     set_derived_set_tables,
     set_legal_member_names,
 )
+from interop.plugins.shared.sienna_osemosys_translations.crossed_bounds import (
+    drop_crossed_bounds,
+)
 from interop.plugins.shared.sienna_osemosys_translations.repeated_keys import (
     drop_repeated_keys,
 )
 
+_DROP_CROSSED = "sienna_to_osemosys_drop_crossed_bounds"
 _DROP_REPEATED = "sienna_to_osemosys_drop_repeated_keys"
 
 
@@ -41,6 +49,7 @@ class SiennaToOsemosysRelateComponents(TranslationStep):
         self._recorder = recorder
 
     def run(self, state: State, params: BaseModel | None) -> State:
+        drop_crossed_bounds(state, ScopedRecorder(self._recorder, step=_DROP_CROSSED))
         written = list(list_destination_parameter_tables(state))
         set_derived_set_tables(state, self._recorder)
         set_defaults_table(state, written, self._recorder)

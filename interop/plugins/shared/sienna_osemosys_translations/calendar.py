@@ -706,33 +706,65 @@ def list_usable_records(
 
 def _find_fault(record: RepresentativePeriodExtension) -> _RecordFault | None:
     """The first fault of the record, or None where the leg can read its span."""
-    if record.hours < 1:
-        return _RecordFault(_HOURS_FIELD, record.hours, _UNUSABLE_REASON.format(hours=record.hours))
-    if not math.isfinite(record.weight) or record.weight <= 0:
-        return _RecordFault(
-            WEIGHT_FIELD, record.weight, _UNUSABLE_WEIGHT_REASON.format(weight=record.weight)
-        )
-    if not _is_share_held(record.weight):
-        return _RecordFault(
-            WEIGHT_FIELD,
-            record.weight,
-            _SMALL_WEIGHT_REASON.format(weight=record.weight, year=HOURS_PER_YEAR),
-        )
-    if record.first_timestamp.tzinfo is not None:
-        return _RecordFault(
-            _TIMESTAMP_FIELD,
-            record.first_timestamp.isoformat(),
-            _ZONED_REASON.format(timestamp=record.first_timestamp.isoformat()),
-        )
-    if not _is_span_reachable(record):
-        return _RecordFault(
-            _TIMESTAMP_FIELD,
-            record.first_timestamp.isoformat(),
-            _UNREACHABLE_REASON.format(
-                hours=record.hours, timestamp=record.first_timestamp.isoformat()
-            ),
-        )
-    return None
+    return next(
+        (rule.build_fault(record) for rule in _RECORD_FAULTS if not rule.is_held(record)), None
+    )
+
+
+class _RecordRule(NamedTuple):
+    """One reason that this leg reads no span of hours from a record of the sidecar."""
+
+    is_held: Callable[[RepresentativePeriodExtension], bool]
+    build_fault: Callable[[RepresentativePeriodExtension], _RecordFault]
+
+
+def _is_span_held(record: RepresentativePeriodExtension) -> bool:
+    """Whether the record states a span of 1 hour or more."""
+    return record.hours >= 1
+
+
+def _build_span_fault(record: RepresentativePeriodExtension) -> _RecordFault:
+    return _RecordFault(_HOURS_FIELD, record.hours, _UNUSABLE_REASON.format(hours=record.hours))
+
+
+def _is_weight_held(record: RepresentativePeriodExtension) -> bool:
+    """Whether the weight of the record is a number above 0."""
+    return math.isfinite(record.weight) and record.weight > 0
+
+
+def _build_weight_fault(record: RepresentativePeriodExtension) -> _RecordFault:
+    return _RecordFault(
+        WEIGHT_FIELD, record.weight, _UNUSABLE_WEIGHT_REASON.format(weight=record.weight)
+    )
+
+
+def _is_record_share_held(record: RepresentativePeriodExtension) -> bool:
+    """Whether the share of the year that the weight of the record gives is above 0."""
+    return _is_share_held(record.weight)
+
+
+def _build_share_fault(record: RepresentativePeriodExtension) -> _RecordFault:
+    return _RecordFault(
+        WEIGHT_FIELD,
+        record.weight,
+        _SMALL_WEIGHT_REASON.format(weight=record.weight, year=HOURS_PER_YEAR),
+    )
+
+
+def _is_timestamp_plain(record: RepresentativePeriodExtension) -> bool:
+    """Whether the first timestamp of the record states no time zone."""
+    return record.first_timestamp.tzinfo is None
+
+
+def _build_zone_fault(record: RepresentativePeriodExtension) -> _RecordFault:
+    stated = record.first_timestamp.isoformat()
+    return _RecordFault(_TIMESTAMP_FIELD, stated, _ZONED_REASON.format(timestamp=stated))
+
+
+def _build_unreachable_fault(record: RepresentativePeriodExtension) -> _RecordFault:
+    stated = record.first_timestamp.isoformat()
+    reason = _UNREACHABLE_REASON.format(hours=record.hours, timestamp=stated)
+    return _RecordFault(_TIMESTAMP_FIELD, stated, reason)
 
 
 def _is_share_held(weight: float) -> bool:
@@ -760,6 +792,15 @@ def _is_span_reachable(record: RepresentativePeriodExtension) -> bool:
     except OverflowError:
         return False
     return True
+
+
+_RECORD_FAULTS: tuple[_RecordRule, ...] = (
+    _RecordRule(_is_span_held, _build_span_fault),
+    _RecordRule(_is_weight_held, _build_weight_fault),
+    _RecordRule(_is_record_share_held, _build_share_fault),
+    _RecordRule(_is_timestamp_plain, _build_zone_fault),
+    _RecordRule(_is_span_reachable, _build_unreachable_fault),
+)
 
 
 def _report_unusable_records(

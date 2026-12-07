@@ -12,7 +12,7 @@ alone.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any, NamedTuple
 
 import polars as pl
@@ -57,7 +57,7 @@ from interop.plugins.shared.sienna_osemosys_translations.generator_modes import 
     list_mode_records,
 )
 from interop.plugins.shared.sienna_osemosys_translations.generators import GeneratorSources
-from interop.plugins.shared.sienna_osemosys_translations.years import is_year_held
+from interop.plugins.shared.sienna_osemosys_translations.years import is_year_written
 
 # The unit that an event states for the value of the row.
 UNIT = "unit"
@@ -146,7 +146,7 @@ class GeneratorValues(NamedTuple):
     unheld: tuple[dict[str, Any], ...]
 
 
-def build_generator_values(sources: GeneratorSources) -> GeneratorValues:
+def build_generator_values(sources: GeneratorSources, years: Sequence[int]) -> GeneratorValues:
     """One row for each cost, each emission rate and each bound of each technology."""
     rows = [
         _build_row(row, value)
@@ -155,8 +155,8 @@ def build_generator_values(sources: GeneratorSources) -> GeneratorValues:
             row, sources.records.get_fields(row[TECHNOLOGY], VALUE_MAPPED_FIELDS)
         )
     ]
-    held = [row for row in rows if is_year_held(row[YEAR])]
-    unheld = tuple(row for row in rows if not is_year_held(row[YEAR]))
+    held = [row for row in rows if is_year_written(row[YEAR], years)]
+    unheld = tuple(row for row in rows if not is_year_written(row[YEAR], years))
     return GeneratorValues(pl.DataFrame(held, schema=VALUES_SCHEMA), unheld)
 
 
