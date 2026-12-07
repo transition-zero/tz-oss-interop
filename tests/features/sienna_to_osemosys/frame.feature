@@ -330,6 +330,35 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | 3         | 3                | 1     |
       | 4         | 4                | 1     |
 
+  Scenario: the year set states its years in the order of the years
+    GNU MathProg sums over a set in the order that the data file states it, and the model
+    period activity check sums the floors of the years. The years of a model are numbers, so
+    the set states 999 before 1000 and not the order that the text of those names gives.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"999": 1000.0, "1000": 2000.0, "1001": 3000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows in order:
+      | VALUE |
+      | 999   |
+      | 1000  |
+      | 1001  |
+
+  Scenario: a year below 0 keeps the number that the sidecar states
+    A year is a number of the arithmetic of the model file, which adds a life to it and takes
+    the largest year of the set. A minus sign is no character of a symbolic name, so a pass
+    that renamed the year -1 to the name _1 would write a year that no column of years holds.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"-1": 1000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows:
+      | VALUE |
+      | -1    |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE  |
+      | R1     | GAS        | -1   | 1000.0 |
+
   Scenario: a year that the written model holds no row of is reported and left out
     The year column of a canonical table is an Int64, and GNU MathProg reads the name of a year
     as a double. So a year above 9007199254740992 takes the name of its neighbour, and a year

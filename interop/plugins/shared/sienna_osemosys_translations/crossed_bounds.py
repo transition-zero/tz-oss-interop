@@ -65,6 +65,7 @@ _NO_BOUND = 0.0
 # The columns that mark one row while the pass reads it, which no canonical table holds.
 _OTHER_VALUE = "other_value"
 _STATED = "stated_value"
+_OTHER_STATED = "other_stated_value"
 _PARAMETER = "parameter"
 _NOTE = "note"
 
@@ -99,18 +100,24 @@ def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
     ceilings = _find_table(tables, _CEILING)
     if floors is None or ceilings is None:
         return []
-    beside = _build_beside(floors, ceilings, _list_keys(floors))
+    beside = _build_stated(_build_beside(floors, ceilings, _list_keys(floors)))
     crossed = beside.filter(_express_is_crossed())
     _set_kept(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
     return _list_dropped(crossed, _FLOOR, _CROSSED_NOTE)
 
 
 def _express_is_crossed() -> pl.Expr:
-    """Whether the floor of the row sits above a ceiling that the model file reads."""
-    held = pl.col(_OTHER_VALUE).is_not_null()
-    read = (pl.col(_OTHER_VALUE) != _NO_CEILING) & (pl.col(_OTHER_VALUE) != _NO_BOUND)
+    """Whether the floor of the row sits above a ceiling that the model file reads.
+
+    Both bounds reach GNU MathProg in six digits, so the check reads the values that the data
+    file states and a floor that rounds onto its own ceiling stays in the written model.
+    """
+    read = (pl.col(_OTHER_STATED) != _NO_CEILING) & (pl.col(_OTHER_STATED) != _NO_BOUND)
     return (
-        held & read & (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) > pl.col(_OTHER_VALUE))
+        pl.col(_OTHER_VALUE).is_not_null()
+        & read
+        & (pl.col(_STATED) != _NO_BOUND)
+        & (pl.col(_STATED) > pl.col(_OTHER_STATED))
     )
 
 
@@ -129,16 +136,22 @@ def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
 
 
 def _build_stated(beside: pl.DataFrame) -> pl.DataFrame:
-    """Each row, with its own value as a data file states it and an absent sum read as 0.
+    """Each row, with each value as a data file states it and an absent other value read as 0.
 
     The model file sums over the years that state a floor, and a sum of no year is 0, so a
     technology with no annual floor still fails the check where its horizon floor is below 0.
     """
-    stated = [build_stated_number(value) for value in beside[VALUE_COL]]
     return beside.with_columns(
-        pl.Series(_STATED, stated, dtype=pl.Float64),
+        _build_stated_column(beside, VALUE_COL, _STATED),
+        _build_stated_column(beside, _OTHER_VALUE, _OTHER_STATED),
         pl.col(_OTHER_VALUE).fill_null(_NO_BOUND),
     )
+
+
+def _build_stated_column(beside: pl.DataFrame, read: str, named: str) -> pl.Series:
+    """One column of a table, as a data file of the written model states each of its values."""
+    stated = [_NO_BOUND if value is None else build_stated_number(value) for value in beside[read]]
+    return pl.Series(named, stated, dtype=pl.Float64)
 
 
 def _express_is_low() -> pl.Expr:
@@ -243,6 +256,6 @@ def _build_name(row: dict[str, Any]) -> str:
     members = [
         str(value)
         for column, value in row.items()
-        if column not in (VALUE_COL, _OTHER_VALUE, _STATED, _PARAMETER, _NOTE)
+        if column not in (VALUE_COL, _OTHER_VALUE, _STATED, _OTHER_STATED, _PARAMETER, _NOTE)
     ]
     return NAME_SEPARATOR.join(members)

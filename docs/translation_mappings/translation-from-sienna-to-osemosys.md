@@ -848,6 +848,16 @@ the sum of 1.000006 and 1.000006 is the 2.00002 that the model reads and not the
 a compensated sum gives. The sum of no year is 0, so a floor of the whole horizon below 0 goes
 out although no year of that technology states a floor at all.
 
+GNU MathProg sums over a set in the order that the data file states it, so the written model
+states the `YEAR` set in the order of the years. The members of every other set are names, which
+the leg writes in the order of the text, and the years of a model are numbers: a set of 999,
+1000 and 1001 in the order of the text would sum the floor of 999 last and give the check
+another number.
+
+The annual activity check reads both of its bounds as the data file states them. A floor of
+1.000004 and a ceiling of 1.000001 both reach GNU MathProg as 1, so the check holds and the
+written model keeps the floor.
+
 Four of the other six checks read `TotalAnnualMinCapacityInvestment` and
 `TotalAnnualMaxCapacity`, which no step of this leg writes. The last two check that the
 `YearSplit` of a year sums to between 0.9999 and 1.0001. The reader of the calendar checks that

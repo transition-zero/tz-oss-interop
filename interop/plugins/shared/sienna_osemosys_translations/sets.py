@@ -20,7 +20,7 @@ from interop.plugins.shared.constants import ALL_COMPONENTS
 from interop.plugins.shared.osemosys_canonical.canonical_stage import (
     list_destination_canonical_tables,
 )
-from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL, TableKind
+from interop.plugins.shared.osemosys_canonical.constants import VALUE_COL, YEAR, TableKind
 from interop.plugins.shared.osemosys_canonical.schema import load_canonical_schema
 from interop.plugins.shared.sienna_osemosys_translations.destination import (
     list_destination_parameter_tables,
@@ -89,7 +89,23 @@ def _build_members_by_set(state: State) -> dict[str, list[str]]:
         for column in entry.column_names:
             found = members.setdefault(entry.get_column_set(column), set())
             found.update(_list_column_members(table, column))
-    return {set_name: sorted(found) for set_name, found in members.items() if found}
+    return {
+        set_name: _list_ordered_members(set_name, found)
+        for set_name, found in members.items()
+        if found
+    }
+
+
+def _list_ordered_members(set_name: str, members: set[str]) -> list[str]:
+    """The members of one set in the order that a data file of the written model states them.
+
+    GNU MathProg sums over a set in the order that the data file states it, so a `YEAR` set in
+    the order of the text would sum the years of a model out of order. Every member of that
+    set states a whole number, because the column that names it holds one.
+    """
+    if set_name == YEAR:
+        return sorted(members, key=int)
+    return sorted(members)
 
 
 def _list_column_members(table: pl.LazyFrame, column: str) -> list[str]:

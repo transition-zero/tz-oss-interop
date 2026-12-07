@@ -164,6 +164,34 @@ Feature: the written model loads and solves under GNU MathProg
     Then the pipeline exit code is 0
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" solves under GNU MathProg
 
+  Scenario: annual floors of years that the text sorts another way still load
+    The model period activity check sums the floors of the years, and GNU MathProg sums over
+    the YEAR set in the order that the data file states it. The leg sums them in that same
+    order, so it reads the number that the check reads and keeps a horizon floor that holds.
+    Given the ThermalStandard "GAS" has ext "e_sum_min" set to {"999": 0.2, "1000": 0.3, "1001": 0.1}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 0.6
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
+  Scenario: a year below 0 gives a model that loads
+    GNU MathProg reads -1 as the number of a year, so the written model states the year that
+    the sidecar states.
+    Given the ThermalStandard "GAS" has ext "e_sum_max" set to {"-1": 1000.0}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
+  Scenario: a floor that rounds onto its own ceiling gives a model that loads
+    The annual activity check refuses a floor of one year above the ceiling of that year. Both
+    bounds reach GNU MathProg in six digits, so a floor of 1.000004 and a ceiling of 1.000001
+    both reach the model as 1 and the check holds.
+    Given the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.000004}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1.000001}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
   Scenario: two fuel ports that sum past a double give a model that still loads
     Two ports of one key sum, so two ratios of 1e308 come to a number that no double holds.
     GNU MathProg refuses a datafile row of such a number as no numeric data, so the leg writes

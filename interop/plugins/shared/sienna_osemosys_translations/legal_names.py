@@ -43,6 +43,7 @@ from interop.plugins.shared.osemosys_canonical.constants import (
     DAY_TYPE,
     SEASON,
     VALUE_COL,
+    YEAR,
     TableKind,
 )
 from interop.plugins.shared.osemosys_canonical.schema import CanonicalSchema, load_canonical_schema
@@ -70,6 +71,12 @@ MAX_NAME_LENGTH = 100
 _EMPTY_NAME = MEMBER_NAME_SEPARATOR
 # The sets whose members the OSeMOSYS model file counts, so each must stay a number.
 _SHARED_NUMBER_SETS = frozenset({SEASON, DAY_TYPE})
+# The set whose members state a number of the arithmetic of the model file. The model file adds
+# a life to a year and takes the largest year of the set, and a year that the leg writes states
+# a whole number, so this pass renames no member of it. A minus sign is no character of a
+# symbolic name, so a rename would turn the year -1 into the name _1 and the column of years
+# holds no such value.
+_NUMBER_SET = YEAR
 # What marks a name that states a number with an exponent, such as `1e3`.
 _EXPONENT = "e"
 _RECORD_KIND = "name"
@@ -259,7 +266,7 @@ def _list_renames(state: State) -> list[_Rename]:
     """Each member whose name in the written model differs from the name that Sienna gave it."""
     renames: list[_Rename] = []
     for canonical in list_destination_canonical_tables(state):
-        if canonical.kind is not TableKind.SET:
+        if canonical.kind is not TableKind.SET or canonical.name == _NUMBER_SET:
             continue
         members = canonical.table.collect()[VALUE_COL].to_list()
         legal_names = _build_set_names(canonical.name, members)

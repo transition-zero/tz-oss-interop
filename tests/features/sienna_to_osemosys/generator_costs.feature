@@ -182,6 +182,20 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
     And the log contains "1 floor(s) of one year sit above the ceiling of that year"
     And the file "decisions.md" contains "total_technology_annual_activity_upper_limit at this key states 500000.0"
 
+  Scenario: a floor that rounds onto its own ceiling stays in the written model
+    otoole writes six significant digits, so a floor of 1.000004 and a ceiling of 1.000001
+    both reach GNU MathProg as 1 and the annual activity check holds. The pass reads the
+    values that the data file states, so it keeps a floor that the check accepts.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.000004}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1.000001}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE    |
+      | R1     | GAS        | 2020 | 1.000004 |
+    And the log does not contain "sit above the ceiling of that year"
+
   Scenario: a floor of the whole horizon below the floors of the years reaches no row
     The model period activity check of the model file refuses a floor of the whole horizon
     below the sum of the floors of the years. So the pass drops that one floor, and the

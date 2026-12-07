@@ -274,6 +274,21 @@ def assert_otoole_csv_rows(path: str, datatable: list[list[str]]) -> None:
     )
 
 
+@then(parsers.parse('the otoole CSV file "{path}" has the rows in order:'))
+def assert_otoole_csv_rows_in_order(path: str, datatable: list[list[str]]) -> None:
+    """Compare the rows in the order that the file states them.
+
+    GNU MathProg sums over a set in the order that the data file states it, so the order of a
+    set file is a value of the written model and not a detail of the writer.
+    """
+    expected_header, *expected_rows = datatable
+    header, *rows = _read_csv_rows(Path(path))
+    assert header == expected_header, f"expected the header {expected_header} in {path}"
+    value = header.index(VALUE_COLUMN) if VALUE_COLUMN in header else None
+    actual = [_parse_csv_row(row, value) for row in rows]
+    assert actual == expected_rows, f"expected rows {expected_rows} in {path}, got {actual}"
+
+
 @then(parsers.parse('the otoole CSV file "{path}" holds no row'))
 def assert_otoole_csv_holds_no_row(path: str) -> None:
     """A parameter that the model states no value of writes its header and nothing else, so a
