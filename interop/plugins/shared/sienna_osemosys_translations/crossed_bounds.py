@@ -11,13 +11,20 @@ that this leg writes:
 Each component group writes its own rows, so no group sees the bound that another group wrote.
 A sidecar can state a floor above a ceiling of one technology. Four of the other six checks
 read `TotalAnnualMinCapacityInvestment` and `TotalAnnualMaxCapacity`, which no step of this leg
-writes. The last two check the sum of `YearSplit`, which `calendar.py` reports on, so the
+writes. The last two check the sum of `YearSplit`, which `part_year.py` reports on, so the
 written model never fails one of the six.
 
 This pass runs over the finished tables and drops the floor of each pair that crosses. The
 ceiling stays, because a ceiling bounds the model where a floor forces it. The default of a
 floor is 0, which every check holds. A finished table holds no Sienna component, so a report
 names the key of the row and not the component that wrote it.
+
+The pass writes each bound that it compares in the six digits of a data file before it reads
+the pair. otoole writes a CSV file at the full precision of a double and reads it back with
+pandas, which parses a long decimal to a near double, so a value a few bits from a six digit
+boundary can reach GNU MathProg one step from the number that this pass read. A value that
+holds six digits travels through both of those steps unchanged, so the pass compares the
+numbers that the model file compares.
 """
 
 from __future__ import annotations
@@ -62,10 +69,11 @@ _NO_CEILING = -1.0
 # The value of a bound that every check of the model file holds, whatever the other bound.
 _NO_BOUND = 0.0
 
+# The bounds that a check of the model file compares, which the pass states in six digits.
+_COMPARED_BOUNDS = (_FLOOR, _CEILING, _HORIZON_FLOOR)
+
 # The columns that mark one row while the pass reads it, which no canonical table holds.
 _OTHER_VALUE = "other_value"
-_STATED = "stated_value"
-_OTHER_STATED = "other_stated_value"
 _PARAMETER = "parameter"
 _NOTE = "note"
 
@@ -89,6 +97,7 @@ _LOW_HORIZON_WARNING = (
 
 def drop_crossed_bounds(state: State, recorder: ScopedRecorder) -> None:
     """Drop each floor that the written model cannot hold beside its own ceiling."""
+    _set_stated_bounds(state)
     dropped = [*_drop_crossed_floors(state), *_drop_low_horizon_floors(state)]
     _report_dropped(dropped, recorder)
 
@@ -100,25 +109,20 @@ def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
     ceilings = _find_table(tables, _CEILING)
     if floors is None or ceilings is None:
         return []
-    beside = _build_stated(_build_beside(floors, ceilings, _list_keys(floors)))
+    beside = _build_filled(_build_beside(floors, ceilings, _list_keys(floors)))
     crossed = beside.filter(_express_is_crossed())
-    _set_kept(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
+    _set_table(state, _FLOOR, beside.filter(~_express_is_crossed()), floors.columns)
     return _list_dropped(crossed, _FLOOR, _CROSSED_NOTE)
 
 
 def _express_is_crossed() -> pl.Expr:
     """Whether the floor of the row sits above a ceiling that the model file reads.
 
-    Both bounds reach GNU MathProg in six digits, so the check reads the values that the data
-    file states and a floor that rounds onto its own ceiling stays in the written model.
+    The pass states both bounds in six digits before it reads them, so a floor that rounds
+    onto its own ceiling stays in the written model and reaches GNU MathProg as that ceiling.
     """
-    read = (pl.col(_OTHER_STATED) != _NO_CEILING) & (pl.col(_OTHER_STATED) != _NO_BOUND)
-    return (
-        pl.col(_OTHER_VALUE).is_not_null()
-        & read
-        & (pl.col(_STATED) != _NO_BOUND)
-        & (pl.col(_STATED) > pl.col(_OTHER_STATED))
-    )
+    read = (pl.col(_OTHER_VALUE) != _NO_CEILING) & (pl.col(_OTHER_VALUE) != _NO_BOUND)
+    return read & (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) > pl.col(_OTHER_VALUE))
 
 
 def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
@@ -129,34 +133,43 @@ def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
         return []
     keys = _list_keys(horizons)
     sums = _build_year_sums(_find_table(tables, _FLOOR), horizons)
-    beside = _build_stated(_build_beside(horizons, sums, keys))
+    beside = _build_filled(_build_beside(horizons, sums, keys))
     low = beside.filter(_express_is_low())
-    _set_kept(state, _HORIZON_FLOOR, beside.filter(~_express_is_low()), horizons.columns)
+    _set_table(state, _HORIZON_FLOOR, beside.filter(~_express_is_low()), horizons.columns)
     return _list_dropped(low, _HORIZON_FLOOR, _LOW_HORIZON_NOTE)
 
 
-def _build_stated(beside: pl.DataFrame) -> pl.DataFrame:
-    """Each row, with each value as a data file states it and an absent other value read as 0.
+def _set_stated_bounds(state: State) -> None:
+    """Write each bound that a check of the model file compares in the six digits of a data file.
+
+    A row that states another number reaches GNU MathProg as this value, so the pass gives up
+    no bound of the written model by stating it here.
+    """
+    tables = list_destination_parameter_tables(state)
+    for parameter in _COMPARED_BOUNDS:
+        table = _find_table(tables, parameter)
+        if table is not None:
+            _set_table(state, parameter, _build_stated_table(table), table.columns)
+
+
+def _build_stated_table(table: pl.DataFrame) -> pl.DataFrame:
+    """One parameter table, with each value as a data file of the written model states it."""
+    stated = [None if value is None else build_stated_number(value) for value in table[VALUE_COL]]
+    return table.with_columns(pl.Series(VALUE_COL, stated, dtype=pl.Float64))
+
+
+def _build_filled(beside: pl.DataFrame) -> pl.DataFrame:
+    """Each row, with an absent other value read as 0.
 
     The model file sums over the years that state a floor, and a sum of no year is 0, so a
     technology with no annual floor still fails the check where its horizon floor is below 0.
     """
-    return beside.with_columns(
-        _build_stated_column(beside, VALUE_COL, _STATED),
-        _build_stated_column(beside, _OTHER_VALUE, _OTHER_STATED),
-        pl.col(_OTHER_VALUE).fill_null(_NO_BOUND),
-    )
-
-
-def _build_stated_column(beside: pl.DataFrame, read: str, named: str) -> pl.Series:
-    """One column of a table, as a data file of the written model states each of its values."""
-    stated = [_NO_BOUND if value is None else build_stated_number(value) for value in beside[read]]
-    return pl.Series(named, stated, dtype=pl.Float64)
+    return beside.with_columns(pl.col(_OTHER_VALUE).fill_null(_NO_BOUND))
 
 
 def _express_is_low() -> pl.Expr:
     """Whether the floor of the horizon sits below the sum that the model file reads."""
-    return (pl.col(_STATED) != _NO_BOUND) & (pl.col(_STATED) < pl.col(_OTHER_VALUE))
+    return (pl.col(VALUE_COL) != _NO_BOUND) & (pl.col(VALUE_COL) < pl.col(_OTHER_VALUE))
 
 
 def _build_year_sums(floors: pl.DataFrame | None, horizons: pl.DataFrame) -> pl.DataFrame:
@@ -176,15 +189,17 @@ def _list_year_sums(floors: pl.DataFrame | None, keys: list[str]) -> dict[tuple[
     """One running sum for each key, over the floors that the check of the model file reads.
 
     The leg writes no table of annual floors where no technology states one, and the sum of no
-    year is 0, so every key of the horizon table then reads a sum of 0.
+    year is 0, so every key of the horizon table then reads a sum of 0. Each floor already
+    holds the six digits that the data file states, so the sum holds the rounding that GNU
+    MathProg reaches.
     """
     sums: dict[tuple[Any, ...], float] = {}
     for row in _build_sorted_floors(floors).iter_rows(named=True):
-        stated = build_stated_number(row[VALUE_COL])
-        if stated == _NO_BOUND:
+        floor = row[VALUE_COL]
+        if floor == _NO_BOUND:
             continue
         key = tuple(row[column] for column in keys)
-        sums[key] = sums.get(key, _NO_BOUND) + stated
+        sums[key] = sums.get(key, _NO_BOUND) + floor
     return sums
 
 
@@ -219,8 +234,8 @@ def _list_keys(table: pl.DataFrame) -> list[str]:
     return [column for column in table.columns if column != VALUE_COL]
 
 
-def _set_kept(state: State, parameter: str, kept: pl.DataFrame, columns: list[str]) -> None:
-    """Write back the rows of one table that the pass keeps."""
+def _set_table(state: State, parameter: str, kept: pl.DataFrame, columns: list[str]) -> None:
+    """Write back one table of the written model, in the columns that it holds."""
     set_destination_canonical_table(
         state, CanonicalTable(TableKind.PARAMETER, parameter, kept.select(columns).lazy())
     )
@@ -256,6 +271,6 @@ def _build_name(row: dict[str, Any]) -> str:
     members = [
         str(value)
         for column, value in row.items()
-        if column not in (VALUE_COL, _OTHER_VALUE, _STATED, _OTHER_STATED, _PARAMETER, _NOTE)
+        if column not in (VALUE_COL, _OTHER_VALUE, _PARAMETER, _NOTE)
     ]
     return NAME_SEPARATOR.join(members)

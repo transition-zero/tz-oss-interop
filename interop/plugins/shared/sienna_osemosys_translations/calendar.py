@@ -11,9 +11,10 @@ every value that it invents. Such a calendar states the window of the series as 
 whatever that window covers, so the leg reports a window that is not one year.
 
 `YearSplit` must sum to 1 over the timeslices of a year, because OSeMOSYS reads it as the
-share of the year that a timeslice covers. The records of a sidecar can state a set of
-periods that covers more or less than one year, so the leg reports a calendar whose shares do
-not sum to 1 rather than changing a weight that a model stated.
+share of the year that a timeslice covers. The records of a sidecar can state a set of periods
+that covers more or less than one year, and this module changes no weight that a model stated.
+`part_year.py` reports such a year, over the finished table and in the order that GNU MathProg
+sums it.
 """
 
 from __future__ import annotations
@@ -53,7 +54,6 @@ from interop.plugins.shared.sienna_osemosys_translations.legal_names import (
 )
 from interop.plugins.shared.sienna_osemosys_translations.series import SeriesWindow
 from interop.plugins.shared.sienna_osemosys_translations.written_values import (
-    build_stated_number,
     is_divisor_held,
     is_number_held,
 )
@@ -86,17 +86,6 @@ _ZONED_REASON = (
     "states the time zone of {timestamp}, and the snapshots of the series state none, so the "
     "leg leaves it out"
 )
-_PART_YEAR_NOTE = (
-    "the representative periods of the sidecar cover {covered} hour(s), and not the {year} "
-    "hours of a year, so the YearSplit of the written model does not sum to 1. The OSeMOSYS "
-    "model file checks that sum against {lowest:g} and {highest:g} and refuses a sum outside "
-    "them, so the model does not generate until a record covers the rest of the year"
-)
-_PART_YEAR_WARNING = (
-    "%s: the representative periods of the sidecar cover %s hour(s), and not the %d hours of a "
-    "year, so the YearSplit of the written model does not sum to 1 and the OSeMOSYS model file "
-    "refuses that sum"
-)
 _UNUSABLE_WARNING = (
     "%s: %d representative period record(s) state no span of the year that the leg can read, "
     "so it leaves each out: %s"
@@ -122,10 +111,6 @@ _WINDOW_WARNING = (
 # A window of whole hours sums its own step, so the check allows the rounding of that sum and
 # nothing more: a window of 8759 hours is one hour short of the year and not rounding.
 _WINDOW_TOLERANCE_HOURS = 1e-6
-# The sum of YearSplit that the OSeMOSYS model file accepts. It checks the shares of each year
-# against these two numbers, and a sum outside them stops the model before it generates.
-_LOWEST_YEAR_SPLIT_SUM = 0.9999
-_HIGHEST_YEAR_SPLIT_SUM = 1.0001
 _MEMBER_DERIVATION = "the {field} of the representative period, as the record states it"
 _UNREADABLE_MEMBER_NOTE = (
     "the {field} of the representative period is {value}, and the written model holds no "
@@ -352,7 +337,6 @@ def build_calendar(
     timeslices = tuple(
         timeslice for record in usable for timeslice in _list_period_timeslices(record)
     )
-    _report_part_year_calendar(timeslices, recorder)
     return Calendar(timeslices, _build_day_type_days(usable, recorder))
 
 
@@ -654,41 +638,6 @@ def _warn_about_members(faulted: Sequence[_Member], warning: str) -> None:
     if not names:
         return
     log.warning(warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
-
-
-def _report_part_year_calendar(timeslices: tuple[Timeslice, ...], recorder: ScopedRecorder) -> None:
-    """Say so where the timeslices of the records cover more or less than one year.
-
-    OSeMOSYS reads `YearSplit` as the share of the year that a timeslice covers, so the shares
-    of one year must sum to 1. The leg writes the weight that each record states, so a set of
-    records of 24 hours and a weight of 1 covers 24 hours of the year and the activity of the
-    written model covers 24 hours too. The user reads the hours and decides.
-    """
-    covered = sum(timeslice.weight for timeslice in timeslices)
-    if _is_year_split_held(timeslices):
-        return
-    hours = f"{covered:g}"
-    destination = build_osemosys_member(TIMESLICE, ALL_COMPONENTS)
-    note = _PART_YEAR_NOTE.format(
-        covered=hours,
-        year=HOURS_PER_YEAR,
-        lowest=_LOWEST_YEAR_SPLIT_SUM,
-        highest=_HIGHEST_YEAR_SPLIT_SUM,
-    )
-    recorder.append(build_defaulted([destination], note))
-    log.warning(_PART_YEAR_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, hours, HOURS_PER_YEAR)
-
-
-def _is_year_split_held(timeslices: Sequence[Timeslice]) -> bool:
-    """Whether the model file accepts the shares of a year that these timeslices state.
-
-    The model file sums the share of each timeslice as a data file states it, which holds six
-    significant digits, so the check sums the stated shares in that same order.
-    """
-    stated = NO_YEAR_SPLIT
-    for timeslice in timeslices:
-        stated += build_stated_number(timeslice.weight / HOURS_PER_YEAR)
-    return _LOWEST_YEAR_SPLIT_SUM <= stated <= _HIGHEST_YEAR_SPLIT_SUM
 
 
 class _RecordFault(NamedTuple):

@@ -75,6 +75,36 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
     And the log contains "state a life so small that the divisor of the model file reaches the step of a double at 1"
     And the file "decisions.md" contains "That term falls below the step of a double at 1 for a life near 0"
 
+  Scenario: a life the model file cannot raise a power to reaches no OperationalLife row
+    SV1_SalvageValueAtEndOfPeriod1 raises 1 plus the discount rate to the power of the
+    operational life. GNU MathProg reads a power through the logarithm of its base, and it
+    holds no power whose exponent times that logarithm sits above 0.999 of the logarithm of the
+    largest double. At the rate of 0.05 that the written model states, the longest life that it
+    holds is 14533.1 years, so the leg writes that life and leaves a life of 20000 out.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "lifetime_years" set to 14533.1
+    And the system contains a ThermalStandard "COAL" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 30 prime_mover "ST" fuel "COAL"
+    And the ThermalStandard "COAL" has ext "lifetime_years" set to 20000.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" states the values:
+      | REGION | TECHNOLOGY | VALUE   |
+      | R1     | GAS        | 14533.1 |
+    And the log contains "state a life that the model file cannot raise the discount rate to"
+    And the file "decisions.md" contains "which a life above 14533.1 overflows"
+
+  Scenario: a capital cost that the written model cannot hold reaches no CapitalCost row
+    CC1_UndiscountedCapitalInvestment multiplies CapitalCost by CapitalRecoveryFactor, which
+    the model file states from the discount rate and the life. A cost of 1e308 is a number that
+    a double holds and a product that GNU MathProg cannot hold, so the leg writes no row.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "overnight_cost_per_mw" set to 1e308
+    And the ThermalStandard "GAS" has ext "lifetime_years" set to 0.5
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/CapitalCost.csv" holds no row
+    And the log contains "a number that the written model cannot hold"
+
   Scenario: a plant that draws its fuel from a bus states the cost without the fuel
     A Sienna cost curve holds the price of the fuel, because Sienna prices no fuel of its
     own. A written model prices the fuel at the technology that supplies it, so the cost of
@@ -184,17 +214,68 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
 
   Scenario: a floor that rounds onto its own ceiling stays in the written model
     otoole writes six significant digits, so a floor of 1.000004 and a ceiling of 1.000001
-    both reach GNU MathProg as 1 and the annual activity check holds. The pass reads the
-    values that the data file states, so it keeps a floor that the check accepts.
+    both reach GNU MathProg as 1 and the annual activity check holds. The pass writes the two
+    bounds that it compares in those six digits, so the written model states the number that
+    the check reads and the floor stays.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.000004}
     And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1.000001}
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
-      | REGION | TECHNOLOGY | YEAR | VALUE    |
-      | R1     | GAS        | 2020 | 1.000004 |
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 1     |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | GAS        | 2020 | 1     |
     And the log does not contain "sit above the ceiling of that year"
+
+  Scenario: a floor that the six digits of a data file lift onto its ceiling stays
+    otoole writes a CSV file at the full precision of a double and reads it back with pandas,
+    which parses a long decimal to a near double. So a floor of 1.0000149999999999 beside a
+    ceiling of 1.00001 would reach GNU MathProg as 1.00002 above 1.00001, which the annual
+    activity check refuses, while the pass that compares them reads 1.00001 for both. The pass
+    writes the six digits that it compares, so the two bounds reach the check as one number.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.0000149999999999}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1.00001}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE   |
+      | R1     | GAS        | 2020 | 1.00001 |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityUpperLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE   |
+      | R1     | GAS        | 2020 | 1.00001 |
+    And the log does not contain "sit above the ceiling of that year"
+
+  Scenario: a floor of the whole horizon below 0 reaches no row where no year states a floor
+    The model period activity check sums the floors of the years that state one, and a sum of
+    no year is 0. So a floor of the whole horizon below 0 fails that check although no year of
+    the technology states a floor at all.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to -10.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
+
+  Scenario: floors that cross their horizon only in six digits reach no row
+    The pass states each floor that it compares in the six digits of a data file, so two floors
+    of 1.000006 reach it as 1.00001 each and sum to 2.00002. A floor of the whole horizon of
+    2.000013 reaches it as 2.00001, which sits below that sum, so the pass drops the horizon
+    floor on the numbers that the written model states.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.000006, "2021": 1.000006}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 2.000013
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE   |
+      | R1     | GAS        | 2020 | 1.00001 |
+      | R1     | GAS        | 2021 | 1.00001 |
+    And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
 
   Scenario: a floor of the whole horizon below the floors of the years reaches no row
     The model period activity check of the model file refuses a floor of the whole horizon

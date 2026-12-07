@@ -864,15 +864,26 @@ the leg writes in the order of the text, and the years of a model are numbers: a
 1000 and 1001 in the order of the text would sum the floor of 999 last and give the check
 another number.
 
-The annual activity check reads both of its bounds as the data file states them. A floor of
-1.000004 and a ceiling of 1.000001 both reach GNU MathProg as 1, so the check holds and the
-written model keeps the floor.
+The leg writes each bound that these two checks compare in the six digits of a data file, so
+the numbers that it compares are the numbers that GNU MathProg compares. A floor of 1.000004
+and a ceiling of 1.000001 both reach the written model as 1, the annual activity check holds
+and the floor stays. Without that step the comparison would read another pair of numbers:
+otoole writes a CSV file at the full precision of a double and reads it back with pandas, which
+parses a long decimal to a near double, so a floor of 1.0000149999999999 beside a ceiling of
+1.00001 reaches GNU MathProg as 1.00002 above 1.00001. The three parameters that the checks
+read therefore hold six digits in the written model and not the digits of a double. GNU
+MathProg reads six digits of them either way.
 
 Four of the other six checks read `TotalAnnualMinCapacityInvestment` and
 `TotalAnnualMaxCapacity`, which no step of this leg writes. The last two check that the
-`YearSplit` of a year sums to between 0.9999 and 1.0001. The reader of the calendar checks that
-sum over the shares that the data file states, and it reports the hours that the records cover
-where the sum falls outside the band, so the user reads the gap before a solver does.
+`YearSplit` of a year sums to between 0.9999 and 1.0001. GNU MathProg adds that share over the
+`TIMESLICE` set in the order that the data file states it, and it adds the six digits that
+otoole writes, so the leg sums the finished table in that same order. The pass runs after the
+pass that renames a member and after the pass that drops a repeated key, because both change
+that set: three shares of 0.280255, 0.118062 and 0.601583 sum to 0.9999 in the order of their
+hours and to one step of a double less in the order of their names. The leg reports the hours
+that the timeslices of a year cover where its sum falls outside the band, so the user reads the
+gap before a solver does.
 
 **A share of the fleet that the written model cannot hold leaves its technology no share at
 all.** The share of a timeslice is the megawatts of its hour over the fleet of the technology,

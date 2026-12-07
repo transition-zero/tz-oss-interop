@@ -117,6 +117,25 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
     And the log contains "field(s) of extension records reach no mapping and no relay"
     And the file "decisions.md" contains "fom_charge_per_mw_year"
 
+  Scenario: a storage life the model file cannot raise a power to reaches no row
+    SI8_SalvageValueStorageAtEndOfPeriod3 raises 1 plus the storage discount rate to the power
+    of the storage life. The written model states DepreciationMethod 1 and a storage rate of
+    0.05, so that constraint runs and the longest life that GNU MathProg holds is 14533.1
+    years. So the leg writes that life and leaves a life of 20000 out.
+    Given the system contains an EnergyReservoirStorage "PHS" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the EnergyReservoirStorage "PHS" has ext "energy_overnight_cost" set to 50000.0
+    And the EnergyReservoirStorage "PHS" has ext "lifetime_years" set to 14533.1
+    And the system contains an EnergyReservoirStorage "CAES" on bus "R1/electricity" with base_power 100 storage_capacity 4 initial_level 0.5 rating 1 input_max 1 output_max 1 efficiency_in 0.9 efficiency_out 0.95 discharge_cost 0
+    And the EnergyReservoirStorage "CAES" has ext "energy_overnight_cost" set to 50000.0
+    And the EnergyReservoirStorage "CAES" has ext "lifetime_years" set to 20000.0
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OperationalLifeStorage.csv" states the values:
+      | REGION | STORAGE | VALUE   |
+      | R1     | PHS     | 14533.1 |
+    And the log contains "state a life that the model file cannot raise the discount rate to"
+    And the file "decisions.md" contains "which a life above 14533.1 overflows"
+
   Scenario: a storage with no record keeps its ratings, and each absent field is reported
     The record holds the two values that no Sienna field states, so a system with no record
     still gives the storage and reports what the written model takes the default for.

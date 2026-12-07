@@ -112,10 +112,31 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has 24 rows
-    And the log contains "cover 24 hour(s), and not the 8760 hours of a year"
+    And the log contains "2030 covers 24 hour(s)"
+    And the log contains "cover a part of the 8760 hours of a year"
+    And the file "decisions.md" contains "cover 24 hour(s), and not the 8760 hours of a year"
     And the file "decisions.md" contains "does not sum to 1"
     And the file "decisions.md" contains "checks that sum against 0.9999 and 1.0001"
     And the log contains "the OSeMOSYS model file refuses that sum"
+
+  Scenario: a year whose shares sum short in the order of the written set is reported
+    GNU MathProg adds YearSplit over the TIMESLICE set in the order that the data file states
+    that set, and the leg writes the set in the order of the name of each member. The three
+    records below state shares of 0.280255, 0.118062 and 0.601583. In the order of the hours
+    those three sum to 0.9999, which the model file holds, and in the order of the written set
+    they sum to one step of a double less, which it refuses.
+    Given the system has a representative period "S2/D1" from "2030-01-01T00:00:00" of 1 hours with weight 2455.0338
+    And the system has a representative period "S3/D1" from "2030-01-01T01:00:00" of 1 hours with weight 1034.22312
+    And the system has a representative period "S1/D1" from "2030-01-01T02:00:00" of 1 hours with weight 5269.86708
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TIMESLICE.csv" has the rows in order:
+      | VALUE   |
+      | S1_D1_1 |
+      | S2_D1_1 |
+      | S3_D1_1 |
+    And the log contains "2030 covers 8759.12 hour(s)"
+    And the file "decisions.md" contains "does not sum to 1"
 
   Scenario: a calendar that covers the year within the band of the model file gets no report
     The model file checks the sum of the shares of a year against 0.9999 and 1.0001, so a

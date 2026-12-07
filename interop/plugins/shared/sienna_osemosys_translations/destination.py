@@ -91,3 +91,16 @@ def list_destination_parameter_tables(state: State) -> dict[str, pl.LazyFrame]:
         for canonical in list_destination_canonical_tables(state)
         if canonical.kind is TableKind.PARAMETER
     }
+
+
+def list_destination_set_tables(state: State) -> dict[str, pl.LazyFrame]:
+    """The canonical set tables that the steps of this hop have written, by name.
+
+    Each table holds the members of one set in the order that a data file of the written model
+    states them, which is the order that GNU MathProg sums over.
+    """
+    return {
+        canonical.name: canonical.table
+        for canonical in list_destination_canonical_tables(state)
+        if canonical.kind is TableKind.SET
+    }

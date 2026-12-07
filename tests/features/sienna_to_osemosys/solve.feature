@@ -18,6 +18,11 @@ Feature: the written model loads and solves under GNU MathProg
   The leg leaves a value outside a limit out and reports it, and it writes a value at a
   limit, so the model still loads either way.
 
+  A model whose value the leg left out loads as well as one that keeps it, so a scenario that
+  states a limit reads the report of the leg beside the model. The feature that owns the value
+  asserts the row of the CSV file, and this one asserts that the leg dropped the value or that
+  it did not.
+
   A model that GNU MathProg reads is not always a model that the default solver of `glpsol`
   solves. A share of the year of 1e-61 beside a share of 0.5 scales the matrix so far that
   the simplex reports no primal feasible solution, where `glpsol --exact` reaches the optimum
@@ -78,9 +83,7 @@ Feature: the written model loads and solves under GNU MathProg
     Given the ThermalStandard "GAS" has ext "lifetime_years" set to 14533.1
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/OperationalLife.csv" states the values:
-      | REGION | TECHNOLOGY | VALUE   |
-      | R1     | GAS        | 14533.1 |
+    And the log does not contain "state a life that the model file cannot raise the discount rate to"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a year too far from the first year of the model still gives a model that loads
@@ -90,9 +93,7 @@ Feature: the written model loads and solves under GNU MathProg
     Given the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1000.0, "9007199254740992": 2000.0}
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/YEAR.csv" has the rows:
-      | VALUE |
-      | 2020  |
+    And the log contains "year(s) of the sidecar sit further from the first year of the model"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a period whose share of the year rounds to 0 gives a model that still loads
@@ -111,28 +112,23 @@ Feature: the written model loads and solves under GNU MathProg
 
   Scenario: a period whose share of the year is tiny but held gives a model that loads
     EQ_SpecifiedDemand divides the annual demand of a fuel by the YearSplit of each timeslice,
-    and a share of 1e-61 is a divisor that would overflow a demand of 21900 MWh. The leg
-    writes the energy of a timeslice as its megawatts times the hours that it covers, and it
-    writes the share of a timeslice as those same hours over the 8760 of a year. So the
+    so a share near 0 is a divisor that could reach a quotient outside the range of a double.
+    The leg writes the energy of a timeslice as its megawatts times the hours that it covers,
+    and it writes the share of a timeslice as those same hours over the 8760 of a year. So the
     quotient of the two is the megawatts of the hour times 8760, whatever the share, and the
     division holds for every share that the written model keeps.
     Given the system has a representative period "S1/D1" from "2020-01-01T00:00:00" of 2 hours with weight 8.76e-58
     And the system has a representative period "S2/D1" from "2020-01-01T02:00:00" of 2 hours with weight 4380
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/YearSplit.csv" states the values:
-      | TIMESLICE | YEAR | VALUE |
-      | S1_D1_1   | 2020 | 1e-61 |
-      | S1_D1_2   | 2020 | 1e-61 |
-      | S2_D1_1   | 2020 | 0.5   |
-      | S2_D1_2   | 2020 | 0.5   |
+    And the log does not contain "state a number that GNU MathProg cannot hold"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
-  Scenario: the smallest share of the year that the written model holds gives a model that loads
+  Scenario: a share of the year far below 1 gives a model that loads
     EQ_SpecifiedDemand divides an annual demand by the YearSplit of a timeslice, and that
     division is the widest that one term of the model file states over a value of a data file.
-    So the smallest share that the written model holds is the one that holds that quotient,
-    and a share of 1e-150 sits above it.
+    So the smallest share that the written model holds is the one that holds that quotient, and
+    a share of 1e-150 sits far above it. `frame.feature` holds the row of that share.
     Given the system has a representative period "S1/D1" from "2020-01-01T00:00:00" of 2 hours with weight 8.76e-147
     And the system has a representative period "S2/D1" from "2020-01-01T02:00:00" of 2 hours with weight 4380
     When I write the Sienna system out as an otoole model in "outputs/model"
@@ -208,6 +204,19 @@ Feature: the written model loads and solves under GNU MathProg
     Then the pipeline exit code is 0
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
+  Scenario: a floor that the six digits of a data file lift onto its ceiling loads
+    otoole writes a CSV file at the full precision of a double and reads it back with pandas,
+    which parses a long decimal to a near double. So a floor of 1.0000149999999999 beside a
+    ceiling of 1.00001 would reach GNU MathProg as 1.00002 above 1.00001, which the annual
+    activity check refuses. The pass writes the six digits that it compares, so both bounds
+    reach the check as one number.
+    Given the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1.0000149999999999}
+    And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 1.00001}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log does not contain "sit above the ceiling of that year"
+    And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
+
   Scenario: two fuel ports that sum past a double give a model that still loads
     Two ports of one key sum, so two ratios of 1e308 come to a number that no double holds.
     GNU MathProg refuses a datafile row of such a number as no numeric data, so the leg writes
@@ -226,7 +235,7 @@ Feature: the written model loads and solves under GNU MathProg
     And the EnergyReservoirStorage "PHS" has ext "lifetime_years" set to 20000.0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/OperationalLifeStorage.csv" holds no row
+    And the log contains "state a life that the model file cannot raise the discount rate to"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a demand whose rate over the year the written model cannot hold still loads
@@ -249,7 +258,7 @@ Feature: the written model loads and solves under GNU MathProg
     And the ThermalStandard "GAS" has ext "lifetime_years" set to 0.5
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/CapitalCost.csv" holds no row
+    And the log contains "come to a number that the written model cannot hold"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a floor of the horizon below 0 still loads where no year states a floor
@@ -259,7 +268,7 @@ Feature: the written model loads and solves under GNU MathProg
     Given the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to -10.0
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: floors that cross their horizon only after otoole rounds them still load
@@ -271,5 +280,5 @@ Feature: the written model loads and solves under GNU MathProg
     And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 2.000013
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg

@@ -15,6 +15,9 @@ A name of the written model holds letters, digits and underscores alone, because
 MathProg ends a symbolic name at any other character, so this step renames each member
 that a Sienna name gave another character to. The rename can give two members one name, so
 the pass that keeps one row of each key runs after it and not before it.
+
+The model file sums `YearSplit` over the timeslices of one year in the order that the data
+file states that set, so the pass that reports a year of part of a year runs last of all.
 """
 
 from __future__ import annotations
@@ -34,6 +37,9 @@ from interop.plugins.shared.sienna_osemosys_translations import (
 from interop.plugins.shared.sienna_osemosys_translations.crossed_bounds import (
     drop_crossed_bounds,
 )
+from interop.plugins.shared.sienna_osemosys_translations.part_year import (
+    report_part_year,
+)
 from interop.plugins.shared.sienna_osemosys_translations.repeated_keys import (
     drop_repeated_keys,
 )
@@ -44,6 +50,7 @@ from interop.plugins.shared.sienna_osemosys_translations.unheld_numbers import (
 _DROP_UNHELD = "sienna_to_osemosys_drop_unheld_numbers"
 _DROP_CROSSED = "sienna_to_osemosys_drop_crossed_bounds"
 _DROP_REPEATED = "sienna_to_osemosys_drop_repeated_keys"
+_REPORT_PART_YEAR = "sienna_to_osemosys_report_part_year"
 
 
 class SiennaToOsemosysRelateComponents(TranslationStep):
@@ -61,4 +68,5 @@ class SiennaToOsemosysRelateComponents(TranslationStep):
         set_defaults_table(state, written, self._recorder)
         set_legal_member_names(state, self._recorder)
         drop_repeated_keys(state, ScopedRecorder(self._recorder, step=_DROP_REPEATED))
+        report_part_year(state, ScopedRecorder(self._recorder, step=_REPORT_PART_YEAR))
         return state
