@@ -67,8 +67,11 @@ def write_osemosys_datafile(csv_dir: Path, config_path: Path, datafile_path: Pat
     _read_command_output(arguments, datafile_path.parent)
 
 
-def load_osemosys_model(model_file: Path, datafile_path: Path) -> None:
-    """Generate the model under GNU MathProg, which is every check that a solve runs first."""
+def reject_unheld_osemosys_model(model_file: Path, datafile_path: Path) -> None:
+    """Raise where GNU MathProg does not hold the model and refuses to generate it.
+
+    Generating the model runs every check that a solve runs first.
+    """
     model, datafile = _list_absolute_paths(model_file, datafile_path)
     arguments = [GLPSOL_COMMAND, "-m", model, "-d", datafile, "--check"]
     output = _read_command_output(arguments, datafile_path.parent)

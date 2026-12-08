@@ -94,7 +94,7 @@ def _build_marked(table: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
         pl.col(VALUE_COL).sort_by(_ROW_ORDER).first().alias(_KEPT_VALUE),
     )
     # A key column can hold a null, and a null that joins nothing would keep every row of it.
-    return ordered.join(first, on=keys, how="left", nulls_equal=True)
+    return ordered.join(first, on=keys, how="left", nulls_equal=True, maintain_order="left")
 
 
 def _report_dropped(dropped: list[dict[str, Any]], recorder: ScopedRecorder) -> None:

@@ -322,6 +322,23 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
     And the file "decisions.md" contains "GNU MathProg reads a magnitude below 2.22507e-308 as 0"
     And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
 
+  Scenario: a floor whose six digits fall under that threshold reaches the file as 0
+    The data file states six significant digits of a bound, and those six digits can fall
+    below the threshold where the number itself sits on it. A floor of
+    -2.2250738585072014e-308 is the smallest double other than a subnormal one, and its six
+    digits of -2.22507e-308 sit below it, so the written model states that floor as 0.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1e-307, "2021": -2.2250738585072014e-308}
+    And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 8e-308
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE  |
+      | R1     | GAS        | 2020 | 1e-307 |
+      | R1     | GAS        | 2021 | 0      |
+    And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
+    And the file "decisions.md" contains "the source states -2.2250738585072014e-308, and GNU MathProg reads a magnitude below 2.22507e-308 as 0"
+
   Scenario: the floors of the years of a key that two components reach sum one time each
     The model period activity check sums one floor of each key, because the written model holds
     one row of each key. So a floor of the whole horizon of 1.5 sits above the sum of 1 and

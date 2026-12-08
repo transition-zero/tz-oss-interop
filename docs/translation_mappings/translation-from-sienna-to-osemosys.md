@@ -163,11 +163,13 @@ the same two commands over a small written model on every push, so a rule of thi
 the author as a failing test and not as a reading of this document.
 
 Each scenario of that feature writes a Sienna system out, converts the output with otoole and
-reads it with `glpsol`. The first scenario solves the model as well, and the others state a value
-at a limit of GNU MathProg, or outside one: a life of 0, a life that a double cannot tell from 0,
-a period whose share of the year rounds to 0, and two fuel ports whose ratios sum past a double.
-Each of those scenarios states one claim, that GNU MathProg reads the model, so the rule that
-drops the value is the only thing holding the scenario up.
+reads it with `glpsol`. The first scenario solves the model as well. Each of the others states
+one value at a limit of GNU MathProg, or outside one, and the kinds of value are a life, a share
+of the year, a share of the fleet, a bound of the activity of a technology, a year, a cost and a
+ratio of a fuel port. A life of 0, a period whose share of the year rounds to 0 and two fuel
+ports whose ratios sum past a double are three of them. Each scenario states one claim, that GNU
+MathProg reads the model, and it reads the report of the leg beside the model, so the scenario
+also states whether the leg left the value out.
 
 A model that GNU MathProg reads is not always a model that the default solver of `glpsol`
 solves. A share of the year of 1e-61 beside a share of 0.5 scales the matrix so far that the

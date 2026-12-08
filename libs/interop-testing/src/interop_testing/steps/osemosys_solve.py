@@ -23,7 +23,7 @@ from interop_testing.osemosys_solver import (
     GLPSOL_COMMAND,
     OTOOLE_COMMAND,
     list_absent_commands,
-    load_osemosys_model,
+    reject_unheld_osemosys_model,
     solve_osemosys_model,
     write_osemosys_datafile,
 )
@@ -76,7 +76,7 @@ def osemosys_model_file(
 def assert_written_model_loads(config_path: str, csv_dir: str, osemosys_model_file: Path) -> None:
     """GNU MathProg holds every value of the model and generates it."""
     datafile = _write_datafile(Path(config_path), Path(csv_dir))
-    load_osemosys_model(osemosys_model_file, datafile)
+    reject_unheld_osemosys_model(osemosys_model_file, datafile)
 
 
 @then(

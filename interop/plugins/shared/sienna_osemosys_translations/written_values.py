@@ -57,8 +57,12 @@ def build_stated_number(number: float) -> float:
 
 
 def is_read_as_zero(number: float) -> bool:
-    """Whether GNU MathProg reads this number of a data file as 0."""
-    return 0.0 < abs(number) < SMALLEST_READ_NUMBER
+    """Whether GNU MathProg reads this number of a data file as 0.
+
+    The data file states six significant digits, and those six digits can fall below the
+    threshold that the number itself holds, so the test reads the digits of the data file.
+    """
+    return 0.0 < abs(build_stated_number(number)) < SMALLEST_READ_NUMBER
 
 
 def build_read_number(number: float) -> float:
