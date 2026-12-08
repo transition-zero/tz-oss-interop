@@ -274,8 +274,8 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
   Scenario: a floor above its ceiling takes the other floor of the same key with it
     Two components can reach one technology, and the pass that keeps one row of each key keeps
     the first. So a key whose first floor sits above its ceiling loses every floor row of that
-    key, and the floor of 1 that the second component states reaches no file. The report names
-    that key one time, and a reader of the written model finds no row under it.
+    key, and the floor of 1 that the second component states reaches no file. The pass reports
+    each of the two rows, so a reader finds the floor of 1 and the reason that it left.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 500.0}
     And the ThermalStandard "GAS" has ext "e_sum_max" set to {"2020": 100.0}
@@ -324,12 +324,16 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
 
   Scenario: a floor that GNU MathProg reads as 0 joins the sum of the years as 0
     The reader of GNU MathProg reads a magnitude below 2.2250738585072014e-308, the smallest
-    double other than a subnormal one, as 0. So a floor of -2e-308 reaches the model period
+    double other than a subnormal one, as 0. So a floor of 5e-324 reaches the model period
     activity check as 0, the sum of the years is the 1e-307 of the other year alone, and a floor
     of the whole horizon of 8e-308 sits below that sum. The pass states each bound as GNU
-    MathProg reads it, so it drops the horizon floor and states the floor of -2e-308 as 0.
+    MathProg reads it, so it drops the horizon floor and states the floor of 5e-324 as 0.
+
+    A data file writes six digits of a value, and a subnormal double holds fewer digits than
+    that, so the text of this floor holds digits that the floor does not. The report states the
+    text, because that text is what a reader of the data file reads.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
-    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1e-307, "2021": -2e-308}
+    And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1e-307, "2021": 5e-324}
     And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 8e-308
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
@@ -339,6 +343,7 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | R1     | GAS        | 2021 | 0      |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
     And the log contains "GNU MathProg reads 1 bound(s) as a number other than the source states"
+    And the file "decisions.md" contains "the source states 5e-324 and a data file states six digits of it, which is 4.94066e-324"
     And the file "decisions.md" contains "GNU MathProg reads a magnitude below 2.2250738585072014e-308 as 0"
     And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
 

@@ -51,9 +51,18 @@ LONGEST_PRODUCT = 5
 LONGEST_DIVIDEND = 2
 
 
+def build_stated_text(number: float) -> str:
+    """The number as a data file of the written model writes it, in six significant digits."""
+    return f"{number:g}"
+
+
 def build_stated_number(number: float) -> float:
-    """The number as a data file of the written model states it, in six significant digits."""
-    return float(f"{number:g}")
+    """The number as a data file of the written model states it, in six significant digits.
+
+    A subnormal number holds fewer digits than that, so the text that the data file writes can
+    hold digits that this number does not, and a report of the text calls `build_stated_text`.
+    """
+    return float(build_stated_text(number))
 
 
 def is_read_as_zero(number: float) -> bool:

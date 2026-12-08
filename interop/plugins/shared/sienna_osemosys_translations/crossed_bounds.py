@@ -62,7 +62,7 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     SMALLEST_READ_NUMBER,
     build_read_number,
     build_read_table,
-    build_stated_number,
+    build_stated_text,
     is_read_as_zero,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -98,7 +98,7 @@ _STATED_NOTE = (
     "model states this value in those six digits"
 )
 _UNDERFLOW_NOTE = (
-    "the source states {value!r} and a data file states six digits of it, which is {stated!r}. "
+    "the source states {value!r} and a data file states six digits of it, which is {stated}. "
     "GNU MathProg reads a magnitude below {smallest!r} as 0, so the written model states this "
     "bound as 0"
 )
@@ -209,7 +209,7 @@ def _list_restated(table: pl.DataFrame, parameter: str) -> list[dict[str, Any]]:
 def _build_restated_note(value: float) -> str:
     """What `decisions.md` carries against one bound that GNU MathProg reads another way."""
     if is_read_as_zero(value):
-        stated = build_stated_number(value)
+        stated = build_stated_text(value)
         return _UNDERFLOW_NOTE.format(value=value, stated=stated, smallest=SMALLEST_READ_NUMBER)
     return _STATED_NOTE.format(value=value)
 
@@ -373,7 +373,7 @@ def _build_dropped_note(row: dict[str, Any], note: str) -> str:
 
 
 def _report_dropped(dropped: list[dict[str, Any]], recorder: ScopedRecorder) -> None:
-    """One `NOT_MAPPED` event for each dropped floor, and one warning for each rule."""
+    """One `NOT_MAPPED` event for each dropped row, and one warning for each of three rules."""
     for row in dropped:
         parameter = str(row[_PARAMETER])
         destination = build_osemosys_parameter(parameter, _build_name(row), row[VALUE_COL])
