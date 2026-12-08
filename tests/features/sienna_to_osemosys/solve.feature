@@ -299,8 +299,8 @@ Feature: the written model loads and solves under GNU MathProg
     And the otoole model of config "outputs/model/config.yaml" and directory "outputs/model/csv" loads under GNU MathProg
 
   Scenario: a bound that GNU MathProg reads as 0 gives a model that still loads
-    The reader of GNU MathProg reads a magnitude below 2.22507e-308, the smallest double other
-    than a subnormal one, as 0. So the model period activity check reads a floor of -2e-308 as
+    The reader of GNU MathProg reads a magnitude below 2.2250738585072014e-308, the smallest
+    double other than a subnormal one, as 0. So the model period activity check reads -2e-308 as
     0 and skips it, and the sum of the years is the 1e-307 of the other year alone. A floor of
     the whole horizon of 8e-308 sits above that sum in the arithmetic of a double and below it
     in the arithmetic of GNU MathProg, so the leg drops it and the check holds.

@@ -62,6 +62,7 @@ from interop.plugins.shared.sienna_osemosys_translations.written_values import (
     SMALLEST_READ_NUMBER,
     build_read_number,
     build_read_table,
+    build_stated_number,
     is_read_as_zero,
 )
 from interop.plugins.shared.warning_text import name_a_few
@@ -85,6 +86,11 @@ _COMPARED_BOUNDS = (_FLOOR, _CEILING, _HORIZON_FLOOR)
 _OTHER_VALUE = "other_value"
 _PARAMETER = "parameter"
 _NOTE = "note"
+_PLACE = "place"
+_MARK_COLUMNS = (VALUE_COL, _OTHER_VALUE, _PARAMETER, _NOTE, _PLACE)
+
+# The place of the row of a key that the written model holds, which is the first row of it.
+_FIRST_PLACE = 0
 
 _STATED_NOTE = (
     "the source states {value} and GNU MathProg reads six significant digits of a bound that "
@@ -92,8 +98,18 @@ _STATED_NOTE = (
     "model states this value in those six digits"
 )
 _UNDERFLOW_NOTE = (
-    "the source states {value}, and GNU MathProg reads a magnitude below {smallest:g} as 0, so "
-    "the written model states this bound as 0"
+    "the source states {value!r} and a data file states six digits of it, which is {stated!r}. "
+    "GNU MathProg reads a magnitude below {smallest!r} as 0, so the written model states this "
+    "bound as 0"
+)
+_REPEATED_NOTE = (
+    "an earlier row of this table states this key, and the written model holds no row of that "
+    "key, because a check of the model file refuses the bound of that row. So this value is "
+    "left out"
+)
+_REPEATED_WARNING = (
+    "%s: %d row(s) repeat the key of a bound that this pass drops, so the written model holds "
+    "no row for each: %s"
 )
 _RESTATED_WARNING = (
     "%s: GNU MathProg reads %d bound(s) as a number other than the source states, so the "
@@ -138,7 +154,7 @@ def _drop_crossed_floors(state: State) -> list[dict[str, Any]]:
         _express_is_crossed()
     )
     _set_table(state, _FLOOR, _build_without_keys(floors, crossed, keys), floors.columns)
-    return _list_dropped(crossed, _FLOOR, _CROSSED_NOTE)
+    return _list_dropped(_build_removed(floors, crossed, keys), _FLOOR, _CROSSED_NOTE)
 
 
 def _express_is_crossed() -> pl.Expr:
@@ -162,7 +178,7 @@ def _drop_low_horizon_floors(state: State) -> list[dict[str, Any]]:
     read = _build_read_rows(horizons)
     low = _build_filled(_build_beside(read, sums, keys)).filter(_express_is_low())
     _set_table(state, _HORIZON_FLOOR, _build_without_keys(horizons, low, keys), horizons.columns)
-    return _list_dropped(low, _HORIZON_FLOOR, _LOW_HORIZON_NOTE)
+    return _list_dropped(_build_removed(horizons, low, keys), _HORIZON_FLOOR, _LOW_HORIZON_NOTE)
 
 
 def _set_read_bounds(state: State) -> list[dict[str, Any]]:
@@ -193,7 +209,8 @@ def _list_restated(table: pl.DataFrame, parameter: str) -> list[dict[str, Any]]:
 def _build_restated_note(value: float) -> str:
     """What `decisions.md` carries against one bound that GNU MathProg reads another way."""
     if is_read_as_zero(value):
-        return _UNDERFLOW_NOTE.format(value=value, smallest=SMALLEST_READ_NUMBER)
+        stated = build_stated_number(value)
+        return _UNDERFLOW_NOTE.format(value=value, stated=stated, smallest=SMALLEST_READ_NUMBER)
     return _STATED_NOTE.format(value=value)
 
 
@@ -205,8 +222,8 @@ def _list_kept(
     A bound that the pass drops reaches no file, so a report of its own value would name a row
     that no reader of the written model finds.
     """
-    gone = {(row[_PARAMETER], _build_name(row)) for row in dropped}
-    return [row for row in restated if (row[_PARAMETER], _build_name(row)) not in gone]
+    gone = {(row[_PARAMETER], _build_key(row)) for row in dropped}
+    return [row for row in restated if (row[_PARAMETER], _build_key(row)) not in gone]
 
 
 def _report_read_bounds(restated: list[dict[str, Any]], recorder: ScopedRecorder) -> None:
@@ -329,12 +346,30 @@ def _set_table(state: State, parameter: str, kept: pl.DataFrame, columns: list[s
     )
 
 
-def _list_dropped(dropped: pl.DataFrame, parameter: str, note: str) -> list[dict[str, Any]]:
+def _build_removed(table: pl.DataFrame, gone: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """Each row that a rule takes out, with the value that it read and the place of the row.
+
+    The rule reads the first row of each key, so a later row of a dropped key states a value
+    that no check of the model file read, and a report of it names the first row instead.
+    """
+    named = gone.select([*keys, _OTHER_VALUE])
+    beside = table.join(named, on=keys, how="inner", nulls_equal=True, maintain_order="left")
+    return beside.with_columns(pl.int_range(pl.len()).over(keys).alias(_PLACE))
+
+
+def _list_dropped(removed: pl.DataFrame, parameter: str, note: str) -> list[dict[str, Any]]:
     """One entry for each row that the pass drops, with the note that a report states."""
     return [
-        {**row, _PARAMETER: parameter, _NOTE: note.format(other=row[_OTHER_VALUE])}
-        for row in dropped.iter_rows(named=True)
+        {**row, _PARAMETER: parameter, _NOTE: _build_dropped_note(row, note)}
+        for row in removed.iter_rows(named=True)
     ]
+
+
+def _build_dropped_note(row: dict[str, Any], note: str) -> str:
+    """What `decisions.md` carries against one row that the pass drops."""
+    if row[_PLACE] != _FIRST_PLACE:
+        return _REPEATED_NOTE
+    return note.format(other=row[_OTHER_VALUE])
 
 
 def _report_dropped(dropped: list[dict[str, Any]], recorder: ScopedRecorder) -> None:
@@ -343,8 +378,10 @@ def _report_dropped(dropped: list[dict[str, Any]], recorder: ScopedRecorder) -> 
         parameter = str(row[_PARAMETER])
         destination = build_osemosys_parameter(parameter, _build_name(row), row[VALUE_COL])
         recorder.append(build_not_mapped([], str(row[_NOTE]), destinations=[destination]))
-    _warn_dropped(dropped, _FLOOR, _CROSSED_WARNING)
-    _warn_dropped(dropped, _HORIZON_FLOOR, _LOW_HORIZON_WARNING)
+    read = [row for row in dropped if row[_PLACE] == _FIRST_PLACE]
+    _warn_dropped(read, _FLOOR, _CROSSED_WARNING)
+    _warn_dropped(read, _HORIZON_FLOOR, _LOW_HORIZON_WARNING)
+    _warn_repeated([row for row in dropped if row[_PLACE] != _FIRST_PLACE])
 
 
 def _warn_dropped(dropped: list[dict[str, Any]], parameter: str, warning: str) -> None:
@@ -354,11 +391,22 @@ def _warn_dropped(dropped: list[dict[str, Any]], parameter: str, warning: str) -
         log.warning(warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
+def _warn_repeated(repeated: list[dict[str, Any]]) -> None:
+    """One warning for the rows that left the written model with the key of an earlier row."""
+    names = [f"{row[_PARAMETER]} {_build_name(row)}" for row in repeated]
+    if names:
+        log.warning(_REPEATED_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
+
+
+def _build_key(row: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
+    """The key of one row, as a value that tells one key of a parameter from another.
+
+    The name below joins the key columns, and two keys can join to one name, so a name states
+    the key to a reader and no caller of this module matches one key against another by it.
+    """
+    return tuple(item for item in row.items() if item[0] not in _MARK_COLUMNS)
+
+
 def _build_name(row: dict[str, Any]) -> str:
     """The key of one row, as the name that a reader of the written model reads it under."""
-    members = [
-        str(value)
-        for column, value in row.items()
-        if column not in (VALUE_COL, _OTHER_VALUE, _PARAMETER, _NOTE)
-    ]
-    return NAME_SEPARATOR.join(members)
+    return NAME_SEPARATOR.join(str(value) for _, value in _build_key(row))

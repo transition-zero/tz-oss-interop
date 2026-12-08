@@ -165,8 +165,8 @@ the author as a failing test and not as a reading of this document.
 Each scenario of that feature writes a Sienna system out, converts the output with otoole and
 reads it with `glpsol`. The first scenario solves the model as well. Each of the others states
 one value at a limit of GNU MathProg, or outside one, and the kinds of value are a life, a share
-of the year, a share of the fleet, a bound of the activity of a technology, a year, a cost and a
-ratio of a fuel port. A life of 0, a period whose share of the year rounds to 0 and two fuel
+of the year, a share of the fleet, a bound of the activity of a technology, a year, a cost, a
+rate of megawatts over the year and a ratio of a fuel port. A life of 0, a period whose share of the year rounds to 0 and two fuel
 ports whose ratios sum past a double are three of them. Each scenario states one claim, that GNU
 MathProg reads the model, and it reads the report of the leg beside the model, so the scenario
 also states whether the leg left the value out.
@@ -872,10 +872,11 @@ MathProg compares. Two steps move such a value, and the leg takes both. otoole w
 file at the full precision of a double and reads it back with pandas, which parses a long
 decimal to a near double, so a floor of 1.0000149999999999 beside a ceiling of 1.00001 reaches
 GNU MathProg as 1.00002 above 1.00001. The reader of GNU MathProg then reads a magnitude below
-2.22507e-308, the smallest double other than a subnormal one, as 0: a floor of -2e-308 reaches
-the horizon check as 0 and a floor of 1e-307 reaches it unchanged. So the three parameters that
-the checks read hold six digits and that magnitude in the written model, and not every digit of
-a double. A floor of 1.000004 and a ceiling of 1.000001 both reach the written model as 1, the
+2.2250738585072014e-308, the smallest double other than a subnormal one, as 0: a floor of
+-2e-308 reaches the horizon check as 0 and a floor of 1e-307 reaches it unchanged. The leg tests
+the six digits against that threshold, and not the number of the source, because the six digits
+of a number on the threshold fall under it. So the three parameters that the checks read hold
+six digits and that magnitude in the written model, and not every digit of a double. A floor of 1.000004 and a ceiling of 1.000001 both reach the written model as 1, the
 annual activity check holds and the floor stays. GNU MathProg reads a bound that way whatever
 the CSV file holds, and a bound is a limit that the user stated and not a quantity that sums.
 

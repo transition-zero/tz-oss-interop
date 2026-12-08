@@ -286,6 +286,8 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
     Then the pipeline exit code is 0
     And the otoole CSV file "outputs/model/csv/TotalTechnologyAnnualActivityLowerLimit.csv" holds no row
     And the log contains "1 floor(s) of one year sit above the ceiling of that year"
+    And the log contains "1 row(s) repeat the key of a bound that this pass drops"
+    And the file "decisions.md" contains "an earlier row of this table states this key"
 
   Scenario: a restated floor that the pass drops reaches no report of its own
     The pass states each bound that it compares as GNU MathProg reads it, and it reports each
@@ -302,12 +304,30 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
     And the log does not contain "GNU MathProg reads"
     And the file "decisions.md" does not contain "GNU MathProg reads six significant digits"
 
+  Scenario: a dropped bound leaves the report of another key that reads the same name
+    A report names the key of a row by its columns joined with a slash, and two keys can join
+    to one name. The area "R1/A" with the technology "B" and the area "R1" with the technology
+    "A/B" are such a pair, so the floor that the pass drops under the first key must leave the
+    report of the floor that it restates under the second.
+    Given the system contains an area "R1/A"
+    And the system contains a bus "R1/A/electricity" in area "R1/A"
+    And the system contains a ThermalStandard "B" on bus "R1/A/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "B" has ext "e_sum_min" set to {"2020": 1000.0}
+    And the ThermalStandard "B" has ext "e_sum_max" set to {"2020": 100.0}
+    And the system contains a ThermalStandard "A/B" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "A/B" has ext "e_sum_min" set to {"2020": 1.000004}
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "1 floor(s) of one year sit above the ceiling of that year"
+    And the log contains "GNU MathProg reads 1 bound(s) as a number other than the source states"
+    And the file "decisions.md" contains "the source states 1.000004 and GNU MathProg reads six significant digits"
+
   Scenario: a floor that GNU MathProg reads as 0 joins the sum of the years as 0
-    The reader of GNU MathProg reads a magnitude below 2.22507e-308, the smallest double other
-    than a subnormal one, as 0. So a floor of -2e-308 reaches the model period activity check
-    as 0, the sum of the years is the 1e-307 of the other year alone, and a floor of the whole
-    horizon of 8e-308 sits below that sum. The pass states each bound as GNU MathProg reads it,
-    so it drops that horizon floor and the written model states the floor of -2e-308 as 0.
+    The reader of GNU MathProg reads a magnitude below 2.2250738585072014e-308, the smallest
+    double other than a subnormal one, as 0. So a floor of -2e-308 reaches the model period
+    activity check as 0, the sum of the years is the 1e-307 of the other year alone, and a floor
+    of the whole horizon of 8e-308 sits below that sum. The pass states each bound as GNU
+    MathProg reads it, so it drops the horizon floor and states the floor of -2e-308 as 0.
     Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 25 prime_mover "CT" fuel "NATURAL_GAS"
     And the ThermalStandard "GAS" has ext "e_sum_min" set to {"2020": 1e-307, "2021": -2e-308}
     And the ThermalStandard "GAS" has ext "e_sum_min_horizon" set to 8e-308
@@ -319,7 +339,7 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | R1     | GAS        | 2021 | 0      |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
     And the log contains "GNU MathProg reads 1 bound(s) as a number other than the source states"
-    And the file "decisions.md" contains "GNU MathProg reads a magnitude below 2.22507e-308 as 0"
+    And the file "decisions.md" contains "GNU MathProg reads a magnitude below 2.2250738585072014e-308 as 0"
     And the log contains "floor(s) of the whole horizon sit below the sum of the floors of the years"
 
   Scenario: a floor whose six digits fall under that threshold reaches the file as 0
@@ -337,7 +357,7 @@ Feature: sienna-to-osemosys-csv prices each OSeMOSYS technology and bounds its a
       | R1     | GAS        | 2020 | 1e-307 |
       | R1     | GAS        | 2021 | 0      |
     And the otoole CSV file "outputs/model/csv/TotalTechnologyModelPeriodActivityLowerLimit.csv" holds no row
-    And the file "decisions.md" contains "the source states -2.2250738585072014e-308, and GNU MathProg reads a magnitude below 2.22507e-308 as 0"
+    And the file "decisions.md" contains "the source states -2.2250738585072014e-308 and a data file states six digits of it, which is -2.22507e-308"
 
   Scenario: the floors of the years of a key that two components reach sum one time each
     The model period activity check sums one floor of each key, because the written model holds
