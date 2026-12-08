@@ -175,8 +175,9 @@ _SHARED_SLOT_WARNING = (
     "bracket that another record already states, so each pair shares one storage rate: %s"
 )
 _DISAGREEING_DAYS_WARNING = (
-    "%s: %d representative period record(s) state a day count that another record of their "
-    "season and day type already states, so the leg keeps the first of each: %s"
+    "%s: %d representative period record(s) state a day count that disagrees with the count "
+    "of another record of their season and day type, so the leg keeps the first count of each "
+    "and leaves these out: %s"
 )
 _DISAGREEING_DAYS_NOTE = (
     "another representative period of the same season and day type states {kept} days in the "

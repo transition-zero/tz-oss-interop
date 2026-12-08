@@ -103,8 +103,9 @@ _HIGHEST_LEVEL_ATTRIBUTE = f"{SiennaStorageCol.STORAGE_LEVEL_LIMITS}.{SiennaStru
 _WHOLE_LEVEL = 1.0
 _HIGHEST_LEVEL_NOTE = (
     "OSeMOSYS states the energy of a storage as one number and holds no highest level of it, "
-    "so `ResidualStorageCapacity` is the whole energy of the storage and the written model "
-    "lets a run fill more of it than this share allows"
+    "so `ResidualStorageCapacity` is the {whole:g} MWh that the storage holds, and not the "
+    "{allowed:g} MWh that this share allows, and the written model lets a run fill more of it "
+    "than this share allows"
 )
 _EFFICIENCY_IN_ATTRIBUTE = f"{SiennaStorageCol.EFFICIENCY}.{SiennaStructField.IN}"
 _EFFICIENCY_OUT_ATTRIBUTE = f"{SiennaStorageCol.EFFICIENCY}.{SiennaStructField.OUT}"
@@ -556,7 +557,13 @@ def _list_absent(
             storage.highest_level,
             UNIT_PER_UNIT,
         )
-        yield AbsentValue(source, _HIGHEST_LEVEL_NOTE)
+        yield AbsentValue(source, _build_highest_level_note(storage))
+
+
+def _build_highest_level_note(storage: StorageRow) -> str:
+    """What `decisions.md` carries against a storage that may fill only part of its energy."""
+    allowed = storage.energy_mwh * float(storage.highest_level or _WHOLE_LEVEL)
+    return _HIGHEST_LEVEL_NOTE.format(whole=storage.energy_mwh, allowed=allowed)
 
 
 def _build_record_source(name: str, stated: StatedField) -> SourceField:

@@ -314,6 +314,7 @@ Feature: sienna-to-osemosys-csv turns each Sienna storage into an OSeMOSYS stora
       | REGION | STORAGE | YEAR | VALUE |
       | R1     | PHS     | 2020 | 400   |
     And the file "decisions.md" contains "holds no highest level of it"
+    And the file "decisions.md" contains "the 400 MWh that the storage holds, and not the 320 MWh that this share allows"
 
   Scenario: each storage states the rate at which it can charge and discharge
     `SC5_MaxChargeConstraint` bounds the charge of a storage by `StorageMaxChargeRate`, and

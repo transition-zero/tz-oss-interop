@@ -702,7 +702,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" has the rows:
       | SEASON | DAYTYPE | YEAR | VALUE |
       | 1      | 1       | 2030 | 7     |
-    And the log contains "state a day count that another record of their season and day type already states"
+    And the log contains "state a day count that disagrees with the count of another record of their season and day type"
     And the file "decisions.md" contains "`sienna.representative_period.B.days_in_day_type` = 3"
     And the log contains "state a season, a day type and a daily time bracket that another record already states"
 
