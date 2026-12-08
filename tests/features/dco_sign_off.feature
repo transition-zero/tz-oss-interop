@@ -61,6 +61,21 @@ Feature: every commit carries a sign-off without a contributor remembering one
     When the sign-off hook runs
     Then the message ends with the sign-off of its author
 
+  Scenario: a message whose body holds a patch divider gets one sign-off
+    `git interpret-trailers` reads a line of `---` as the end of a commit message, so it does
+    not see the trailer block below that line and would add a second sign-off above it.
+    Given a commit message of "a subject" that holds a divider above the sign-off of its author
+    When the sign-off hook runs
+    Then the message holds the sign-off of its author one time
+
+  Scenario: a merge that the contributor finishes with a message gets no sign-off
+    git reads `-m` before it reads the state of the working tree, so it tells the hook that a
+    message wrote this commit although the merge is still open.
+    Given a commit message of "Merge branch 'other'" and no trailer
+    And the repository holds a merge that nothing has finished
+    When the sign-off hook runs
+    Then the message holds no sign-off
+
   Scenario: a commit whose message the hook prepared passes the DCO check
     Given a commit message of "a subject and nothing else" and no trailer
     When the sign-off hook runs

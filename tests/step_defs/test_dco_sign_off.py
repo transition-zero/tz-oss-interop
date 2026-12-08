@@ -20,6 +20,8 @@ AUTHOR_EMAIL = "jane@example.com"
 SIGN_OFF = f"Signed-off-by: {AUTHOR_NAME} <{AUTHOR_EMAIL}>"
 COMMENTS = "# Please enter the commit message for your changes.\n#\n# On branch main\n"
 COMMENT_MARK = "#"
+DIVIDER = "---"
+OTHER_BRANCH = "other"
 
 # The git configuration of whoever runs this suite must not reach the repository under test: a
 # trailer setting of theirs would move the trailer that the hook adds, and an author of theirs
@@ -91,6 +93,28 @@ def given_git_setting(repository: Path, setting: str, value: str) -> None:
 @given("git writes the message of a merge", target_fixture="commit_message_source")
 def given_merge_message_source() -> str:
     return "merge"
+
+
+@given(
+    parsers.parse(
+        'a commit message of "{subject}" that holds a divider above the sign-off of its author'
+    )
+)
+def given_message_with_divider(message_file: Path, subject: str) -> None:
+    message_file.write_text(
+        f"{subject}\n\nsome body\n\n{DIVIDER}\n\n{SIGN_OFF}\n", encoding="utf-8"
+    )
+
+
+@given("the repository holds a merge that nothing has finished")
+def given_pending_merge(repository: Path) -> None:
+    """A merge that git stopped before the commit, which leaves `MERGE_HEAD` behind."""
+    _git(repository, "checkout", "--quiet", "-b", OTHER_BRANCH)
+    (repository / "other_file.txt").write_text("the other side\n", encoding="utf-8")
+    _git(repository, "add", "other_file.txt")
+    _git(repository, "commit", "--quiet", "-m", "the commit of the other branch")
+    _git(repository, "checkout", "--quiet", "-")
+    _git(repository, "merge", "--quiet", "--no-commit", "--no-ff", OTHER_BRANCH)
 
 
 @when("the sign-off hook runs")

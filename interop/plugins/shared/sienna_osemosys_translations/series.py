@@ -69,10 +69,12 @@ def find_series_window(state: State) -> SeriesWindow | None:
     staged = _find_snapshots(state)
     if staged is None:
         return None
+    # `list_series_snapshots` drops a null before it counts, and a window of more snapshots
+    # than that list holds would invent a timeslice that no snapshot of the series states.
     summary = staged.select(
         pl.col(StagedTimeSeriesCol.SNAPSHOT).min().alias(_FIRST_COL),
         pl.col(StagedTimeSeriesCol.SNAPSHOT).max().alias(_LAST_COL),
-        pl.col(StagedTimeSeriesCol.SNAPSHOT).n_unique().alias(_COUNT_COL),
+        pl.col(StagedTimeSeriesCol.SNAPSHOT).drop_nulls().n_unique().alias(_COUNT_COL),
     ).collect()
     return _find_window(summary)
 

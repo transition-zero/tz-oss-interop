@@ -58,7 +58,10 @@ Feature: sienna-to-osemosys-csv writes a name that GNU MathProg can read
     And the system contains a ThermalStandard "001" on bus "R1/electricity" with base_power 50 rating 50 active_power_min 0 active_power_max 50 marginal_cost 30 prime_mover "CT" fuel "NATURAL_GAS"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
-    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has 2 rows
+    And the otoole CSV file "outputs/model/csv/TECHNOLOGY.csv" has the rows:
+      | VALUE |
+      | 001   |
+      | 1_2   |
     And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
       | REGION | TECHNOLOGY | YEAR | VALUE |
       | R1     | 001        | 2020 | 50    |

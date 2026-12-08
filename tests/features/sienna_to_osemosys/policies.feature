@@ -283,6 +283,23 @@ Feature: sienna-to-osemosys-csv turns each Sienna policy record into an OSeMOSYS
     And the otoole CSV file "outputs/model/csv/RETagTechnology.csv" holds no row
     And the log contains "name no region of the written model"
 
+  Scenario: a region group that names a region no bus places reports it and leaves it out
+    The derived set tables read every region that a parameter table names and add each one to
+    the `REGION` set, so a membership row of a region that no bus places would put a region
+    into the written model that nothing else of it defines.
+    Given the system has a constraint extension record "EU/CO2" with "type" set to "primary_energy"
+    And the system has a constraint extension record "EU/CO2" with "carrier_attribute" set to "CO2"
+    And the system has a constraint extension record "EU/CO2" with "members" set to [{"name": "R1", "member_class": "region"}, {"name": "GHOST", "member_class": "region"}]
+    And the system has a constraint extension record "EU/CO2" with "limits" set to [{"period": "year", "value": 2000, "unit": "t", "investment_period": 2020}]
+    When I write the Sienna system out as an otoole model in "outputs/model" with every parameter
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has 1 rows
+    And the otoole CSV file "outputs/model/csv/RegionGroupTagRegion.csv" states the values:
+      | REGIONGROUP | REGION | YEAR | VALUE |
+      | EU          | R1     | 2020 | 1     |
+    And the log contains "name no region of the written model"
+    And the file "decisions.md" contains "no bus of the system places a region of this name"
+
   Scenario: two policies of one region group write one membership row for each region
     `RegionGroupTagRegion` is keyed by the group, the region and the year, and no column of it
     names the policy. So two records of one group state one membership between them, and the

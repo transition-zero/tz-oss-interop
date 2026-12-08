@@ -239,6 +239,20 @@ Feature: sienna-to-osemosys-csv turns each Sienna conversion record of one regio
     And the file "decisions.md" contains "holds no output activity ratio for that bus"
     And the file "decisions.md" contains "`sienna.conversion.GASIFIER.extensions.bus1` = R1/gas"
 
+  Scenario: a further port that names its bus and no share of its own is reported
+    A record states the share of each further fuel under its own field, and a port that names
+    no share reaches no output activity ratio, exactly as the first port does. Nothing of a
+    model is left out in silence, so the leg reports that port too.
+    Given the system has a conversion extension record "GASIFIER" with "efficiency" set to 0.8
+    And the system has a conversion extension record "GASIFIER" with "bus2" set to "R1/heat"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/OutputActivityRatio.csv" states the values:
+      | REGION | TECHNOLOGY | FUEL | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GASIFIER   | gas  | 1                 | 2020 | 0.8   |
+    And the file "decisions.md" contains "no efficiency2, so the written model holds no output activity ratio for that bus"
+    And the file "decisions.md" contains "`sienna.conversion.GASIFIER.extensions.bus2` = R1/heat"
+
   Scenario: a further port whose bus balances in another region is reported and left out
     OSeMOSYS keys each activity ratio of a technology by the region of that technology, so a
     port of another region would put the fuel of that region into this one.

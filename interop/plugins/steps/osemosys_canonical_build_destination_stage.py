@@ -20,7 +20,11 @@ from interop.plugins.shared.osemosys_canonical.canonical_stage import (
     list_destination_canonical_tables,
     set_destination_canonical_table,
 )
-from interop.plugins.shared.osemosys_canonical.constants import MetadataTable, TableKind
+from interop.plugins.shared.osemosys_canonical.constants import (
+    MetadataColumn,
+    MetadataTable,
+    TableKind,
+)
 from interop.plugins.shared.osemosys_canonical.resolved_defaults import build_resolved_defaults
 
 
@@ -36,18 +40,30 @@ class OsemosysCanonicalBuildDestinationStage(TranslationStep):
             set_destination_canonical_table(state, canonical)
         defaults = _find_destination_defaults(state)
         if defaults is not None:
-            keyed = _build_keyed_parameters(state)
-            resolved = build_resolved_defaults(defaults.table.collect(), keyed, self._recorder)
+            table = defaults.table.collect()
+            keyed = _build_keyed_parameters(state, _build_named_sources(table))
+            resolved = build_resolved_defaults(table, keyed, self._recorder)
             set_destination_canonical_table(state, defaults._replace(table=resolved.lazy()))
         return state
 
 
-def _build_keyed_parameters(state: State) -> frozenset[str]:
-    """Each parameter whose own table states a row, which its default does not hold."""
+def _build_named_sources(defaults: pl.DataFrame) -> frozenset[str]:
+    """Each parameter that another parameter takes its default from."""
+    named = defaults[MetadataColumn.DEFAULT_FROM].drop_nulls().unique()
+    return frozenset(str(name) for name in named)
+
+
+def _build_keyed_parameters(state: State, named: frozenset[str]) -> frozenset[str]:
+    """Each parameter that a `default_from` names and whose own table states a row.
+
+    Only a parameter that a `default_from` names can lose a keyed value, so the count of the
+    rows of every other parameter would read a lazy table that no report needs.
+    """
     return frozenset(
         canonical.name
         for canonical in list_destination_canonical_tables(state)
         if canonical.kind is TableKind.PARAMETER
+        and canonical.name in named
         and canonical.table.select(pl.len()).collect().item() > 0
     )
 

@@ -267,7 +267,7 @@ def assert_otoole_csv_rows(path: str, datatable: list[list[str]]) -> None:
     expected_header, *expected_rows = datatable
     header, *rows = _read_csv_rows(Path(path))
     assert header == expected_header, f"expected the header {expected_header} in {path}"
-    value = header.index(VALUE_COLUMN) if VALUE_COLUMN in header else None
+    value = _find_value_column(header)
     actual = [_parse_csv_row(row, value) for row in rows]
     assert sorted(actual) == sorted(expected_rows), (
         f"expected rows {expected_rows} in {path}, got {actual}"
@@ -284,7 +284,7 @@ def assert_otoole_csv_rows_in_order(path: str, datatable: list[list[str]]) -> No
     expected_header, *expected_rows = datatable
     header, *rows = _read_csv_rows(Path(path))
     assert header == expected_header, f"expected the header {expected_header} in {path}"
-    value = header.index(VALUE_COLUMN) if VALUE_COLUMN in header else None
+    value = _find_value_column(header)
     actual = [_parse_csv_row(row, value) for row in rows]
     assert actual == expected_rows, f"expected rows {expected_rows} in {path}, got {actual}"
 
@@ -505,6 +505,17 @@ def _read_csv_rows(path: Path) -> list[list[str]]:
     assert path.is_file(), f"the CSV file {path} does not exist"
     with path.open(encoding="utf-8", newline="") as stream:
         return [row for row in csv.reader(stream) if row]
+
+
+def _find_value_column(header: list[str]) -> int | None:
+    """The column that holds a number, of which a set file has none.
+
+    A set file states one column, named `VALUE`, whose cells are the members of the set, and a
+    member such as `001` is a name and not a number.
+    """
+    if VALUE_COLUMN not in header or len(header) == 1:
+        return None
+    return header.index(VALUE_COLUMN)
 
 
 def _parse_csv_row(row: list[str], value: int | None) -> list[str]:

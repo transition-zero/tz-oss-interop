@@ -138,7 +138,7 @@ _RECORD_DERIVATION = "the value of the conversion record"
 
 _NO_EFFICIENCY_NOTE = (
     "OSeMOSYS states what a technology puts out as a share of what it takes in, and the "
-    "record states the bus of the fuel that it puts out and no efficiency, so the written "
+    "record states the bus of the fuel that it puts out and no {share}, so the written "
     "model holds no output activity ratio for that bus"
 )
 _OTHER_REGION_NOTE = (
@@ -187,6 +187,9 @@ _YEARLY_VALUES: tuple[RecordValue, ...] = (
 # The bus and the share of each further fuel that the record states, in the order PyPSA keys
 # them.
 _FURTHER_PORTS = (("bus2", "efficiency2"), ("bus3", "efficiency3"))
+
+# The bus and the share of every fuel that the record puts out, starting at the first one.
+_OUTPUT_PORTS = (("bus1", "efficiency"), *_FURTHER_PORTS)
 
 
 class ConversionRow(NamedTuple):
@@ -265,10 +268,24 @@ def _build_bus_field(bus_field: str, bus: object) -> StatedField:
 
 def _list_absent_ports(row: ConversionRow) -> Iterator[AbsentValue]:
     """Each port of the record that reaches no activity ratio of the written model."""
-    if row.record.bus1 is not None and row.record.efficiency is None:
+    yield from _list_unshared_ports(row)
+    yield from _list_other_region_ports(row)
+
+
+def _list_unshared_ports(row: ConversionRow) -> Iterator[AbsentValue]:
+    """Each port whose bus the record names and whose share it leaves out."""
+    for bus_field, share_field in _OUTPUT_PORTS:
+        bus = getattr(row.record, bus_field)
+        if bus is None or getattr(row.record, share_field) is not None:
+            continue
         yield AbsentValue(
-            row.build_source(_build_bus_field("bus1", row.record.bus1)), _NO_EFFICIENCY_NOTE
+            row.build_source(_build_bus_field(bus_field, bus)),
+            _NO_EFFICIENCY_NOTE.format(share=share_field),
         )
+
+
+def _list_other_region_ports(row: ConversionRow) -> Iterator[AbsentValue]:
+    """Each further port whose bus balances in a region other than the one of the technology."""
     for bus_field, share_field in _FURTHER_PORTS:
         bus = getattr(row.record, bus_field)
         share = getattr(row.record, share_field)

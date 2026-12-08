@@ -5,10 +5,14 @@ tz-oss-interop writes. It gives the source of each field. It is the authoritativ
 the Sienna to OSeMOSYS leg, so read it before you decide a field, a default or a scope
 question.
 
-> **Scope:** the leg writes a one year dispatch model as an otoole CSV model. It writes no
-> capacity expansion model, and it reads no Sienna Investments `portfolio.json`. It writes no
-> TZ-format `model.json`. The leg reads a SiennaSchemas 0.2 system, its time-series sidecar and
-> an optional `extensions.json` sidecar.
+> **Scope:** the leg writes a dispatch model as an otoole CSV model. The `YEAR` set holds one
+> member for each year that a `ByYear` field of the sidecar names, and one year where none does.
+> The leg reads no Sienna Investments `portfolio.json`, so it reconstructs no investment model:
+> it bounds and prices no new capacity, and the one technology that a run can build is a record
+> of `p_nom_extendable` true, which
+> [OSeMOSYS holds capacity as a decision variable](#osemosys-holds-capacity-as-a-decision-variable)
+> states the rule for. It writes no TZ-format `model.json`. The leg reads a SiennaSchemas 0.2
+> system, its time-series sidecar and an optional `extensions.json` sidecar.
 
 ## The pipelines
 
@@ -399,6 +403,16 @@ above the fleet that the source model states. The one exception is the record th
 that the forward leg relayed because its own model cannot run it, and the written model must build
 that one to meet the demand for its fuel. It is also a technology that the source OSeMOSYS model
 builds at no cost. A `generator` record and a `conversion` record both take this exception.
+
+The energy of a storage has no such limit. OSeMOSYS bounds new capacity with
+`TotalAnnualMaxCapacityInvestment`, which is keyed by a technology, and the canonical schema
+holds no parameter that bounds the energy of a `STORAGE` member. The leg writes
+`ResidualStorageCapacity` for each storage and each reservoir, and `CapitalCostStorage` takes
+its default of 0 where no record states a cost for the energy, so a run can build the energy of
+a storage at no cost and above the energy that the source model states. The charge technology
+and the discharge technology of the same storage do carry a
+`TotalAnnualMaxCapacityInvestment` of 0, so the power of a storage is bounded and its energy is
+not.
 
 The leg writes no `TotalAnnualMaxCapacity` row, because the investment limit of 0 already holds
 the fleet.

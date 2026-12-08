@@ -113,6 +113,11 @@ _NO_REGION_NOTE = (
     "OSeMOSYS keys the tag of a member by the region of that member, and no parameter table of "
     "the written model states a region for it"
 )
+_UNHELD_REGION_NOTE = (
+    "OSeMOSYS keys the tag of a region group by a region of the written model, and no bus of "
+    "the system places a region of this name, so the row would add a region that nothing else "
+    "of the model defines"
+)
 _BINARY_TAG_NOTE = (
     "the OSeMOSYS model file declares this tag binary and refuses another number, so the "
     "written model counts the whole of the member and the coefficient of the record reaches "
@@ -179,6 +184,13 @@ class _MemberRule(NamedTuple):
     report: SkipReport
 
 
+def _build_region_note(row: dict[str, Any]) -> str:
+    """What `decisions.md` carries against a member that reaches no region of the model."""
+    if row[MEMBER_CLASS] == REGION:
+        return _UNHELD_REGION_NOTE
+    return _NO_REGION_NOTE
+
+
 def _build_share_note(row: dict[str, Any]) -> str:
     return _SHARE_RANGE_NOTE.format(
         coefficient=row[MEMBER_COEFFICIENT], smallest=SMALLEST_SHARE, largest=LARGEST_SHARE
@@ -234,9 +246,14 @@ def _find_parameter(policy: PolicyRow, member: ConstraintMember) -> str | None:
 
 
 def _find_region(policy: PolicyRow, member: ConstraintMember, places: PolicyPlaces) -> str | None:
-    """The region that OSeMOSYS keys the parameter of this member by."""
+    """The region that OSeMOSYS keys the parameter of this member by.
+
+    A region that no bus of the system places is no region of the written model, and the
+    derived set tables read every region that a parameter names, so such a member would put a
+    region into the `REGION` set that nothing else defines.
+    """
     if member.member_class == REGION:
-        return member.name
+        return member.name if member.name in places.regions else None
     if not policy.spec.is_grouped:
         return policy.key
     if member.member_class == FUEL:
@@ -294,7 +311,7 @@ _MEMBER_RULES: tuple[_MemberRule, ...] = (
     ),
     _MemberRule(
         pl.col(MEMBER_REGION).is_not_null(),
-        _build_report("name no region of the written model", _NO_REGION_NOTE),
+        _build_report("name no region of the written model", _build_region_note),
     ),
     _MemberRule(
         _express_is_share_held(),
