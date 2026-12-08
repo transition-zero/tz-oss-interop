@@ -458,6 +458,13 @@ def given_line_power_units(
     sienna_system_builder.set_line_power_units(name, power_units)
 
 
+@given(parsers.parse('the HVDC line "{name}" states power_units {power_units}'))
+def given_link_power_units(
+    sienna_system_builder: SiennaSystemBuilder, name: str, power_units: str
+) -> None:
+    sienna_system_builder.set_link_power_units(name, power_units)
+
+
 @given(parsers.parse('the Line "{name}" is extendable in ext'))
 def given_line_extendable_in_ext(sienna_system_builder: SiennaSystemBuilder, name: str) -> None:
     sienna_system_builder.add_ext("Line", name, {"s_nom_extendable": True})

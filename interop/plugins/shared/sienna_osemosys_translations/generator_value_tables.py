@@ -114,7 +114,7 @@ def set_generator_value_tables(
     _report_unheld_years(values.unheld, recorder)
     written = _drop_unusable(values.held, recorder)
     for parameter in GENERATOR_VALUE_PARAMETERS:
-        stated = _list_stated(written, parameter)
+        stated = _build_stated(written, parameter)
         append_parameter_rows(state, parameter, _list_rows(stated, parameter, years))
         _record_values(stated, parameter, recorder)
 
@@ -217,7 +217,7 @@ def _report_fault(faulty: pl.DataFrame, fault: _ValueFault, recorder: ScopedReco
     log.warning(fault.warning, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names))
 
 
-def _list_stated(values: pl.DataFrame, parameter: str) -> pl.DataFrame:
+def _build_stated(values: pl.DataFrame, parameter: str) -> pl.DataFrame:
     """The rows of one parameter whose value the default of that parameter does not already
     state."""
     default = load_canonical_schema().parameters[parameter].default

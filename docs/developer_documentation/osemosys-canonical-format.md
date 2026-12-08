@@ -863,7 +863,9 @@ into a Sienna system again needs the `objects:` and the `carriers:` parts added 
 
 ### What the written model does not hold
 
-- **No file for a parameter that the run built no table for.** The set of files follows the run.
+- **No file for a parameter that the run does not declare.** The set of files follows the
+  parameter set that the run asks for. A declared parameter that the run built no table for
+  writes its column names and no row, so a reader takes its default at every key.
 - **No `short_name`, and no column order of a publisher.** Each file takes the OSeMOSYS name of
   its parameter and the column order of the canonical schema.
 - **No result table.** The canonical stage reads no OSeMOSYS results, so no sink writes one.

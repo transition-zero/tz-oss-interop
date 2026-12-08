@@ -1,35 +1,56 @@
 """Sienna bus -> the OSeMOSYS region and fuel that the bus stands for.
 
 A bus is named `<region>/<fuel>`, because each fuel balances in its region. A bus whose name
-states no fuel is one region that balances electricity, so two buses never merge into one
-balance. The `bus` record of a fuel that is not electricity states the region as its location,
-which is exact where a fuel name holds the separator too.
+states no fuel is one region that balances electricity, so `North` and `North/electricity`
+state one region and one fuel between them and reach one balance of the written model. The
+reader keeps both buses and reports the pair. The `bus` record of a fuel that is not
+electricity states the region as its location, which is exact where a fuel name holds the
+separator too.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import NamedTuple
 
 import polars as pl
 
-from interop.core.extensions import BusExtension, ExtensionLookup
+from interop.core.extensions import BusExtension, ExtensionKind, ExtensionLookup
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.osemosys_canonical.constants import ELECTRICITY_CARRIER, FUEL, REGION
 from interop.plugins.shared.sienna_constants import SiennaACBusCol, SiennaComponent, SiennaTable
-from interop.plugins.shared.sienna_osemosys_translations.constants import NAME_SEPARATOR
+from interop.plugins.shared.sienna_osemosys_translations.constants import (
+    NAME_SEPARATOR,
+    SIENNA_TO_OSEMOSYS_PIPELINE,
+)
 from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_derived,
+    build_not_mapped,
     build_osemosys_member,
     build_sienna_source,
 )
+from interop.plugins.shared.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
 
 BUS_MEMBERS_TABLE = "bus_members"
 # The one record field that the region of a bus of a fuel that is not electricity comes from.
 # The `carrier` of the record is the carrier annotation of the fuel and not the name of the
 # fuel, so the fuel still comes from the name of the bus.
-BUS_MAPPED_FIELDS = ("location",)
+_LOCATION_FIELD = "location"
+BUS_MAPPED_FIELDS = (_LOCATION_FIELD,)
+
+_SHARED_MEMBERS_NOTE = (
+    "the bus {others} states the same region and the same fuel as this bus, and OSeMOSYS keys "
+    "a demand and a technology by that region and that fuel, so the written model holds one "
+    "balance for both and sums what each of them carries"
+)
+_SHARED_MEMBERS_WARNING = (
+    "%s: %d bus(es) state a region and a fuel that another bus of the system states too, so "
+    "the written model holds one balance for each such pair: %s"
+)
 
 # How the bus group read a bus that it placed, which the bus group has already recorded.
 _PLACED_DERIVATION = "the region and the fuel of the bus, as the bus group read them"
@@ -55,12 +76,20 @@ BUS_MEMBERS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
 
 
 class BusMembers(NamedTuple):
-    """One bus, and the OSeMOSYS region and fuel that its name states."""
+    """One bus, and the OSeMOSYS region and fuel that its name states.
+
+    `component`, `attribute` and `value` are what an event names as the source of the region
+    and the fuel: the name of a Sienna bus, or the `location` of a `bus` record where that
+    field decided where the name of the fuel starts.
+    """
 
     bus: str
     region: str
     fuel: str
     derivation: str
+    component: str = SiennaComponent.AC_BUS
+    attribute: str = SiennaACBusCol.NAME
+    value: str | None = None
 
 
 def list_bus_members(
@@ -71,9 +100,24 @@ def list_bus_members(
     held = set(buses)
     stated = {record.name for record in records.list_records()}
     named = [*buses, *(name for name in sorted(stated) if name not in held)]
-    members = [build_bus_members(name, _find_location(records, name, stated)) for name in named]
+    members = [_build_member(records, name, stated, held=held) for name in named]
     _record_members(members, recorder)
+    _report_shared_members(members, recorder)
     return members
+
+
+def _build_member(
+    records: ExtensionLookup[BusExtension], name: str, stated: set[str], held: set[str]
+) -> BusMembers:
+    """One bus, told which source of the system an event names as the source of its region.
+
+    A bus that only a `bus` record holds is no `ACBus` of the system, so an event that named
+    one would name a component that the system does not state.
+    """
+    members = build_bus_members(name, _find_location(records, name, stated))
+    if name in held:
+        return members
+    return members._replace(component=ExtensionKind.BUS.value)
 
 
 def _find_location(
@@ -111,7 +155,9 @@ def build_bus_members(name: str, location: str | None = None) -> BusMembers:
     """The region and the fuel that one bus name states, under the rule that named it."""
     if location and name.startswith(f"{location}{NAME_SEPARATOR}"):
         fuel = name[len(location) + len(NAME_SEPARATOR) :]
-        return BusMembers(name, location, fuel, _LOCATED_DERIVATION)
+        return BusMembers(
+            name, location, fuel, _LOCATED_DERIVATION, attribute=_LOCATION_FIELD, value=location
+        )
     region, separator, fuel = name.rpartition(NAME_SEPARATOR)
     if separator:
         return BusMembers(name, region, fuel, _NAMED_DERIVATION.format(separator=NAME_SEPARATOR))
@@ -122,12 +168,47 @@ def build_bus_members(name: str, location: str | None = None) -> BusMembers:
 
 def _record_members(members: list[BusMembers], recorder: ScopedRecorder) -> None:
     for member in members:
-        source = build_sienna_source(SiennaComponent.AC_BUS, member.bus, SiennaACBusCol.NAME)
+        source = build_sienna_source(
+            member.component, member.bus, member.attribute, value=member.value
+        )
         destinations = [
             build_osemosys_member(REGION, member.region),
             build_osemosys_member(FUEL, member.fuel),
         ]
         recorder.append(build_derived([source], destinations, member.derivation))
+
+
+def _report_shared_members(members: list[BusMembers], recorder: ScopedRecorder) -> None:
+    """Say so where two names of buses state one region and one fuel between them.
+
+    A later rename cannot tell the two balances apart, because they reach the model under one
+    key, so the reader says what each pair costs rather than guessing which bus was meant.
+    """
+    grouped = _build_members_by_key(members)
+    shared = sorted(
+        (member for group in grouped.values() if len(group) > 1 for member in group),
+        key=lambda one: one.bus,
+    )
+    for member in shared:
+        others = [one.bus for one in grouped[(member.region, member.fuel)] if one.bus != member.bus]
+        source = build_sienna_source(
+            member.component, member.bus, member.attribute, value=member.value
+        )
+        note = _SHARED_MEMBERS_NOTE.format(others=name_a_few(sorted(others)))
+        recorder.append(build_not_mapped([source], note))
+    if shared:
+        names = [member.bus for member in shared]
+        log.warning(
+            _SHARED_MEMBERS_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
+        )
+
+
+def _build_members_by_key(members: list[BusMembers]) -> dict[tuple[str, str], list[BusMembers]]:
+    """The buses of the system, by the region and the fuel that each one states."""
+    grouped: dict[tuple[str, str], list[BusMembers]] = {}
+    for member in members:
+        grouped.setdefault((member.region, member.fuel), []).append(member)
+    return grouped
 
 
 def find_bus_members(state: State) -> pl.DataFrame | None:

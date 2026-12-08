@@ -204,22 +204,30 @@ Four facts about a translation are known and measured:
   the season, the day type and the daily time bracket, and it bounds the flow of a storage by
   `StorageMaxChargeRate` and `StorageMaxDischargeRate`, whose defaults are both 0. The leg writes
   both rates for every storage that can charge and discharge. It takes the season, the day type and the daily time bracket of
-  each timeslice from the representative period records of the system, and where no record
-  states them it writes them from the dates of the series. It reports each record that states
-  one of the three and not the others, because such a record leaves its timeslice out of every
-  storage equation.
+  each timeslice from the representative period records of the system. Where no record states a
+  season or a day type, every timeslice covers the same share of the year and no two timeslices
+  cover one hour, it writes all three from the dates of the series instead. A calendar that
+  fails one of those three conditions keeps what the records state, and the leg reports each
+  record that states one of the three and not the others, because such a record leaves its
+  timeslice out of every storage equation.
   [Solving the written model](docs/translation_mappings/translation-from-sienna-to-osemosys.md#solving-the-written-model)
   measures the result. The energy that reaches the storages of each model, times the efficiency
   of their discharge, gives the energy that they put out.
-- **A line between two regions reaches no OSeMOSYS row.** Each Sienna bus is one OSeMOSYS
-  region, so the written model holds no trade. OSeMOSYS v1.0.1 bounds a trade route by no rating
-  and takes no loss off it, so the project leaves the line out rather than give it an unlimited
-  wire. In the CAISO solve that costs 4,484 GWh of unserved energy, while one region spills 12.5
-  TWh that it cannot move.
+- **A Sienna line between two regions reaches no OSeMOSYS row.** OSeMOSYS v1.0.1 bounds a trade
+  route by no rating and takes no loss off it, so the leg leaves such a line out rather than
+  give it an unlimited wire. A `conversion` record of the sidecar that balances in two regions
+  still reaches a trade route, which the run that asks for every parameter writes. The four
+  case study models carry no such record, so no solve above holds trade: in the CAISO solve
+  that costs 4,484 GWh of unserved energy, while one region spills 12.5 TWh that it cannot
+  move. A bus whose name states a fuel shares its region with every other bus of that region,
+  so `R/electricity` and `R/gas` are one region and two fuels.
 - **The hydro of the AEMO model does not translate.** The model measures its reservoirs in
   water, and the translator reads energy.
 
-You can translate and solve each of these models from this repository. We measured each figure
+You can translate each of these five models from this repository, and solve every one whose row
+above states a figure. The CEN model is too large to solve on one machine, as "The CEN model is
+too large to solve on one machine" above states, and the AETOS row needed repairs to the written
+model by hand. We measured each figure
 against a publisher's own report on 2026-08-18, and each `Sienna to OSeMOSYS` figure on
 2026-12-03. The tooling that took those measurements is
 not in this repository, so those figures are not reproducible here. No publisher's data travels

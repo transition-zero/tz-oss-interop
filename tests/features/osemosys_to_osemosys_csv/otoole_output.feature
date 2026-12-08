@@ -78,6 +78,16 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
     And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityLowerLimit" to "TotalTechnologyAnnualLowerLimit"
     And the otoole config "outputs/model/config.yaml" shortens the parameter "TotalTechnologyAnnualActivityUpperLimit" to "TotalTechnologyAnnualUpperLimit"
 
+  Scenario: a set name of more than 31 characters states a short name
+    otoole reads its name length rule over a set as well as over a parameter, so a custom set
+    of a longer name needs a short name of its own. A model that states none does not load.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole set "AdditionalTechnologyGroupingMembers" holds "GAS"
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole config "outputs/model/config.yaml" shortens the set "AdditionalTechnologyGroupingMembers" to "AdditionalTechnologyMembers"
+
   Scenario: the short name of an extension table holds no digit and stands apart from the rest
     An extension table carries a publisher's own name, which can hold a digit and can hold no
     word boundary at all. A short name built of such a name must still hold no digit, must
@@ -174,6 +184,22 @@ Feature: emit_osemosys_csv writes an otoole CSV model from the canonical OSeMOSY
       | R1    |
     And the log contains "extension table(s) take the name of a canonical table"
     And the file "decisions.md" contains "a set of the written model"
+
+  Scenario: an extension table of two regions declares the second region set in the default run
+    otoole refuses a model that names an index its configuration does not declare as a set.
+    The default run writes every extension table, so an extension of two regions needs the
+    `_REGION` set declared and written, although no core parameter of that run keys by one.
+    Given the otoole set "REGION" holds "R1"
+    And the otoole set "YEAR" holds "2030"
+    And the otoole parameter "RouteCapacity" keyed by "REGION _REGION YEAR" with default 0 has the rows:
+      | REGION | _REGION | YEAR | VALUE |
+      | R1     | R1      | 2030 | 5     |
+    When I write the otoole model back out to "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole config "outputs/model/config.yaml" declares the set "_REGION"
+    And the otoole CSV file "outputs/model/csv/_REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
 
   Scenario: an extension table that a canonical name takes declares no set of its own
     An extension table that the model leaves out states no symbol of the datafile, so the sets

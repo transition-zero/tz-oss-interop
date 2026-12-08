@@ -1,7 +1,9 @@
 """The canonical parameter tables of the calendar.
 
-Each table is written only where the calendar gives it rows, so a model whose calendar states
-no season declares no `Conversionls` file and no `SEASON` set.
+The leg builds a table only where the calendar gives it rows, so a model whose calendar states
+no season holds no `Conversionls` table and declares no `SEASON` set. The sink then writes one
+file for each parameter that the run declares, and a parameter with no table writes its column
+names alone.
 """
 
 from __future__ import annotations

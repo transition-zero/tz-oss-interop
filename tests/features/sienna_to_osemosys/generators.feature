@@ -402,6 +402,20 @@ Feature: sienna-to-osemosys-csv turns each Sienna generator into an OSeMOSYS tec
     And the log contains "states something other than dollars for each MWh"
     And the file "decisions.md" contains "how much fuel one MWh of its activity burns"
 
+  Scenario: a cost curve of fuel keeps the vom_cost that the curve states
+    A `FUEL` curve states how much fuel one MWh burns, and the `vom_cost` of that curve still
+    states dollars for each MWh, which is what `VariableCost` holds. So the leg writes the
+    vom_cost alone and says that the fuel cost is absent.
+    Given the system contains a ThermalStandard "GAS" on bus "R1/electricity" with base_power 100 rating 100 active_power_min 0 active_power_max 100 marginal_cost 10 prime_mover "CT" fuel "NATURAL_GAS"
+    And the ThermalStandard "GAS" prices its activity on a curve of fuel
+    And the ThermalStandard "GAS" states a vom_cost of 3
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/VariableCost.csv" states the values:
+      | REGION | TECHNOLOGY | MODE_OF_OPERATION | YEAR | VALUE |
+      | R1     | GAS        | 1                 | 2020 | 3     |
+    And the file "decisions.md" contains "the written model holds the vom_cost of the curve alone and no fuel cost"
+
   Scenario: a cost curve on the base power of the component states no cost for each MWh
     A curve on `COMPONENT_BASE` states dollars for each per unit hour of the base power of the
     generator, so its proportional term is not dollars for each MWh.

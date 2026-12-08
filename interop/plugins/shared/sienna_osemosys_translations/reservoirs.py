@@ -404,6 +404,10 @@ def _enrich_draw_counts(reservoirs: pl.DataFrame, draws: pl.DataFrame) -> pl.Dat
     )
 
 
+# SiennaSchemas lets `storage_level_limits.min` be absent, and such a reservoir can empty.
+_EMPTY_LEVEL_MWH = 0.0
+
+
 def _build_reservoir(
     row: dict[str, Any], draws: pl.DataFrame, records: ExtensionLookup[GeneratorExtension]
 ) -> ReservoirRow:
@@ -413,7 +417,7 @@ def _build_reservoir(
         region=row[REGION],
         energy_mwh=float(limits[SiennaStructField.MAX]),
         initial_level_mwh=float(row[SiennaHydroReservoirCol.INITIAL_LEVEL]),
-        lowest_level_mwh=float(limits[SiennaStructField.MIN] or 0.0),
+        lowest_level_mwh=float(limits[SiennaStructField.MIN] or _EMPTY_LEVEL_MWH),
         inflow_mw=float(row[SiennaHydroReservoirCol.INFLOW]),
         turbines=_list_turbine_draws(row[SiennaHydroReservoirCol.NAME], draws, records),
     )

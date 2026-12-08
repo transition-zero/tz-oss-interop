@@ -521,7 +521,11 @@ def _list_skip_rules(component: str) -> list[SkipRule]:
 
 
 def _build_power_units_rule(component: str) -> SkipRule:
-    """The rating of a Line is a share of its base power, and of an HVDC line is megawatts."""
+    """The rating of a Line is a share of its base power, and of no other power basis.
+
+    An HVDC line states either basis, and `build_hvdc_flow_bounds` reads both, so this rule
+    takes every HVDC line whatever its `power_units` names.
+    """
     report = _build_report(
         component,
         "state a power basis this reader does not read",

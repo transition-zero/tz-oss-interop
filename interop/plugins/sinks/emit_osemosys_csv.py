@@ -16,12 +16,16 @@ from pydantic import BaseModel, Field
 
 from interop.core.pipeline import Sink, State
 from interop.core.reporting import EventRecorder
+from interop.core.user_mappings import UserMappingsOutput
 from interop.plugins.shared.osemosys_canonical.canonical_stage import (
     list_destination_canonical_tables,
 )
 from interop.plugins.shared.osemosys_canonical.constants import TableKind
 from interop.plugins.shared.osemosys_canonical.events import record_unwritten_table
-from interop.plugins.shared.osemosys_canonical.mappings import build_mappings_document
+from interop.plugins.shared.osemosys_canonical.mappings import (
+    OsemosysCanonicalMappings,
+    build_mappings_document,
+)
 from interop.plugins.shared.osemosys_canonical.otoole_config import (
     CSV_SUFFIX,
     build_otoole_config,
@@ -95,6 +99,9 @@ class EmitOsemosysCsvParams(BaseModel):
 class EmitOsemosysCsv(Sink):
     name: ClassVar[str] = "emit_osemosys_csv"
     params_schema: ClassVar[type[BaseModel] | None] = EmitOsemosysCsvParams
+    writes_user_mappings: ClassVar[UserMappingsOutput | None] = UserMappingsOutput(
+        schema=OsemosysCanonicalMappings, path_param="output_mappings_path"
+    )
 
     def __init__(self, fs: FilesystemPort, recorder: EventRecorder) -> None:
         self._fs = fs

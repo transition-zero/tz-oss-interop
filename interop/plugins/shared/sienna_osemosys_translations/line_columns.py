@@ -1,8 +1,9 @@
 """The columns of the lines table, which every Sienna branch type fills.
 
 A `Line` states its rating as a share of its own base power and carries that rating each way.
-A `TwoTerminalGenericHVDCLine` states megawatts, and its ratings and its operational flow limit
-bound each direction on its own. Both fill the columns below, so every step after the two
+A `TwoTerminalGenericHVDCLine` bounds each direction on its own, through its ratings and its
+operational flow limit, and it states them in megawatts or as a share of its own base power,
+whichever its `power_units` names. Both fill the columns below, so every step after the two
 routes reads these columns alone.
 """
 

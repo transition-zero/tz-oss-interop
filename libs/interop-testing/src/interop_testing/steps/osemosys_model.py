@@ -331,13 +331,6 @@ def _build_values_by_key(rows: list[list[str]], index: int) -> dict[tuple[str, .
     return values
 
 
-@then(parsers.parse('the otoole model holds no CSV file "{path}"'))
-def assert_otoole_csv_absent(path: str) -> None:
-    """The sink writes no file for a parameter that the run does not ask for, so no
-    declaration of it reaches the configuration either."""
-    assert not Path(path).is_file(), f"expected no file at {path}"
-
-
 @then(parsers.parse('the otoole CSV file "{path}" has {count:d} rows'))
 def assert_otoole_csv_row_count(path: str, count: int) -> None:
     _header, *rows = _read_csv_rows(Path(path))
@@ -385,20 +378,6 @@ def assert_otoole_config_parameter(path: str, name: str, indices: str, expected:
     )
 
 
-@then(
-    parsers.parse(
-        'the otoole config "{path}" declares the parameter "{name}" '
-        'indexed by "{indices}" with no default'
-    )
-)
-def assert_otoole_config_parameter_without_default(path: str, name: str, indices: str) -> None:
-    """A parameter that the OSeMOSYS model file already defaults takes no default here."""
-    entry = _read_declared_parameter(Path(path), name, indices)
-    assert _CONFIG_DEFAULT_KEY not in entry, (
-        f"expected no default of {name}, got {entry[_CONFIG_DEFAULT_KEY]}"
-    )
-
-
 def _read_declared_parameter(path: Path, name: str, indices: str) -> dict[str, object]:
     entry = _read_config_entry(path, name)
     assert entry[_CONFIG_TYPE_KEY] == _PARAM_TYPE, f"expected {name} to be a {_PARAM_TYPE}"
@@ -427,6 +406,16 @@ def assert_otoole_config_absent(path: str, name: str) -> None:
 def assert_otoole_config_short_name(path: str, name: str, short: str) -> None:
     """otoole refuses a name of more than 31 characters that states no short name."""
     entry = _read_config_entry(Path(path), name)
+    assert entry.get(_CONFIG_SHORT_NAME_KEY) == short, (
+        f"expected the short name {short} of {name}, got {entry.get(_CONFIG_SHORT_NAME_KEY)}"
+    )
+
+
+@then(parsers.parse('the otoole config "{path}" shortens the set "{name}" to "{short}"'))
+def assert_otoole_config_set_short_name(path: str, name: str, short: str) -> None:
+    """otoole reads the name length rule over a set as well as over a parameter."""
+    entry = _read_config_entry(Path(path), name)
+    assert entry[_CONFIG_TYPE_KEY] == _SET_TYPE, f"expected {name} to be a {_SET_TYPE}"
     assert entry.get(_CONFIG_SHORT_NAME_KEY) == short, (
         f"expected the short name {short} of {name}, got {entry.get(_CONFIG_SHORT_NAME_KEY)}"
     )

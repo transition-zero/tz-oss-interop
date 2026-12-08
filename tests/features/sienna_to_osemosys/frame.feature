@@ -31,7 +31,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
 
   Scenario: a bus whose name states no fuel is a region of its own, and the leg says so
     A system from PLEXOS or from PyPSA names a bus for the node alone. Each such bus becomes one
-    region that balances electricity, so no two buses merge into one balance.
+    region that balances electricity.
     Given the system contains a bus "Node2" in area "R1"
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
@@ -72,6 +72,33 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
       | VALUE       |
       | electricity |
       | gas_lng     |
+
+  Scenario: the placement of a bus that only a record holds names the record and its location
+    A bus that only a `bus` record holds is no `ACBus` of the system, and the `location` of
+    the record states where the name of the fuel starts. So the event names the record and
+    that field, and not a component that the system does not hold.
+    Given the system has a bus extension record "R1/gas/lng" with "location" set to "R1"
+    And the system has a bus extension record "R1/gas/lng" with "carrier" set to "gas"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "`sienna.bus.R1/gas/lng.location` = R1"
+    And the file "decisions.md" does not contain "`sienna.ACBus.R1/gas/lng.name`"
+
+  Scenario: two buses that state one region and one fuel between them are reported
+    A bus whose name states no fuel is one region that balances electricity, so `Node2` and
+    `Node2/electricity` reach one region and one fuel between them. OSeMOSYS keys a demand by
+    that region and that fuel, so the written model holds one balance for both buses and sums
+    what each of them carries. The leg keeps both buses and says what the pair costs.
+    Given the system contains a bus "Node2" in area "R1"
+    And the system contains a bus "Node2/electricity" in area "R1"
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "bus(es) state a region and a fuel that another bus of the system states too"
+    And the file "decisions.md" contains "so the written model holds one balance for both and sums what each of them carries"
+    And the otoole CSV file "outputs/model/csv/REGION.csv" has the rows:
+      | VALUE |
+      | R1    |
+      | Node2 |
 
   Scenario: the YearSplit of a stated period names the record that states its weight
     A timeslice of the written model is named after the record and its hour, and the record
@@ -981,9 +1008,11 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     And the file "decisions.md" contains "`sienna.representative_period.A.days_in_day_type` = 1e+90"
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" holds no row
 
-  Scenario: a day count that another record of the same day type states reaches no report
+  Scenario: a day count that another record of the same day type states earns no warning
     The leg keeps the first count that a record of one season and day type states, so a
-    second record of that key changes no row of the written model.
+    second record of that key changes no row of the written model and the console needs no
+    warning of it. The count that the second record states still reaches no row, so the audit
+    trail carries it and says which count the written model holds instead.
     Given the system has a representative period "A" from "2030-01-01T00:00:00" of 1 hours with weight 4380
     And the system has a representative_period extension record "A" with "season" set to "1"
     And the system has a representative_period extension record "A" with "day_type" set to "1"
@@ -996,6 +1025,7 @@ Feature: sienna-to-osemosys-csv rebuilds the OSeMOSYS frame, the calendar and th
     When I write the Sienna system out as an otoole model in "outputs/model"
     Then the pipeline exit code is 0
     And the log does not contain "state a day count that the written model holds no row of"
+    And the file "decisions.md" contains "another record of this season and day type states the 3 day(s)"
     And the otoole CSV file "outputs/model/csv/DaysInDayType.csv" states the values:
       | SEASON | DAYTYPE | YEAR | VALUE |
       | 1      | 1       | 2030 | 3     |

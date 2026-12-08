@@ -95,7 +95,7 @@ def map_annotations(
     }
     fuels = _build_fuel_annotations(annotated[ObjectPart.FUELS])
     annotated[ObjectPart.TECHNOLOGIES] = _build_technology_annotations(canonical, keys, rows, fuels)
-    _report_annotations(annotated, _list_named_keys(canonical), recorder)
+    _report_annotations(annotated, _build_named_keys(canonical), recorder)
     return {OBJECT_PART_SETS[part]: _build_table(part, found) for part, found in annotated.items()}
 
 
@@ -109,12 +109,12 @@ def _list_member_keys(canonical: dict[str, pl.LazyFrame]) -> dict[ObjectPart, li
     }
 
 
-def _list_named_keys(canonical: dict[str, pl.LazyFrame]) -> dict[ObjectPart, set[MemberKey]]:
+def _build_named_keys(canonical: dict[str, pl.LazyFrame]) -> dict[ObjectPart, set[MemberKey]]:
     """Each pair of a region and a member that a parameter of the model states a row for."""
-    return {part: _list_named_pairs(canonical, OBJECT_PART_SETS[part]) for part in _PAIRED_PARTS}
+    return {part: _build_named_pairs(canonical, OBJECT_PART_SETS[part]) for part in _PAIRED_PARTS}
 
 
-def _list_named_pairs(canonical: dict[str, pl.LazyFrame], column: str) -> set[MemberKey]:
+def _build_named_pairs(canonical: dict[str, pl.LazyFrame], column: str) -> set[MemberKey]:
     """Each pair in the rows of every table that keys by a region and by `column`."""
     tables = [table for table in canonical.values() if _has_pair_columns(table, column)]
     if not tables:

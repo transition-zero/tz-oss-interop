@@ -57,6 +57,7 @@ from interop.plugins.shared.sienna_osemosys_translations.events import (
     build_sienna_source,
 )
 from interop.plugins.shared.sienna_osemosys_translations.hours import TIMESLICE_HOURS
+from interop.plugins.shared.sienna_osemosys_translations.series import build_short_series
 from interop.plugins.shared.translation_runner import SkipReport, SkipRule, drop_skipped
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.outbound.reporting import SourceField
@@ -83,8 +84,6 @@ _ANNUAL_DERIVATION = (
     "of the year that the timeslice covers"
 )
 _PROFILE_DERIVATION = "the energy of one timeslice / the energy of the whole year"
-# How many timeslices of the calendar the series of one load states an hour for.
-_COVERED_TIMESLICES = "covered_timeslices"
 _SHORT_SERIES_NOTE = (
     "the series of this load states an hour for {covered} of the {whole} timeslices of the "
     "calendar, so the annual demand of the load holds those hours alone"
@@ -141,32 +140,31 @@ def _report_hours_off_each_load(
     hour that no series holds. A load of its own shorter series still loses the hours that it
     does not hold, and those hours fall out of its annual demand.
     """
-    covered = (
-        sources.series.join(hours.lazy(), on=StagedTimeSeriesCol.SNAPSHOT, how="inner")
-        .group_by(StagedTimeSeriesCol.COMPONENT)
-        .agg(pl.col(TIMESLICE).n_unique().alias(_COVERED_TIMESLICES))
-        .collect()
-    )
+    short = build_short_series(sources.series, hours, StagedTimeSeriesCol.COMPONENT, TIMESLICE)
+    if not short:
+        return
     whole = hours.select(pl.col(TIMESLICE).n_unique()).item()
-    behind = sources.table.select(LOAD_NAME, SOURCE_COMPONENT, SOURCE_ATTRIBUTE)
-    short = covered.join(behind, left_on=StagedTimeSeriesCol.COMPONENT, right_on=LOAD_NAME).filter(
-        pl.col(_COVERED_TIMESLICES) < whole
-    )
-    held = StagedTimeSeriesCol.COMPONENT
-    for row in short.sort(held).iter_rows(named=True):
-        source = build_sienna_source(
-            row[SOURCE_COMPONENT], row[held], row[SOURCE_ATTRIBUTE], unit=UNIT_MW
+    behind = {
+        str(row[LOAD_NAME]): row
+        for row in sources.table.select(LOAD_NAME, SOURCE_COMPONENT, SOURCE_ATTRIBUTE).iter_rows(
+            named=True
         )
-        note = _SHORT_SERIES_NOTE.format(covered=row[_COVERED_TIMESLICES], whole=whole)
+    }
+    reported = [name for name in sorted(short) if name in behind]
+    for name in reported:
+        row = behind[name]
+        source = build_sienna_source(
+            row[SOURCE_COMPONENT], name, row[SOURCE_ATTRIBUTE], unit=UNIT_MW
+        )
+        note = _SHORT_SERIES_NOTE.format(covered=short[name], whole=whole)
         recorder.append(build_not_mapped([source], note))
-    if short.height:
-        names = sorted(short[held].to_list())
+    if reported:
         log.warning(
             _SHORT_SERIES_WARNING,
             SIENNA_TO_OSEMOSYS_PIPELINE,
-            len(names),
+            len(reported),
             whole,
-            name_a_few(names),
+            name_a_few(reported),
         )
 
 

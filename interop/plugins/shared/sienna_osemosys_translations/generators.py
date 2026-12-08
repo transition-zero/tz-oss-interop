@@ -158,13 +158,18 @@ _FUEL_CURVE_NOTE = (
     "the curve of this generator states how much fuel one MWh of its activity burns, and "
     "VariableCost holds what one MWh costs, so the written model holds no cost of it"
 )
+_FUEL_TERM_NOTE = (
+    "the curve of this generator states how much fuel one MWh of its activity burns, and "
+    "VariableCost holds what one MWh costs, so the written model holds the vom_cost of the "
+    "curve alone and no fuel cost"
+)
 _PER_UNIT_CURVE_NOTE = (
     "the curve of this generator states dollars for each per unit hour of its base power, and "
     "VariableCost holds dollars for each MWh, so the written model holds no cost of it"
 )
 _UNPRICED_CURVE_WARNING = (
     "%s: the cost curve of %d generator(s) states something other than dollars for each MWh, "
-    "so the written model holds no cost of each: %s"
+    "so the written model holds no cost from the curve itself: %s"
 )
 _BENT_CURVE_WARNING = (
     "%s: the cost curve of %d generator(s) bends, and OSeMOSYS prices one unit of activity "
@@ -315,35 +320,40 @@ def _build_curve_costs(table: pl.DataFrame) -> pl.Series:
 def _find_curve_cost(row: dict[str, Any]) -> float | None:
     """What one MWh of the activity of one generator costs, in dollars.
 
-    A `FUEL` curve states how much fuel one MWh burns and not what it costs, and a curve on
-    the base power of the component states dollars for each per unit hour, so neither states
-    the one number that `VariableCost` holds. `_report_unpriced_curves` names both, and the
-    cost of such a generator is absent.
+    A curve on the base power of the component states dollars for each per unit hour, so no
+    part of it is the number that `VariableCost` holds. A `FUEL` curve states how much fuel
+    one MWh burns, and its own `vom_cost` still states dollars for each MWh, so that part of
+    the price reaches the written model and `_report_unpriced_curves` names the rest.
     """
-    if _is_unpriced(row):
+    if _is_per_unit_curve(row):
         return None
-    data = _build_curve_data(row)
-    term = data.get(SiennaStructField.PROPORTIONAL_TERM)
+    own = _find_own_cost(row)
+    if _is_fuel_curve(row):
+        return own
+    term = _build_curve_data(row).get(SiennaStructField.PROPORTIONAL_TERM)
     if term is None:
         return None
-    return float(term) + _build_own_cost(row)
+    return float(term) + (_NO_OWN_COST if own is None else own)
 
 
-def _is_unpriced(row: dict[str, Any]) -> bool:
-    """Whether the curve of the generator states something other than dollars for each MWh."""
-    curve = _build_variable_cost(row)
-    kind = curve.get(SiennaStructField.VARIABLE_COST_TYPE)
-    basis = curve.get(SiennaStructField.POWER_UNITS)
-    return kind == SiennaVariableCostType.FUEL or basis == SiennaUnitSystem.COMPONENT_BASE
+def _is_fuel_curve(row: dict[str, Any]) -> bool:
+    """Whether the curve states how much fuel one MWh burns, and not what it costs."""
+    kind = _build_variable_cost(row).get(SiennaStructField.VARIABLE_COST_TYPE)
+    return bool(kind == SiennaVariableCostType.FUEL)
 
 
-def _build_own_cost(row: dict[str, Any]) -> float:
-    """The variable operation and maintenance cost of the curve, which is dollars for each
-    MWh."""
+def _is_per_unit_curve(row: dict[str, Any]) -> bool:
+    """Whether the curve states dollars for each per unit hour of the base power."""
+    basis = _build_variable_cost(row).get(SiennaStructField.POWER_UNITS)
+    return bool(basis == SiennaUnitSystem.COMPONENT_BASE)
+
+
+def _find_own_cost(row: dict[str, Any]) -> float | None:
+    """The `vom_cost` of the curve in dollars for each MWh; None where it states none."""
     vom = _build_variable_cost(row).get(SiennaStructField.VOM_COST) or {}
     data = vom.get(SiennaStructField.FUNCTION_DATA) or {}
     stated = data.get(SiennaStructField.PROPORTIONAL_TERM)
-    return _NO_OWN_COST if stated is None else float(stated)
+    return None if stated is None else float(stated)
 
 
 def _build_variable_cost(row: dict[str, Any]) -> dict[str, Any]:
@@ -388,14 +398,13 @@ def _list_unpriced_curves(staged: pl.DataFrame, held: set[str]) -> list[tuple[st
     return sorted(unpriced)
 
 
-def _find_unpriced_note(row: dict[str, Any]) -> str:
-    """Why the curve of this generator states no dollars for each MWh, or an empty string."""
-    curve = _build_variable_cost(row)
-    if curve.get(SiennaStructField.VARIABLE_COST_TYPE) == SiennaVariableCostType.FUEL:
-        return _FUEL_CURVE_NOTE
-    if curve.get(SiennaStructField.POWER_UNITS) == SiennaUnitSystem.COMPONENT_BASE:
+def _find_unpriced_note(row: dict[str, Any]) -> str | None:
+    """Why the curve of this generator states no dollars for each MWh; None where it does."""
+    if _is_fuel_curve(row):
+        return _FUEL_CURVE_NOTE if _find_own_cost(row) is None else _FUEL_TERM_NOTE
+    if _is_per_unit_curve(row):
         return _PER_UNIT_CURVE_NOTE
-    return ""
+    return None
 
 
 def _report_bent_curves(state: State, table: pl.DataFrame, recorder: ScopedRecorder) -> None:

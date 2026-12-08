@@ -224,8 +224,17 @@ def _build_entry_order(entry: OtooleTableEntry) -> tuple[bool, str]:
 
 def _build_written_entry(entry: OtooleTableEntry, short_name: str | None) -> dict[str, object]:
     if entry.type == OtooleEntryType.SET:
-        return {_TYPE_KEY: str(entry.type), _DTYPE_KEY: SET_DTYPE}
+        return _build_written_set(entry, short_name)
     return _build_written_parameter(entry, short_name)
+
+
+def _build_written_set(entry: OtooleTableEntry, short_name: str | None) -> dict[str, object]:
+    """otoole reads the name length rule over a set as well, so a long set name keeps its
+    short name."""
+    written: dict[str, object] = {_TYPE_KEY: str(entry.type), _DTYPE_KEY: SET_DTYPE}
+    if short_name is not None:
+        written[_SHORT_NAME_KEY] = short_name
+    return written
 
 
 def _build_written_parameter(entry: OtooleTableEntry, short_name: str | None) -> dict[str, object]:

@@ -831,6 +831,10 @@ class SiennaSystemBuilder:
         link["rating_from"] = rating_from
         link["rating_to"] = rating_to
 
+    def set_link_power_units(self, name: str, power_units: str) -> None:
+        self._check_not_saved(f"power_units for TwoTerminalGenericHVDCLine {name!r}")
+        self._link_by_name(name)["power_units"] = power_units
+
     def set_link_flow_limit(self, name: str, from_to_max: float, to_from_max: float) -> None:
         """The megawatts that an HVDC line carries each way, which the add call sets to 0 back."""
         self._check_not_saved(f"operational flow limit for HVDC line {name!r}")

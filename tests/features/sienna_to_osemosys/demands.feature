@@ -218,3 +218,37 @@ Feature: sienna-to-osemosys-csv turns each Sienna load into an OSeMOSYS demand
       | R1     | electricity | 4         | 2020 | 0.4   |
     And the log contains "names a load that Sienna itself holds"
     And the file "decisions.md" contains "the leg reads no value of this companion parquet"
+
+  Scenario: a load whose series states megawatts below 0 is left out and reported
+    SpecifiedDemandProfile is a share of the energy of the year, so an hour below 0 would
+    write a negative share. The leg reads no series of such a load, and a flat load of its
+    max_active_power would invent a shape that the system states nowhere, so the whole load
+    is left out.
+    Given the system contains a bus "R1/heat" in area "R1"
+    And the system contains a PowerLoad "electricity" on bus "R1/electricity" with max_active_power 100
+    And the PowerLoad "electricity" has a max_active_power series 10 20 30 40
+    And the system contains a PowerLoad "heat" on bus "R1/heat" with max_active_power 100
+    And the PowerLoad "heat" has a max_active_power series -0.1 0.3 0.2 0.1
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the log contains "load(s) state an hour whose megawatts no data file holds"
+    And the file "decisions.md" contains "so the written model holds no demand of this load"
+    And the otoole CSV file "outputs/model/csv/SpecifiedAnnualDemand.csv" states the values:
+      | REGION | FUEL        | YEAR | VALUE    |
+      | R1     | electricity | 2020 | 21900000 |
+
+  Scenario: a load whose series shares no hour with the calendar covers no timeslice
+    A representative period states the hours of the calendar, so a load whose own series sits
+    outside every period states an hour for no timeslice at all. Such a load reaches no
+    demand of the written model, and the leg says that its series covers 0 of the timeslices
+    rather than that it asks for no energy.
+    Given the system has a representative period "S1/D1" from "2030-01-01T00:00:00" of 2 hours with weight 4380
+    And the system has a representative period "S2/D1" from "2030-01-01T02:00:00" of 2 hours with weight 4380
+    And the system contains a bus "R1/heat" in area "R1"
+    And the system contains a PowerLoad "electricity" on bus "R1/electricity" with max_active_power 100
+    And the PowerLoad "electricity" states a max_active_power series from "2030-01-01T00:00:00" of 10 20 30 40
+    And the system contains a PowerLoad "heat" on bus "R1/heat" with max_active_power 100
+    And the PowerLoad "heat" states a max_active_power series from "2030-06-01T00:00:00" of 10 20 30 40
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "the series of this load states an hour for 0 of the 4 timeslices"

@@ -105,9 +105,11 @@ def build_otoole_model(tables: Sequence[CanonicalTable], origins: frozenset[str]
     sets = held[TableKind.SET]
     written = _list_written_parameters(schema, origins)
     wants_second_region = origins != CORE_ORIGINS
-    generated = _build_second_region_files(sets, wants_second_region)
+    extensions = held[TableKind.EXTENSION]
+    needs_second_region = wants_second_region or _has_second_region_extension(extensions)
+    generated = _build_second_region_files(sets, needs_second_region)
     taken = {**_build_taken_stems(schema, written), **_build_generated_stems(generated)}
-    own = _build_own_extensions(held[TableKind.EXTENSION], taken)
+    own = _build_own_extensions(extensions, taken)
     declared = _build_declared_sets(schema, written) | _build_extension_sets(schema, own.tables)
     files = [
         *_build_set_files(schema, sets, declared),
@@ -163,16 +165,25 @@ def _build_inherited_default_rows(
     return counted
 
 
+def _has_second_region_extension(extensions: dict[str, pl.LazyFrame]) -> bool:
+    """Whether an extension table of the stage keys by the second region.
+
+    The sink writes every extension table, whatever the origins the run asks for, so such a
+    table names the `_REGION` set of the datafile and the model must declare that set.
+    """
+    return any(END_REGION in table.collect_schema().names() for table in extensions.values())
+
+
 def _build_second_region_files(
-    sets: dict[str, pl.LazyFrame], wants_second_region: bool
+    sets: dict[str, pl.LazyFrame], needs_second_region: bool
 ) -> list[OtooleFile]:
-    """The set of the second region, which otoole needs to read a parameter that keys by one.
+    """The set of the second region, which otoole needs to read a table that keys by one.
 
     The members are the regions of the model, because a route runs between two of them. A
     stock OSeMOSYS model file declares no such set, so a run that asks for the core parameter
-    set alone writes none.
+    set alone writes none, unless an extension table of the stage keys by it.
     """
-    if not wants_second_region:
+    if not needs_second_region:
         return []
     members = sets.get(REGION, _build_empty_set_table())
     entry = OtooleTableEntry(OSEMOSYS_SECOND_REGION, OtooleEntryType.SET, [], None)

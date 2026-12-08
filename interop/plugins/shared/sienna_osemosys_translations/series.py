@@ -3,7 +3,7 @@
 Each TimeSeriesAssociation of one system covers the same snapshots, so one staged series
 states the window of the whole system. A system can hold no series of its own and still hold
 the companion parquet of a sidecar record, whose snapshots are the hours of that system, so
-the reader takes the first frame of either kind. The reader aggregates the snapshot column
+the reader takes the first table of either kind. The reader aggregates the snapshot column
 rather than collecting it, because a real system holds billions of rows.
 """
 
@@ -50,7 +50,7 @@ class SeriesWindow(NamedTuple):
 
 
 def _find_snapshots(state: State) -> pl.LazyFrame | None:
-    """One frame whose snapshot column holds the hours of the system, or None where none does.
+    """One table whose snapshot column holds the hours of the system, or None where none does.
 
     A staged series states its snapshots under one column name and the companion parquet of a
     sidecar record under another, so the reader renames the second.

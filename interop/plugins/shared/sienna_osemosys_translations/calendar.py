@@ -193,8 +193,7 @@ _SLOTLESS_DAYS_WARNING = (
 )
 _SLOTLESS_DAYS_NOTE = (
     "the representative period states {days} days in the day type and no season or no day "
-    "type, so the leg writes no DaysInDayType row for it and the written model holds the day "
-    "structure that the leg writes instead"
+    "type, so the leg writes no DaysInDayType row for it"
 )
 _ABSENT_DAYS_WARNING = (
     "%s: %d representative period record(s) state more than one day type between them and no "
@@ -205,6 +204,11 @@ _ABSENT_DAYS_NOTE = (
     "row for this season and day type, and the written model takes the default of {default}. "
     "S11_and_S12_StorageLevelDayTypeStart reads that count for a model that holds a storage, "
     "because the records state more than one day type"
+)
+_REPLACED_DAYS_NOTE = (
+    "{days} is no count of days that the written model holds, so the leg writes no "
+    "DaysInDayType row of it, and another record of this season and day type states the "
+    "{kept:g} day(s) that the written model holds at that key"
 )
 _UNUSABLE_DAYS_NOTE = (
     "{days} is no count of days that the written model holds, so the leg writes no "
@@ -851,6 +855,38 @@ def _report_unusable_days(
     for record in faulted:
         _record_unusable_days(record, recorder)
     _warn_about_days(faulted, _UNUSABLE_DAYS_WARNING)
+    _report_replaced_days(records, kept, recorder)
+
+
+def _report_replaced_days(
+    records: list[RepresentativePeriodExtension],
+    kept: Mapping[_DayTypeKey, DayTypeDays],
+    recorder: ScopedRecorder,
+) -> None:
+    """Say so where another record of one season and day type states the row of that key.
+
+    The written model takes no default there, so the console needs no warning of it. The count
+    that this record states still reaches no row, and nothing of a model goes out in silence.
+    """
+    for record in records:
+        held = _find_replaced_days(record, kept)
+        if held is None:
+            continue
+        source = build_sienna_source(RECORD_KIND, record.name, DAYS_FIELD, record.days_in_day_type)
+        note = _REPLACED_DAYS_NOTE.format(days=record.days_in_day_type, kept=held.days)
+        recorder.append(build_not_mapped([source], note))
+
+
+def _find_replaced_days(
+    record: RepresentativePeriodExtension, kept: Mapping[_DayTypeKey, DayTypeDays]
+) -> DayTypeDays | None:
+    """The row that another record states at the key of a count this leg cannot write."""
+    days = record.days_in_day_type
+    if record.season is None or record.day_type is None or days is None:
+        return None
+    if _is_day_count_held(days):
+        return None
+    return kept.get(_build_day_type_key(record.season, record.day_type))
 
 
 def _report_absent_days(

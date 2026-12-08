@@ -17,6 +17,19 @@ Feature: sienna-to-osemosys-csv turns each Sienna line into an OSeMOSYS technolo
     And the system contains a PowerLoad "distribution" on bus "R1/distribution" with max_active_power 100
     And the PowerLoad "distribution" has a max_active_power series 10 20 30 40
 
+  Scenario: an HVDC line that rates itself on its base power carries megawatts
+    SiennaSchemas lets a TwoTerminalGenericHVDCLine state its rating and its flow limits as a
+    share of its own base_power. A bound of the written model holds megawatts, so each such
+    value is that share times the base power of 100 MW, and not the share itself.
+    Given the system contains an HVDC line "DC" from "R1/transmission" to "R1/distribution" with p_nom 1 efficiency 0.95
+    And the HVDC line "DC" carries 1 MW forward and 1 MW back
+    And the HVDC line "DC" states power_units COMPONENT_BASE
+    When I write the Sienna system out as an otoole model in "outputs/model"
+    Then the pipeline exit code is 0
+    And the otoole CSV file "outputs/model/csv/ResidualCapacity.csv" states the values:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | DC         | 2020 | 100   |
+
   Scenario: an HVDC line gives one technology and one mode in each direction
     The line carries 100 MW each way, so each direction is one mode of the technology and
     `ResidualCapacity` is the megawatts that the larger direction carries.

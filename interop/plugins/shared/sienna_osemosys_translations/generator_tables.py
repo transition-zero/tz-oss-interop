@@ -166,7 +166,7 @@ def set_generator_tables(
     _set_no_investment(state, held, years, recorder)
     _set_activity_ratios(state, flows, years, recorder)
     _set_capacity_factor(state, sources, hours, years, recorder)
-    _report_unrecovered_ratio(flows, held, recorder)
+    _report_unrecovered_ratio(held, recorder)
 
 
 # --- the fleet ------------------------------------------------------------------
@@ -486,7 +486,7 @@ def _build_shares(
     written model comes from. A technology that writes a row writes one for each timeslice, so
     no timeslice of it takes the default of 1 by accident.
     """
-    fleets = _list_fleets(sources)
+    fleets = _build_fleets(sources)
     shaped = pl.concat([_build_shaped(fleets, hours), _build_flat(fleets, hours)])
     held = shaped.select(REGION, TECHNOLOGY, TIMESLICE, SHARE)
     return (
@@ -532,7 +532,7 @@ def _build_filled_shares(
     )
 
 
-def _list_fleets(sources: GeneratorSources) -> GeneratorSources:
+def _build_fleets(sources: GeneratorSources) -> GeneratorSources:
     """The technologies whose fleet is above 0, which is what a share divides by."""
     return replace(sources, table=sources.table.filter(pl.col(BASE_POWER_MW) > 0))
 
@@ -600,33 +600,23 @@ def _record_shares(
 # --- what the electricity output ratio took with it -----------------------------
 
 
-def _report_unrecovered_ratio(
-    flows: pl.DataFrame, generators: pl.DataFrame, recorder: ScopedRecorder
-) -> None:
-    """One event for each technology whose electricity output ratio no record states.
+def _report_unrecovered_ratio(generators: pl.DataFrame, recorder: ScopedRecorder) -> None:
+    """One event for each technology, because no Sienna field states an output activity ratio.
 
-    A technology whose record states that ratio needs no report, because the leg writes the
-    ratio that the record states and scales nothing.
+    The held mode of a generator puts out the fuel of its own bus, and Sienna states how many
+    megawatts it puts out and not how much of that fuel one unit of its activity makes. So the
+    leg writes that ratio as 1 for every technology of the group, and no record of a system
+    takes a technology off this report.
     """
-    unheld = generators.filter(pl.col(TECHNOLOGY).is_in(_list_unstated_ratios(flows)))
-    for row in unheld.iter_rows(named=True):
+    if generators.height == 0:
+        return
+    for row in generators.iter_rows(named=True):
         source = _build_source(row, row[BASE_POWER_ATTRIBUTE], row[BASE_POWER_MW], UNIT_MW)
         recorder.append(build_not_mapped([source], _UNRECOVERED_RATIO_NOTE))
-    if unheld.height == 0:
-        return
-    names = unheld[TECHNOLOGY].to_list()
+    names = generators[TECHNOLOGY].to_list()
     log.warning(
         _UNRECOVERED_RATIO_WARNING, SIENNA_TO_OSEMOSYS_PIPELINE, len(names), name_a_few(names)
     )
-
-
-def _list_unstated_ratios(flows: pl.DataFrame) -> list[str]:
-    """Each technology that puts a fuel out at a ratio no field of the system states."""
-    defaulted = flows.filter(
-        (pl.col(PARAMETER) == FlowParameter.OUTPUT_ACTIVITY_RATIO)
-        & pl.col(SOURCE_ATTRIBUTE).is_null()
-    )
-    return defaulted[TECHNOLOGY].unique().to_list()
 
 
 # --- the tables and the names they take -----------------------------------------

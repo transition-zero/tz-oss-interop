@@ -317,7 +317,7 @@ def _list_values(
     yield _build_energy_value(storage)
     yield _build_level_start_value(storage)
     if storage.lowest_level is not None:
-        yield _build_lowest_level_value(storage)
+        yield _build_lowest_level_value(storage, storage.lowest_level)
     yield from _list_charge_values(storage)
     yield from _list_discharge_values(storage)
     yield from _list_record_values(storage, records)
@@ -347,12 +347,12 @@ def _build_level_start_value(storage: StorageRow) -> WrittenValue:
     )
 
 
-def _build_lowest_level_value(storage: StorageRow) -> WrittenValue:
-    stated = StatedField(_LOWEST_LEVEL_ATTRIBUTE, storage.lowest_level, UNIT_PER_UNIT)
+def _build_lowest_level_value(storage: StorageRow, lowest: float) -> WrittenValue:
+    stated = StatedField(_LOWEST_LEVEL_ATTRIBUTE, lowest, UNIT_PER_UNIT)
     return WrittenValue(
         StorageParameter.MIN_STORAGE_CHARGE,
         storage.storage_keys,
-        float(storage.lowest_level or 0.0),
+        lowest,
         UNIT_PER_UNIT,
         storage.build_source(stated),
         _MIN_LEVEL_DERIVATION,
@@ -557,13 +557,14 @@ def _list_absent(
             storage.highest_level,
             UNIT_PER_UNIT,
         )
-        yield AbsentValue(source, _build_highest_level_note(storage))
+        yield AbsentValue(source, _build_highest_level_note(storage, storage.highest_level))
 
 
-def _build_highest_level_note(storage: StorageRow) -> str:
+def _build_highest_level_note(storage: StorageRow, highest: float) -> str:
     """What `decisions.md` carries against a storage that may fill only part of its energy."""
-    allowed = storage.energy_mwh * float(storage.highest_level or _WHOLE_LEVEL)
-    return _HIGHEST_LEVEL_NOTE.format(whole=storage.energy_mwh, allowed=allowed)
+    return _HIGHEST_LEVEL_NOTE.format(
+        whole=storage.energy_mwh, allowed=storage.energy_mwh * highest
+    )
 
 
 def _build_record_source(name: str, stated: StatedField) -> SourceField:

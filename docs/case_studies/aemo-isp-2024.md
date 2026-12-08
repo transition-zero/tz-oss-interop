@@ -307,9 +307,10 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemo
 ```
 
 `wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
-and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files, the otoole
-configuration and the mappings file. The CSV files are 136 MB. The sink writes a file only for
-a table that the stage holds, so a parameter with no row gets no file.
+and not for the 53 that a core run declares. The second run writes the CSV files, the otoole
+configuration and the mappings file. The rows of the CSV files are 136 MB. The sink writes one
+file for each parameter that the run declares, so a declared parameter with no row writes its
+column names alone.
 
 The run writes the warnings of the console to `decisions.md` as well, with one event for each
 component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
@@ -368,8 +369,8 @@ states 178,122.7 GWh for the year, which is the demand of the window spread over
 $ otoole convert csv datafile outputs/round_trip/model/csv aemo.txt outputs/round_trip/model/config.yaml
 ```
 
-The configuration declares the 53 core OSeMOSYS parameters that the canonical schema holds, and
-the 11 sets that they key by. This model states 8,688 timeslices and 815
+The configuration declares each parameter that the run asked for, and the sets that they key
+by. This model states 8,688 timeslices and 815
 technologies, so the GNU MathProg model of it needs more memory than the machine of this test
 holds. We generated the SEM model and the CAISO model in full instead. [Running the written model
 in OSeMOSYS](../translation_mappings/translation-from-sienna-to-osemosys.md#running-the-written-model-in-osemosys)
@@ -460,10 +461,9 @@ and the other 8,965 reach no event.
 
 | Part of the written model | Count |
 | --- | --- |
-| Sets with a file | 7 |
-| Parameters with a file | 14 |
+| Sets with a table | 7 |
+| Parameters with a table | 14 |
 | Parameter rows | 3,677,423 |
-| CSV files | 21 |
 
 These are the members of each set:
 
