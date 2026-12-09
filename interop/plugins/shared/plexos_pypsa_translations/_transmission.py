@@ -7,6 +7,8 @@ and it becomes a Link. Impedance is passed through as physical Ohms.
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import NamedTuple
@@ -28,10 +30,12 @@ from interop.plugins.shared.plexos_constants import (
     PlexosProperty,
     PlexosResolvedTable,
 )
+from interop.plugins.shared.plexos_line_spans import ValueSpan, build_line_spans
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     MultiValueRule,
     built_bus_names,
     collapse_properties_by_object,
+    list_banded_properties,
     read_unstaged_placeholders,
     relate_child,
 )
@@ -182,6 +186,8 @@ class StagedLine:
     unstaged: tuple[str, ...] = ()
     # True where the model named an impedance and stated zero for every one it named.
     is_zero_impedance: bool = False
+    # The properties the model states in more than one band, which collapse to one number.
+    banded: frozenset[str] = frozenset()
 
 
 class EndpointlessLine(NamedTuple):
@@ -319,6 +325,10 @@ def read_transmission(state: State) -> TransmissionSource:
     )
     unstaged = read_unstaged_placeholders(state, PlexosClass.LINE)
     endpoints_by_line = _endpoints_by_line(state)
+    spans = _build_impedance_spans(state)
+    banded = list_banded_properties(
+        state.source_topology[PlexosResolvedTable.PROPERTIES], PlexosClass.LINE
+    )
     names = sorted(source.select(PlexosObjectCol.NAME).collect()[PlexosObjectCol.NAME])
     return TransmissionSource(
         lines=tuple(
@@ -327,6 +337,8 @@ def read_transmission(state: State) -> TransmissionSource:
                 endpoints_by_line[name],
                 properties.get(name, {}),
                 tuple(unstaged.get(name, [])),
+                spans.get(name, {}),
+                banded.get(name, frozenset()),
             )
             for name in names
             if name in endpoints_by_line
@@ -334,7 +346,11 @@ def read_transmission(state: State) -> TransmissionSource:
         endpointless=tuple(
             EndpointlessLine(
                 name,
-                _read_impedance(properties.get(name, {}), tuple(unstaged.get(name, [])))
+                _read_impedance(
+                    properties.get(name, {}),
+                    tuple(unstaged.get(name, [])),
+                    spans.get(name, {}),
+                )
                 is ImpedanceReading.ELECTRICAL,
             )
             for name in names
@@ -343,11 +359,25 @@ def read_transmission(state: State) -> TransmissionSource:
     )
 
 
+def _build_impedance_spans(state: State) -> dict[str, dict[str, ValueSpan]]:
+    """The span each dated impedance covers inside the window, by line and then by property."""
+    spans: dict[str, dict[str, ValueSpan]] = defaultdict(dict)
+    for plexos_property in IMPEDANCE_PROPERTIES:
+        for name, span in build_line_spans(state, plexos_property).items():
+            spans[name][plexos_property] = span
+    return spans
+
+
 def _build_staged_line(
-    name: str, endpoints: Endpoints, properties: dict[str, float], unstaged: tuple[str, ...]
+    name: str,
+    endpoints: Endpoints,
+    properties: dict[str, float],
+    unstaged: tuple[str, ...],
+    spans: Mapping[str, ValueSpan],
+    banded: frozenset[str],
 ) -> StagedLine:
     readable = {key: value for key, value in properties.items() if key not in unstaged}
-    impedance = _read_impedance(properties, unstaged)
+    impedance = _read_impedance(properties, unstaged, spans)
     return StagedLine(
         name=name,
         endpoints=endpoints,
@@ -355,24 +385,44 @@ def _build_staged_line(
         is_electrical=impedance is ImpedanceReading.ELECTRICAL,
         unstaged=unstaged,
         is_zero_impedance=impedance is ImpedanceReading.ZERO,
+        banded=banded,
     )
 
 
-def _read_impedance(properties: dict[str, float], unstaged: tuple[str, ...]) -> ImpedanceReading:
+def _read_impedance(
+    properties: dict[str, float],
+    unstaged: tuple[str, ...],
+    spans: Mapping[str, ValueSpan],
+) -> ImpedanceReading:
     """What the impedance a Line states makes it.
 
-    A value in a data file that did not stage is unknown, and never read as zero. A PyPSA
-    Line of zero reactance is a short that no power flow can solve, so a Line stating zero
-    for every impedance it names takes the transport path instead.
+    A value in a data file that did not stage is unknown, and never read as zero. ``properties``
+    holds the value the window opens on, so a line whose impedance rises above zero later reads
+    its highest value of the window instead. A Line of zero reactance is a short that no power
+    flow can solve, so a Line stating zero for every impedance it names takes the transport path.
     """
     if set(IMPEDANCE_PROPERTIES) & set(unstaged):
         return ImpedanceReading.ELECTRICAL
-    stated = [properties[name] for name in IMPEDANCE_PROPERTIES if name in properties]
+    stated = [
+        _highest_impedance(name, properties, spans)
+        for name in IMPEDANCE_PROPERTIES
+        if name in properties or name in spans
+    ]
     if not stated:
         return ImpedanceReading.ABSENT
     if all(value == 0.0 for value in stated):
         return ImpedanceReading.ZERO
     return ImpedanceReading.ELECTRICAL
+
+
+def _highest_impedance(
+    plexos_property: str, properties: dict[str, float], spans: Mapping[str, ValueSpan]
+) -> float:
+    """The highest value one impedance of the line reaches inside the window."""
+    span = spans.get(plexos_property)
+    if span is not None:
+        return span.highest
+    return properties[plexos_property]
 
 
 def _endpoints_by_line(state: State) -> dict[str, Endpoints]:
@@ -418,15 +468,20 @@ def _record_skipped(
     return mappable
 
 
-def report_zero_impedance(reporter: DroppedValueRecorder, lines: list[StagedLine]) -> None:
-    """Record each zero impedance that sent a Line down the transport path, and warn once."""
+def report_zero_impedance(
+    reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str = UNIT_OHM
+) -> None:
+    """Record each zero impedance that sent a Line down the transport path, and warn once.
+
+    ``unit`` is the unit the model states its impedance in, which this leg reads as ohms.
+    """
     zero = [line for line in lines if line.is_zero_impedance]
     for line in zero:
-        _record_zero_impedance(reporter, line)
+        _record_zero_impedance(reporter, line, unit)
     warn_about_groups((ZERO_IMPEDANCE_SKIP, line.name) for line in zero)
 
 
-def _record_zero_impedance(reporter: DroppedValueRecorder, line: StagedLine) -> None:
+def _record_zero_impedance(reporter: DroppedValueRecorder, line: StagedLine, unit: str) -> None:
     for plexos_property in IMPEDANCE_PROPERTIES:
         if plexos_property in line.properties:
             reporter.record_dropped(
@@ -435,7 +490,7 @@ def _record_zero_impedance(reporter: DroppedValueRecorder, line: StagedLine) -> 
                     line.name,
                     plexos_property,
                     line.properties[plexos_property],
-                    UNIT_OHM,
+                    unit,
                 ),
                 ZERO_IMPEDANCE_NOTE,
             )

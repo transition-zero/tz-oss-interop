@@ -179,7 +179,7 @@ def _prompt_user_mappings(
         default=replay.get(DetailKey.USER_MAPPINGS_PATH, "inputs/user_mappings.yaml"),
     ).ask()
     if mapping_path_str is None:
-        return _refuse_no_mappings_file(needed)
+        return _choose_escape_outcome(needed)
     details[DetailKey.USER_MAPPINGS_PATH] = mapping_path_str
     return to_location(mapping_path_str)
 
@@ -191,7 +191,7 @@ def _build_prompt(prompt: str, needed: UserMappingsNeed) -> str:
     return prompt
 
 
-def _refuse_no_mappings_file(needed: UserMappingsNeed) -> None | _MappingsCancelled:
+def _choose_escape_outcome(needed: UserMappingsNeed) -> None | _MappingsCancelled:
     """An optional file the user escapes leaves the defaults; a required one stops the run."""
     if needed is UserMappingsNeed.OPTIONAL:
         return None

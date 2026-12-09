@@ -463,6 +463,13 @@ def given_line_has_property(
     plexos_model_builder.add_line_property(name, property_name, value)
 
 
+@given(parsers.parse('line "{name}" has property "{property_name}" bands "{bands}"'))
+def given_line_has_banded_property(
+    plexos_model_builder: PlexosModelBuilder, name: str, property_name: str, bands: str
+) -> None:
+    plexos_model_builder.add_banded_line_property(name, property_name, _bands(bands))
+
+
 @given(
     parsers.parse(
         'line "{name}" has property "{property_name}" of {placeholder:g} '

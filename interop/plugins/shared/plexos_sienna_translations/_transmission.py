@@ -43,6 +43,10 @@ from interop.plugins.shared.constants import (
     UNIT_PER_UNIT,
 )
 from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
+from interop.plugins.shared.plexos_line_spans import (
+    ValueSpan,
+    build_line_spans,
+)
 from interop.plugins.shared.plexos_pypsa_translations._transmission import (
     IMPEDANCE_PROPERTIES,
     ZERO_IMPEDANCE_NOTE,
@@ -72,10 +76,6 @@ from interop.plugins.shared.plexos_sienna_translations._buses import (
 from interop.plugins.shared.plexos_sienna_translations._line_series import (
     LineSeries,
     build_line_series,
-)
-from interop.plugins.shared.plexos_sienna_translations._line_spans import (
-    ValueSpan,
-    build_line_spans,
 )
 from interop.plugins.shared.plexos_sienna_translations._shared import SiennaComponentReporter
 from interop.plugins.shared.plexos_sienna_user_mappings import (
@@ -139,6 +139,10 @@ _LOST_RATING_SERIES_NOTE = (
     "the rating is dated, and only a Sienna Line carries a rating series, so the rating "
     "holds the peak of the window for the whole window"
 )
+_BANDED_RATING_NOTE = (
+    "the rating is dated and states several bands, the tightest of which governs, and a "
+    "staged series names no band, so the line keeps the tightest band for the whole window"
+)
 _BELOW_ZERO_RATING_NOTE = (
     "the dated rating falls below zero, and PyPSA reads a negative multiple of the rating "
     "as a bound that contradicts itself, so the line carries no flow at that snapshot"
@@ -175,6 +179,11 @@ _LOST_RATING_SERIES = SkipGroup(
     "state a dated rating and reach no Sienna Line",
     "so each one keeps the peak of the window for all of it",
 )
+_BANDED_RATING = SkipGroup(
+    "Line(s)",
+    "carry a dated rating of several bands, which a staged series cannot tell apart",
+    "so each keeps the tightest band for the whole window",
+)
 _BELOW_ZERO_RATING = SkipGroup(
     "Line(s)",
     "state a dated rating below zero, which is no rating a line can hold",
@@ -206,13 +215,11 @@ _PEAK_RATING_DERIVATION = (
 )
 _RATING_NOTE = "Line carries neither Max Rating nor Max Flow; rating defaults to 0.0"
 _LIMITS_DERIVATION = (
-    "Max Flow bounds the forward flow and a negative Min Flow bounds the reverse flow; "
-    "the rating is the larger of the two"
+    "Max Flow, else Max Rating, bounds the forward flow, at its dated peak where the window "
+    "dates it, and a negative Min Flow bounds the reverse flow; the rating is the larger of "
+    "the two"
 )
 _LIMITS_NOTE = "Line carries neither Max Flow nor Max Rating, so it moves no power"
-_THERMAL_LIMITS_DERIVATION = (
-    "the line Max Rating, which bounds the flow of a line stating no Max Flow, either way"
-)
 
 _MARGINAL_COST_COLUMN = MappedColumns(("extensions.marginal_cost",), UNIT_DOLLARS_PER_MWH)
 _RATINGS_COLUMN = MappedColumns(
@@ -310,7 +317,7 @@ class TranslatedTransmission:
     link_extensions: list[ControllableLineExtension]
     transformer_extensions: list[TransformerExtension]
     series_property_by_line: dict[str, str]
-    unenforced_limits: list[_UnenforcedLimit]
+    warned_lines: list[_WarnedLine]
     line_series: pl.LazyFrame | None = None
 
     @property
@@ -337,10 +344,12 @@ def map_transmission(
     inputs = _build_branch_inputs(state, network)
     _report_endpointless(reporters, source.endpointless)
     translated = _build_translated_transmission()
-    mapped = _add_branches(translated, source.lines, inputs, reporters, state)
+    _report_busless(source.lines, inputs, reporters)
+    mapped = _list_bus_connected_lines(source.lines, inputs)
+    _add_branches(translated, mapped, inputs, reporters, state)
     _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
-    _report_zero_impedance(reporters.link, mapped)
-    _warn_about_unenforced_limits(translated.unenforced_limits)
+    _report_zero_impedance(reporters.link, mapped, _impedance_unit(network))
+    _warn_about_warned_lines(translated.warned_lines)
     return replace(
         translated,
         line_series=inputs.series.build_share_table(translated.series_property_by_line),
@@ -354,6 +363,7 @@ def _build_branch_inputs(state: State, network: PlexosNetworkConvention) -> _Bra
         stated_voltage_by_node=_stated_voltage_by_node(state),
         network=network,
         series=build_line_series(state),
+        units_spans=build_line_spans(state, PlexosProperty.UNITS),
         units_out_spans=build_line_spans(state, PlexosProperty.UNITS_OUT),
         limit_spans=build_line_spans(state, PlexosProperty.ENFORCE_LIMITS),
     )
@@ -370,7 +380,7 @@ def _build_translated_transmission() -> TranslatedTransmission:
         link_extensions=[],
         transformer_extensions=[],
         series_property_by_line={},
-        unenforced_limits=[],
+        warned_lines=[],
     )
 
 
@@ -383,26 +393,35 @@ def _report_endpointless(reporters: _Reporters, endpointless: Sequence[Endpointl
         )
 
 
+def _list_bus_connected_lines(
+    lines: Sequence[StagedLine], inputs: _BranchInputs
+) -> list[StagedLine]:
+    """Every line both of whose endpoint Nodes became a bus."""
+    return [line for line in lines if _endpoints_are_buses(line, inputs.voltage_by_bus)]
+
+
+def _report_busless(
+    lines: Sequence[StagedLine], inputs: _BranchInputs, reporters: _Reporters
+) -> None:
+    """Record each line that an endpoint Node left without a bus to connect to."""
+    for line in lines:
+        if _endpoints_are_buses(line, inputs.voltage_by_bus):
+            continue
+        reporter = reporters.line if line.is_electrical else reporters.link
+        reporter.record_skipped(SourceValue(PlexosClass.LINE, line.name, None, None), _BUSLESS_NOTE)
+
+
 def _add_branches(
     translated: TranslatedTransmission,
     lines: Sequence[StagedLine],
     inputs: _BranchInputs,
     reporters: _Reporters,
     state: State,
-) -> list[StagedLine]:
-    """Add the branch of each line whose endpoints are buses, and give back those lines."""
+) -> None:
+    """Add the branch that each line becomes."""
     first_id = build_first_free_id(state)
-    mapped: list[StagedLine] = []
     for line in lines:
-        if not _endpoints_are_buses(line, inputs.voltage_by_bus):
-            reporter = reporters.line if line.is_electrical else reporters.link
-            reporter.record_skipped(
-                SourceValue(PlexosClass.LINE, line.name, None, None), _BUSLESS_NOTE
-            )
-            continue
-        mapped.append(line)
         _add_branch(translated, line, inputs, reporters, first_id)
-    return mapped
 
 
 def _build_reporters(recorder: ScopedRecorder) -> _Reporters:
@@ -420,10 +439,15 @@ class _WindowValues(NamedTuple):
     name: str
     rating_property: str
     rating_peak: float | None
+    units: ValueSpan | None
     units_out: ValueSpan | None
     limit: ValueSpan | None
 
     series: LineSeries
+
+    def find_peak(self, plexos_property: str) -> float | None:
+        """The peak this property reaches inside the window; None where the window dates none."""
+        return self.series.find_peak(self.name, plexos_property)
 
     def is_below_zero(self, plexos_property: str) -> bool:
         """Whether this property of the line falls below zero at some snapshot."""
@@ -435,13 +459,20 @@ class _WindowValues(NamedTuple):
         return self.series.is_sampled(self.name, self.rating_property)
 
     @property
+    def is_availability_steady(self) -> bool:
+        """Whether the circuits in service hold one count for the whole window."""
+        return (self.units is None or self.units.is_steady) and (
+            self.units_out is None or self.units_out.is_steady
+        )
+
+    @property
     def is_limit_dated(self) -> bool:
         """Whether Enforce Limits changes inside the window, which no Sienna field holds."""
         return self.limit is not None and not self.limit.is_steady
 
 
-class _UnenforcedLimit(NamedTuple):
-    """One branch whose limit the destination keeps although PLEXOS never enforces it."""
+class _WarnedLine(NamedTuple):
+    """One branch and the group of the warning that speaks for it."""
 
     group: SkipGroup
     name: str
@@ -454,6 +485,7 @@ class _BranchInputs(NamedTuple):
     stated_voltage_by_node: dict[str, float]
     network: PlexosNetworkConvention
     series: LineSeries
+    units_spans: dict[str, ValueSpan]
     units_out_spans: dict[str, ValueSpan]
     limit_spans: dict[str, ValueSpan]
 
@@ -465,6 +497,7 @@ class _BranchInputs(NamedTuple):
             series=self.series,
             rating_property=rating_property,
             rating_peak=self.series.find_peak(line.name, rating_property),
+            units=self.units_spans.get(line.name),
             units_out=self.units_out_spans.get(line.name),
             limit=self.limit_spans.get(line.name),
         )
@@ -562,12 +595,24 @@ def _add_line(
     reporter.record_id(line.name, SiennaLineCol.ID, row[SiennaLineCol.ID])
     translated.lines.append(row)
     _record_dropped(reporter, line, _DROPPED_LINE_PROPERTIES)
+    _report_line_losses(translated, reporter, line, window, row[SiennaLineCol.RATING])
+
+
+def _report_line_losses(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+    rating: float,
+) -> None:
+    """Add the sidecar record of one line, and report each value the Line cannot carry."""
     series_property = _add_line_extension(translated, line, window)
     _report_rating_below_zero(translated, reporter, line, window, series_property)
-    _report_zero_rating_limit(translated, reporter, line, row[SiennaLineCol.RATING])
-    _report_partial_outage(translated, reporter, line, window.units_out)
+    _report_zero_rating_limit(translated, reporter, line, rating, window)
+    _report_partial_outage(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_sampled_rating(translated, reporter, line, window)
+    _report_banded_rating(translated, reporter, line, window)
 
 
 def _add_line_extension(
@@ -584,35 +629,49 @@ def _add_line_extension(
             length=_property(line, PlexosProperty.LENGTH, ZERO_LENGTH),
             num_parallel=_property(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
             s_nom_extendable=False,
-            s_max_pu=_limit_multiple(line),
-            rating_series=_rating_series(series_property),
+            s_max_pu=_choose_limit_multiple(line, window.limit),
+            rating_series=_choose_rating_series(series_property),
         )
     )
     return series_property
 
 
-def _limit_multiple(line: StagedLine) -> float | None:
+def _choose_limit_multiple(line: StagedLine, limit: ValueSpan | None) -> float | None:
     """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""
-    enforced = line.properties.get(PlexosProperty.ENFORCE_LIMITS)
+    enforced = _find_enforcement(line, limit)
     if enforced is None or enforced != _NEVER_ENFORCED:
         return None
     return _UNENFORCED_LIMIT_MULTIPLE
+
+
+def _find_enforcement(line: StagedLine, limit: ValueSpan | None) -> float | None:
+    """Whether PLEXOS enforces the limit when the window opens.
+
+    A data file states the value of the property for each snapshot, and the XML then holds a
+    placeholder alone, so the staged series answers for the line wherever the window holds one.
+    """
+    if limit is not None:
+        return limit.opening
+    return line.properties.get(PlexosProperty.ENFORCE_LIMITS)
 
 
 def _choose_series_property(line: StagedLine, window: _WindowValues) -> str | None:
     """The rating property whose series the line carries, or None where it carries none.
 
     A line whose limit PLEXOS never enforces carries no series, because a series would put
-    the limit back.
+    the limit back. A banded rating carries none either, because the staged series names no
+    band and the tightest band governs.
     """
     if window.rating_peak is None or window.rating_peak <= NO_FLOW:
         return None
-    if _limit_multiple(line) is not None or window.is_sampled:
+    if _choose_limit_multiple(line, window.limit) is not None or window.is_sampled:
+        return None
+    if window.rating_property in line.banded:
         return None
     return window.rating_property
 
 
-def _rating_series(series_property: str | None) -> str | None:
+def _choose_rating_series(series_property: str | None) -> str | None:
     """The parquet that holds the varying rating, where the line carries a series."""
     if series_property is None:
         return None
@@ -624,11 +683,14 @@ def _report_zero_rating_limit(
     reporter: SiennaComponentReporter,
     line: StagedLine,
     rating: float,
+    window: _WindowValues,
 ) -> None:
     """Say so where a limit that PLEXOS never enforces stays at zero in PyPSA."""
-    if rating != NO_FLOW or _limit_multiple(line) is None:
+    if rating != NO_FLOW or _choose_limit_multiple(line, window.limit) is None:
         return
-    _report_unenforced_limit(translated, reporter, line, _ZERO_RATING, _ZERO_RATING_LIMIT_NOTE)
+    _report_unenforced_limit(
+        translated, reporter, line, _ZERO_RATING, _ZERO_RATING_LIMIT_NOTE, window
+    )
 
 
 def _report_unenforced_limit(
@@ -637,15 +699,16 @@ def _report_unenforced_limit(
     line: StagedLine,
     group: SkipGroup,
     note: str,
+    window: _WindowValues,
 ) -> None:
     """Record the limit the destination keeps although PLEXOS never enforces it, and warn."""
-    translated.unenforced_limits.append(_UnenforcedLimit(group, line.name))
+    translated.warned_lines.append(_WarnedLine(group, line.name))
     reporter.record_dropped(
         SourceValue(
             PlexosClass.LINE,
             line.name,
             PlexosProperty.ENFORCE_LIMITS,
-            line.properties[PlexosProperty.ENFORCE_LIMITS],
+            _find_enforcement(line, window.limit),
         ),
         note,
     )
@@ -656,16 +719,17 @@ def _report_branch_limit(
     reporter: SiennaComponentReporter,
     line: StagedLine,
     note: str,
+    window: _WindowValues,
 ) -> None:
     """Say so where a branch that is no Sienna Line keeps a limit PLEXOS never enforces."""
-    if _limit_multiple(line) is None:
+    if _choose_limit_multiple(line, window.limit) is None:
         return
-    _report_unenforced_limit(translated, reporter, line, _BRANCH_LIMIT, note)
+    _report_unenforced_limit(translated, reporter, line, _BRANCH_LIMIT, note, window)
 
 
-def _warn_about_unenforced_limits(unenforced: list[_UnenforcedLimit]) -> None:
-    """One warning for each reason a limit PLEXOS never enforces still binds the branch."""
-    warn_about_groups((one.group, one.name) for one in unenforced)
+def _warn_about_warned_lines(warned: list[_WarnedLine]) -> None:
+    """One warning for each reason a line value did not reach the branch it became."""
+    warn_about_groups((one.group, one.name) for one in warned)
 
 
 def _add_transformer(
@@ -781,15 +845,17 @@ _DROPPED_LINE_PROPERTIES: tuple[str, ...] = (
 _DROPPED_LINK_PROPERTIES: tuple[str, ...] = (PlexosProperty.WHEELING_CHARGE_BACK,)
 
 
-def _report_zero_impedance(reporter: SiennaComponentReporter, lines: Sequence[StagedLine]) -> None:
+def _report_zero_impedance(
+    reporter: SiennaComponentReporter, lines: Sequence[StagedLine], unit: str
+) -> None:
     """Record each zero impedance that sent a Line down the transport path, and warn once."""
     zero = [line for line in lines if line.is_zero_impedance]
     for line in zero:
-        _record_zero_impedance(reporter, line)
+        _record_zero_impedance(reporter, line, unit)
     warn_about_groups((ZERO_IMPEDANCE_SKIP, line.name) for line in zero)
 
 
-def _record_zero_impedance(reporter: SiennaComponentReporter, line: StagedLine) -> None:
+def _record_zero_impedance(reporter: SiennaComponentReporter, line: StagedLine, unit: str) -> None:
     for plexos_property in IMPEDANCE_PROPERTIES:
         if plexos_property in line.properties:
             reporter.record_dropped(
@@ -798,7 +864,7 @@ def _record_zero_impedance(reporter: SiennaComponentReporter, line: StagedLine) 
                     line.name,
                     plexos_property,
                     line.properties[plexos_property],
-                    UNIT_OHM,
+                    unit,
                 ),
                 ZERO_IMPEDANCE_NOTE,
             )
@@ -827,7 +893,7 @@ def _derive_line(
 ) -> _LineMapping:
     return _LineMapping(
         name=line.name,
-        available=_availability(line, window.units_out),
+        available=_availability(line, window),
         endpoints=_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
         reactive_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
@@ -860,7 +926,7 @@ def _derive_circuit(
 ) -> _CircuitMapping:
     return _CircuitMapping(
         name=line.name,
-        available=_availability(line, window.units_out),
+        available=_availability(line, window),
         endpoints=_endpoints(line),
         r=_impedance(line, PlexosProperty.RESISTANCE, primary, impedance),
         x=_impedance(line, PlexosProperty.REACTANCE, primary, impedance),
@@ -893,10 +959,10 @@ def _derive_base_voltages(line: StagedLine, primary: float, secondary: float) ->
 def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
     return _LinkMapping(
         name=line.name,
-        available=_availability(line, window.units_out),
+        available=_availability(line, window),
         endpoints=_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
-        ratings=_ratings(line),
+        ratings=_ratings(line, window),
         marginal_cost=_marginal_cost(line),
         power_units=Decision.default(SiennaUnitSystem.NATURAL_UNITS, LINK_UNITS_NOTE),
         base_power=Decision.default(SYSTEM_BASE_MVA, _BASE_POWER_NOTE),
@@ -907,7 +973,7 @@ def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
     )
 
 
-def _availability(line: StagedLine, span: ValueSpan | None) -> Decision:
+def _availability(line: StagedLine, window: _WindowValues) -> Decision:
     """Whether the line is in service for the whole window, which Units less Units Out states.
 
     A line that leaves service for part of the window stays available, because a Sienna
@@ -915,28 +981,28 @@ def _availability(line: StagedLine, span: ValueSpan | None) -> Decision:
     """
     units = line.properties.get(PlexosProperty.UNITS)
     units_out = line.properties.get(PlexosProperty.UNITS_OUT)
-    if units is None and units_out is None and span is None:
+    if units is None and units_out is None and window.units_out is None and window.units is None:
         return Decision.default(True, _AVAILABLE_NOTE)
-    in_service = _build_circuits(line) - _build_span(span, units_out).lowest
-    note = _AVAILABILITY_DERIVATION if span is None else _PARTIAL_AVAILABILITY_DERIVATION
-    return Decision.derived(in_service > 0.0, _build_availability_sources(line), note)
+    circuits = _build_circuit_span(line, window)
+    outage = _build_span(window.units_out, units_out)
+    in_service = circuits.highest - outage.lowest
+    note = (
+        _AVAILABILITY_DERIVATION
+        if window.is_availability_steady
+        else (_PARTIAL_AVAILABILITY_DERIVATION)
+    )
+    return Decision.derived(
+        in_service > 0.0, _build_availability_sources(line, circuits, outage), note
+    )
 
 
-def _build_availability_sources(line: StagedLine) -> list[SourceValue]:
-    """The two PLEXOS values that state how many circuits of the line are in service."""
+def _build_availability_sources(
+    line: StagedLine, circuits: ValueSpan, outage: ValueSpan
+) -> list[SourceValue]:
+    """The two PLEXOS values the availability was read from, as the window states them."""
     return [
-        SourceValue(
-            PlexosClass.LINE,
-            line.name,
-            PlexosProperty.UNITS,
-            line.properties.get(PlexosProperty.UNITS),
-        ),
-        SourceValue(
-            PlexosClass.LINE,
-            line.name,
-            PlexosProperty.UNITS_OUT,
-            line.properties.get(PlexosProperty.UNITS_OUT),
-        ),
+        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, circuits.highest),
+        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, outage.lowest),
     ]
 
 
@@ -946,18 +1012,27 @@ def _build_circuits(line: StagedLine) -> float:
     return SINGLE_CIRCUIT if units is None else units
 
 
-def _build_span(span: ValueSpan | None, units_out: float | None) -> ValueSpan:
-    """The span of Units Out of a line, which is one value where the model dates none."""
+def _build_circuit_span(line: StagedLine, window: _WindowValues) -> ValueSpan:
+    """How many circuits the line holds across the window, which Units states and can date."""
+    if window.units is not None:
+        return window.units
+    circuits = _build_circuits(line)
+    return ValueSpan(circuits, circuits, circuits)
+
+
+def _build_span(span: ValueSpan | None, stated: float | None) -> ValueSpan:
+    """The span of one property of a line, which is one value where the model dates none."""
     if span is not None:
         return span
-    stated = units_out or 0.0
-    return ValueSpan(stated, stated)
+    value = stated or 0.0
+    return ValueSpan(value, value, value)
 
 
-def _is_out_for_part_of_window(line: StagedLine, span: ValueSpan) -> bool:
+def _is_out_for_part_of_window(line: StagedLine, window: _WindowValues) -> bool:
     """Whether the line leaves service inside the window and comes back inside it."""
-    circuits = _build_circuits(line)
-    return circuits - span.lowest > 0.0 and circuits - span.highest <= 0.0
+    circuits = _build_circuit_span(line, window)
+    outage = _build_span(window.units_out, line.properties.get(PlexosProperty.UNITS_OUT))
+    return circuits.highest - outage.lowest > 0.0 and circuits.lowest - outage.highest <= 0.0
 
 
 def _report_rating_below_zero(
@@ -967,14 +1042,22 @@ def _report_rating_below_zero(
     window: _WindowValues,
     series_property: str | None,
 ) -> None:
-    """Say so where the rating that the line carries falls below zero at some snapshot.
+    """Say so where the rating that the window dates falls below zero at some snapshot.
 
-    A line that carries no share series takes no clamp, so no value of it is lost.
+    A rating that is below zero at every snapshot clamps to a peak of zero, so the line
+    carries no share series at all and every value of the series is lost.
     """
-    if series_property is None or not window.is_below_zero(series_property):
+    dated_property = series_property or window.rating_property
+    if not window.is_below_zero(dated_property):
         return
     _record_against_line(
-        translated, reporter, line, _BELOW_ZERO_RATING, _BELOW_ZERO_RATING_NOTE, series_property
+        translated,
+        reporter,
+        line,
+        _BELOW_ZERO_RATING,
+        _BELOW_ZERO_RATING_NOTE,
+        dated_property,
+        _flow_unit(dated_property),
     )
 
 
@@ -994,6 +1077,27 @@ def _report_sampled_rating(
         _SAMPLED_RATING,
         _SAMPLED_RATING_NOTE,
         window.rating_property,
+        _flow_unit(window.rating_property),
+    )
+
+
+def _report_banded_rating(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+) -> None:
+    """Say so where a dated rating states several bands, so its series cannot say which governs."""
+    if window.rating_peak is None or window.rating_property not in line.banded:
+        return
+    _record_against_line(
+        translated,
+        reporter,
+        line,
+        _BANDED_RATING,
+        _BANDED_RATING_NOTE,
+        window.rating_property,
+        _flow_unit(window.rating_property),
     )
 
 
@@ -1013,6 +1117,7 @@ def _report_dated_limit(
         _DATED_LIMIT,
         _DATED_LIMIT_NOTE,
         PlexosProperty.ENFORCE_LIMITS,
+        None,
     )
 
 
@@ -1032,6 +1137,7 @@ def _report_lost_rating_series(
         _LOST_RATING_SERIES,
         _LOST_RATING_SERIES_NOTE,
         window.rating_property,
+        _flow_unit(window.rating_property),
     )
 
 
@@ -1042,13 +1148,19 @@ def _record_against_line(
     group: SkipGroup,
     note: str,
     plexos_property: str,
+    unit: str | None,
 ) -> None:
     """Record one value of the line that this hop cannot carry, and warn for its group."""
-    translated.unenforced_limits.append(_UnenforcedLimit(group, line.name))
+    translated.warned_lines.append(_WarnedLine(group, line.name))
     reporter.record_dropped(
-        SourceValue(PlexosClass.LINE, line.name, plexos_property, None, UNIT_MVA),
+        SourceValue(PlexosClass.LINE, line.name, plexos_property, None, unit),
         note,
     )
+
+
+def _flow_unit(plexos_property: str) -> str:
+    """PLEXOS states Max Rating in MVA and Max Flow in MW."""
+    return UNIT_MVA if plexos_property == PlexosProperty.MAX_RATING else UNIT_MW
 
 
 def _report_circuit_losses(
@@ -1058,8 +1170,8 @@ def _report_circuit_losses(
     window: _WindowValues,
 ) -> None:
     """Report each value of a line that steps voltage that the TransformerCircuit drops."""
-    _report_branch_limit(translated, reporter, line, _CIRCUIT_LIMIT_NOTE)
-    _report_partial_outage(translated, reporter, line, window.units_out)
+    _report_branch_limit(translated, reporter, line, _CIRCUIT_LIMIT_NOTE, window)
+    _report_partial_outage(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_rating_series(translated, reporter, line, window)
 
@@ -1071,24 +1183,50 @@ def _report_link_losses(
     window: _WindowValues,
 ) -> None:
     """Report each value of a transport line that the HVDC line drops."""
-    _report_branch_limit(translated, reporter, line, _LINK_LIMIT_NOTE)
-    _report_partial_outage(translated, reporter, line, window.units_out)
+    _report_branch_limit(translated, reporter, line, _LINK_LIMIT_NOTE, window)
+    _report_partial_outage(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
-    _report_lost_rating_series(translated, reporter, line, window)
+    _report_lost_flow_bound(translated, reporter, line, window)
+
+
+def _report_lost_flow_bound(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+) -> None:
+    """Say so where the flow limit of a transport line is dated and only its peak lands."""
+    bound = _choose_flow_bound(line, window)
+    if bound is None or not bound.is_dated:
+        return
+    _record_against_line(
+        translated,
+        reporter,
+        line,
+        _LOST_RATING_SERIES,
+        _LOST_RATING_SERIES_NOTE,
+        bound.plexos_property,
+        UNIT_MW,
+    )
 
 
 def _report_partial_outage(
     translated: TranslatedTransmission,
     reporter: SiennaComponentReporter,
     line: StagedLine,
-    span: ValueSpan | None,
+    window: _WindowValues,
 ) -> None:
-    """Say so where an outage inside the window reaches no Sienna field."""
-    if span is None or not _is_out_for_part_of_window(line, span):
+    """Say so where a service change inside the window reaches no Sienna field."""
+    if window.is_availability_steady or not _is_out_for_part_of_window(line, window):
         return
-    translated.unenforced_limits.append(_UnenforcedLimit(_PARTIAL_OUTAGE, line.name))
+    translated.warned_lines.append(_WarnedLine(_PARTIAL_OUTAGE, line.name))
     reporter.record_dropped(
-        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, span.highest),
+        SourceValue(
+            PlexosClass.LINE,
+            line.name,
+            PlexosProperty.UNITS_OUT,
+            _build_span(window.units_out, line.properties.get(PlexosProperty.UNITS_OUT)).highest,
+        ),
         _PARTIAL_OUTAGE_NOTE,
     )
 
@@ -1191,33 +1329,90 @@ def _marginal_cost(line: StagedLine) -> Decision:
     return Decision.derived(charge, [source], _WHEELING_DERIVATION)
 
 
-def _ratings(line: StagedLine) -> Decision:
+class _FlowBound(NamedTuple):
+    """The forward bound of a transport line, and the PLEXOS value it was read from."""
+
+    megawatts: float
+    plexos_property: str
+    peak: float | None
+
+    @property
+    def is_dated(self) -> bool:
+        """Whether the window holds a series of this bound, which no Sienna field carries."""
+        return self.peak is not None
+
+
+def _ratings(line: StagedLine, window: _WindowValues) -> Decision:
     """The rating and the operational flow limit of a transport line, in megawatts."""
-    max_flow = line.properties.get(PlexosProperty.MAX_FLOW) or 0.0
-    min_flow = line.properties.get(PlexosProperty.MIN_FLOW, 0.0)
-    if not max_flow:
-        return _ratings_from_thermal_limit(line, min_flow)
-    reverse_max = -min_flow if min_flow < 0.0 else 0.0
-    sources = [
-        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.MAX_FLOW, max_flow, UNIT_MW),
-        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW),
-    ]
-    return Decision.derived(_build_ratings(max_flow, reverse_max), sources, _LIMITS_DERIVATION)
-
-
-def _ratings_from_thermal_limit(line: StagedLine, min_flow: float) -> Decision:
-    """A line stating no Max Flow is bounded by its Max Rating, which holds either way."""
-    max_rating = line.properties.get(PlexosProperty.MAX_RATING) or 0.0
-    if not max_rating:
-        note = _unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
-        return Decision.default(_build_ratings(0.0, 0.0), _build_unrated_note(line, note))
-    reverse_max = -min_flow if min_flow < 0.0 else max_rating
-    source = SourceValue(
-        PlexosClass.LINE, line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW
-    )
+    bound = _choose_flow_bound(line, window)
+    if bound is None:
+        return _unrated_ratings(line)
     return Decision.derived(
-        _build_ratings(max_rating, reverse_max), [source], _THERMAL_LIMITS_DERIVATION
+        _build_ratings(bound.megawatts, _reverse_bound(line, bound)),
+        _build_bound_sources(line, bound),
+        _LIMITS_DERIVATION,
     )
+
+
+def _choose_flow_bound(line: StagedLine, window: _WindowValues) -> _FlowBound | None:
+    """The flow limit of the line, or None where it states neither of the two.
+
+    Max Flow is the flow limit PLEXOS states for a line that moves power between its limits,
+    so it answers first. A line that states none takes the thermal Max Rating instead. A
+    stated zero is a stated limit, and never read as a limit the model left out.
+    """
+    for plexos_property in (PlexosProperty.MAX_FLOW, PlexosProperty.MAX_RATING):
+        bound = _find_flow_bound(line, window, plexos_property)
+        if bound is not None:
+            return bound
+    return None
+
+
+def _find_flow_bound(
+    line: StagedLine, window: _WindowValues, plexos_property: str
+) -> _FlowBound | None:
+    """One flow limit of the line, at its dated peak where the window dates it."""
+    peak = window.find_peak(plexos_property)
+    if peak is not None:
+        return _FlowBound(peak, plexos_property, peak)
+    stated = line.properties.get(plexos_property)
+    if stated is None:
+        return None
+    return _FlowBound(stated, plexos_property, None)
+
+
+def _reverse_bound(line: StagedLine, bound: _FlowBound) -> float:
+    """What the line carries against its forward direction.
+
+    A negative Min Flow states the reverse bound. A line that states zero impedance was an
+    electrical line, whose rating holds either way, so it keeps that symmetry.
+    """
+    min_flow = line.properties.get(PlexosProperty.MIN_FLOW)
+    if min_flow is not None and min_flow < 0.0:
+        return -min_flow
+    if min_flow is None and line.is_zero_impedance:
+        return bound.megawatts
+    return 0.0
+
+
+def _build_bound_sources(line: StagedLine, bound: _FlowBound) -> list[SourceValue]:
+    """The flow limit the line states, beside the Min Flow that bounds its reverse."""
+    sources = [
+        SourceValue(PlexosClass.LINE, line.name, bound.plexos_property, bound.megawatts, UNIT_MW)
+    ]
+    min_flow = line.properties.get(PlexosProperty.MIN_FLOW)
+    if min_flow is not None:
+        sources.append(
+            SourceValue(PlexosClass.LINE, line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW)
+        )
+    return sources
+
+
+def _unrated_ratings(line: StagedLine) -> Decision:
+    """A line that states no flow limit at all moves no power."""
+    min_flow = line.properties.get(PlexosProperty.MIN_FLOW, 0.0)
+    note = _unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
+    return Decision.default(_build_ratings(0.0, 0.0), _build_unrated_note(line, note))
 
 
 def _build_unrated_note(line: StagedLine, stated_nothing_note: str) -> str:

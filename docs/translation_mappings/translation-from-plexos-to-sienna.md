@@ -284,7 +284,7 @@ connects nothing, so the translator leaves it out and records it.
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | `Units` less the lowest `Units Out` of the window, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
+| `available` | | The highest `Units` of the window less the lowest `Units Out` of it, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
 
 The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
@@ -350,7 +350,7 @@ tolerance.
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | `Units` less the lowest `Units Out` of the window, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
+| `available` | | The highest `Units` of the window less the lowest `Units Out` of it, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
@@ -374,8 +374,8 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `operational_flow_limit.from_to_max` | MW | `Max Flow` | `derived` |
-| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `0.0` | `derived` |
+| `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
+| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `from_to_max` for a line of zero impedance, else `0.0` | `derived` |
 | `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
@@ -387,10 +387,16 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 A line that flows in two directions has a negative `Min Flow`, so its lower limit is
 negative. A line that flows one way has a lower limit of zero.
 
-A line that names no `Max Flow` is bounded by the `Max Rating` it does name. `Max Rating` is
-a thermal limit, so it holds in both directions, and `from_to_max` and `to_from_max` both
-take it. A stated negative `Min Flow` still sets `to_from_max`. A line that names neither
-`Max Flow` nor `Max Rating` moves no power.
+`Max Flow` is the limit of a line that moves power between its limits, so it answers first.
+A line that names no `Max Flow` is bounded by the `Max Rating` it does name. A stated zero is
+a limit the model states, and never a limit it left out, so a line of `Max Flow` 0 moves no
+power whatever its `Max Rating` says. A line that names neither moves no power either. Where
+the window dates the limit, the peak of the window applies, and `decisions.md` records that
+the shape of the limit did not travel.
+
+A line that states zero impedance was an electrical line, whose rating holds in both
+directions, so it keeps that symmetry where it names no `Min Flow`. Every other transport
+line moves power one way unless a negative `Min Flow` opens the other.
 
 ### A line that states zero impedance
 
@@ -401,7 +407,22 @@ each stated zero as `NOT_MAPPED` against the HVDC line, and one warning counts t
 that moved.
 
 A line that names one impedance above zero stays a `Line`, whatever its other impedance
-says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0.
+says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0. A line
+whose impedance the model dates reads the highest value of the window, so a tie that steps
+from 0 to 0.02 is a `Line` for the whole window.
+
+### A dated rating of several bands
+
+The tightest band governs a banded rating, and a staged series names no band, so the series
+cannot say which band it carries. Such a line keeps its tightest band for the whole window,
+and `decisions.md` records that the shape of the rating did not travel.
+
+### How Enforce Limits is read
+
+A data file states the value of a property for each snapshot, and the XML then holds a
+placeholder alone. So the value in force when the window opens comes from the staged series
+wherever the window holds one, and from the XML otherwise. An `Enforce Limits` that changes
+inside the window keeps the value it opens on, which `decisions.md` records.
 
 ### A line value in a data file that did not stage
 

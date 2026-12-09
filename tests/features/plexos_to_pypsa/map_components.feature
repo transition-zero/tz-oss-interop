@@ -473,6 +473,32 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the log contains "state zero for every impedance they name"
     And the file "decisions.md" contains "so it moves power on its rating alone"
 
+  Scenario: a zero-impedance tie bounded by Max Flow still moves power both ways
+    # As an electrical Line it carried a symmetric rating, and it states no Min Flow to
+    # bound its reverse direction, so the transport branch keeps that symmetry.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Coupler" from "North" to "South" resistance 0 reactance 0 max rating 0
+    And the model contains property "Max Flow" of 400 on line "Coupler"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_nom" is 400
+    And the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_min_pu" is -1
+
+  Scenario: a transport line that states a Max Flow of zero moves nothing
+    # A stated zero is a limit the model states, and never a limit it left out.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 0 min flow 0
+    And the model contains property "Max Rating" of 550 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 0
+
   Scenario: a Line that states one impedance above zero stays an electrical Line
     Given a Plexos model
     And the model contains region "Grid"

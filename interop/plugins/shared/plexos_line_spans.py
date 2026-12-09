@@ -21,13 +21,15 @@ from interop.plugins.shared.plexos_constants import PlexosClass
 
 _LOWEST = "lowest"
 _HIGHEST = "highest"
+_OPENING = "opening"
 
 
 class ValueSpan(NamedTuple):
-    """The lowest and the highest value one line reaches inside the window."""
+    """The value one line opens the window on, and the lowest and highest it reaches inside it."""
 
     lowest: float
     highest: float
+    opening: float
 
     @property
     def is_steady(self) -> bool:
@@ -40,21 +42,25 @@ def build_line_spans(state: State, plexos_property: str) -> dict[str, ValueSpan]
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
         return {}
+    value = pl.col(StagedTimeSeriesCol.VALUE)
     spans = (
-        staged.group_by(StagedTimeSeriesCol.COMPONENT)
+        staged.sort(StagedTimeSeriesCol.SNAPSHOT)
+        .group_by(StagedTimeSeriesCol.COMPONENT)
         .agg(
-            pl.col(StagedTimeSeriesCol.VALUE).min().alias(_LOWEST),
-            pl.col(StagedTimeSeriesCol.VALUE).max().alias(_HIGHEST),
+            value.min().alias(_LOWEST),
+            value.max().alias(_HIGHEST),
+            value.drop_nulls().first().alias(_OPENING),
         )
         .collect()
     )
     return {
-        name: ValueSpan(float(lowest), float(highest))
-        for name, lowest, highest in zip(
+        name: ValueSpan(float(lowest), float(highest), float(opening))
+        for name, lowest, highest, opening in zip(
             spans[StagedTimeSeriesCol.COMPONENT].to_list(),
             spans[_LOWEST].to_list(),
             spans[_HIGHEST].to_list(),
+            spans[_OPENING].to_list(),
             strict=True,
         )
-        if lowest is not None and highest is not None
+        if lowest is not None and highest is not None and opening is not None
     }

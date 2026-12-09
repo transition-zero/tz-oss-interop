@@ -417,6 +417,12 @@ class ResourceBuilder(PlexosTables):
         self._add_line_topology(name, endpoints)
         self._add_line_property(name, MIN_FLOW_PROPERTY, min_flow)
 
+    def add_banded_line_property(self, name: str, property_name: str, bands: list[float]) -> None:
+        """Any Line property that carries several banded values, named as PLEXOS spells it."""
+        self._check_not_saved(f"banded property {property_name!r} on line {name!r}")
+        for band, value in enumerate(bands, start=1):
+            self._add_line_property(name, property_name, value, band=band)
+
     def add_line_property(self, name: str, property_name: str, value: float) -> None:
         """Any other Line property, named as PLEXOS spells it."""
         self._check_not_saved(f"property {property_name!r} on line {name!r}")

@@ -683,3 +683,96 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I stage "inputs/model.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
     Then the property dump "outputs/properties.json" has "GasPlant" "Max Response" = 40
     And the property dump "outputs/properties.json" has "Farm" "Max Response" = 15
+
+  Scenario: a zero-impedance tie whose rating rises carries the peak, not the opening value
+    A tie that states zero impedance moves power on its rating alone, and the rating it
+    states when the window opens is not the rating it holds for the window.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Coupler" from "North" to "South" resistance 0 reactance 0 max rating 0
+    And line "Coupler" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_nom" is 550
+    And the log contains "state a dated rating and reach no Sienna Line"
+
+  Scenario: a tie that steps impedance above zero stays an electrical line
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Tie" from "North" to "South" resistance 0 reactance 0 max rating 500
+    And line "Tie" states "Reactance" of 0.02 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "Tie" attribute "s_nom" is 500
+    And the PyPSA network "outputs/network.nc" has no links
+
+  Scenario: a rating that stays below zero is recorded although the line carries no series
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating -50
+    And line "North_South" states "Max Rating" of -20 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
+    And the log contains "state a dated rating below zero"
+
+  Scenario: a line that a dated Units retires inside the window is recorded
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 500
+    And the model contains property "Units" of 1 on line "North_South"
+    And line "North_South" states "Units" of 0 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is active
+    And the log contains "leave service for part of the snapshot window"
+
+  Scenario: an Enforce Limits that a data file states beats the placeholder in the XML
+    A data file holds the value of the property for each snapshot, and the XML then holds a
+    placeholder alone, so the staged series answers whether PLEXOS enforces the limit.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 550
+    And the model contains data file "NeverEnforced" at "profiles/enforce.csv" with hourly values "0, 0"
+    And line "North_South" has property "Enforce Limits" of 2 from data file "NeverEnforced"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 550
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1000000
+
+  Scenario: a dated rating of several bands keeps the tightest band and says so
+    The tightest band governs a banded rating, and a staged series names no band, so the
+    series cannot say which band it carries.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And line "North_South" has property "Max Rating" bands "100, 80"
+    And line "North_South" states "Max Rating" of 150 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the log contains "carry a dated rating of several bands"

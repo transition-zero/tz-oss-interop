@@ -86,6 +86,27 @@ def _has_membership_columns(memberships: pl.LazyFrame) -> bool:
     return PlexosMembershipCol.PARENT_CLASS in memberships.collect_schema().names()
 
 
+def list_banded_properties(
+    properties: pl.LazyFrame, plexos_class: PlexosClass
+) -> dict[str, frozenset[str]]:
+    """The properties of each object that state more than one band.
+
+    ``collapse_properties_by_object`` reduces the bands of such a property to one number, so
+    a caller that needs to know a band was there asks here.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    for row in read_property_rows(properties, plexos_class).iter_rows(named=True):
+        if row[PlexosPropertyCol.VALUE] is None:
+            continue
+        by_property = counts.setdefault(row[PlexosPropertyCol.CHILD_OBJECT], {})
+        name = row[PlexosPropertyCol.PROPERTY]
+        by_property[name] = by_property.get(name, 0) + 1
+    return {
+        name: frozenset(property_name for property_name, count in by_property.items() if count > 1)
+        for name, by_property in counts.items()
+    }
+
+
 def collapse_properties_by_object(
     properties: pl.LazyFrame,
     plexos_class: PlexosClass,

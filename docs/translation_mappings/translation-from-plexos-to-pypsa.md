@@ -186,7 +186,8 @@ A line that operates in two directions has a negative `Min Flow`. Such a line ge
 
 A line that names no `Max Flow` takes the `Max Rating` it does name as its `p_nom`. A
 `Max Rating` is a thermal limit, so it holds in both directions and such a line gets
-`p_min_pu = -1`. A line that names neither moves no power.
+`p_min_pu = -1`. A stated zero is a limit the model states, so a line of `Max Flow` 0 moves
+no power whatever its `Max Rating` says. A line that names neither moves no power either.
 
 ### A line that states zero impedance
 
@@ -199,7 +200,8 @@ one warning counts the lines that moved.
 A line that names one impedance above zero stays a `Line`, whatever its other impedance
 says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0. A
 reactance of a millionth of an ohm is above zero, so a near-zero coupler stays a `Line`
-too.
+too. A line whose impedance the model dates reads the highest value of the window, so a tie
+that steps from 0 to 0.02 is a `Line` for the whole window.
 
 `Wheeling Charge` becomes the `marginal_cost` of the link. Thus one MWh of flow across the
 link costs the value that PLEXOS gives. A line that has impedance becomes a PyPSA `Line`. A

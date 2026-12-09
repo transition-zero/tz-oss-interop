@@ -89,8 +89,9 @@ The conversion becomes:
 
 - `per_unit`: the Sienna value is the PLEXOS value times `100 / impedance_base_mva`, which
   is the identity on the default base. 100 is the Sienna system base.
-- `ohm`: the Sienna value is the PLEXOS value times `impedance_base_mva / voltage²`, which
-  is what the code does today.
+- `ohm`: the Sienna value is the PLEXOS value times `100 / voltage²`, which is what the code
+  does today. The base impedance of a line is its voltage squared over the Sienna system
+  base, so the stated `impedance_base_mva` does not enter an ohm conversion.
 
 ### Availability comes from Units and Units Out
 
