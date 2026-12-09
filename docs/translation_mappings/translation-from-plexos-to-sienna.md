@@ -312,8 +312,13 @@ rating as its limit, and `decisions.md` names each one with its `Enforce Limits`
 
 A rating that the model dates takes the peak of the window even where that peak is 0.0, so a
 data file of zeros holds the line at no rating rather than at the value the XML states. A
-dated rating below 0.0 is no rating a line can hold, so the share of it takes 0.0 at that
-snapshot and `decisions.md` names the line.
+rating below 0.0 is no rating a line can hold, so the peak takes 0.0 and the share of it
+takes 0.0 at that snapshot, and `decisions.md` names the line.
+
+`Enforce Limits` that the model dates keeps the value the window opens on, because
+SiennaSchemas holds no series against a rating, and `decisions.md` names the line. A branch
+that is no Sienna `Line` carries no rating series either, so a dated rating on one keeps the
+peak for the whole window and `decisions.md` names it.
 
 `Units Out` takes a line out of service. A line that it takes out for the whole window is
 unavailable. A line that it takes out for part of the window stays available, because a

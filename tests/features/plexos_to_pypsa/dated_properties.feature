@@ -150,19 +150,22 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" line "North_South" is active
     And the log contains "leave service for part of the snapshot window"
 
-  Scenario: a line out of service for the whole window arrives inactive
+  Scenario: a line out of service through the whole window arrives inactive
+    The outage changes inside the window, so the span decides, and the line is out at every
+    snapshot of it.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
     And the model contains node "South" in region "Grid" with voltage 230
     And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
-    And the model contains property "Units Out" of 0 on line "North_South"
-    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And line "North_South" states "Units Out" of 2 from "2026-01-02"
     And the model contains model "Plan"
-    And the model contains horizon "H1" on model "Plan" starting "2026-01-02" spanning 2 days at 1 periods per day
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+    And the log does not contain "leave service for part of the snapshot window"
 
   Scenario: a rating below zero carries no flow rather than an upside-down limit
     PyPSA reads s_max_pu as a multiple of the rating, so a negative share would give the
@@ -183,6 +186,58 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 100
     And the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.0 1.0
     And the log contains "state a dated rating below zero"
+
+  Scenario: a rating that stays below zero gives the line no rating at all
+    A rating below zero is no rating a line can hold, so the peak of the window takes zero
+    rather than the value closest to it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0.5 on line "North_South"
+    And the model contains property "Reactance" of 4 on line "North_South"
+    And the model contains per-object data file "Ratings" at "profiles/ratings.csv" with values "North_South: -50, -20"
+    And line "North_South" has property "Max Rating" of 100 from data file "Ratings"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
+    And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+
+  Scenario: a limit that the model dates keeps the value the window opens on
+    SiennaSchemas holds no series against a rating, so only the first value of Enforce
+    Limits lands, and the line is named.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And line "North_South" states "Enforce Limits" of 2 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1000000
+    And the log contains "change Enforce Limits inside the snapshot window"
+
+  Scenario: a line that steps voltage keeps the peak of a dated rating, and says so
+    Only a Sienna Line carries a rating series, so a transformer keeps one rating and the
+    time shape it loses is recorded.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "High" in region "Grid" with voltage 230
+    And the model contains node "Low" in region "Grid" with voltage 110
+    And the model contains electrical line "High_Low" from "High" to "Low" resistance 0.5 reactance 4 max rating 0
+    And line "High_Low" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" transformer "High_Low" attribute "s_nom" is 550
+    And the log contains "state a dated rating and reach no Sienna Line"
 
   Scenario: a rating file of zeros holds the line at zero and not at its placeholder
     The value in the XML is a placeholder that the data file replaces, so a file of zeros

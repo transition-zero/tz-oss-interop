@@ -20,7 +20,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar
 
-from pydantic import BaseModel, Discriminator, Field, Tag
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag
 
 from interop.core.user_mappings import UserMappings
 from interop.plugins.shared.pypsa_constants import PyPSACarrier
@@ -163,7 +163,12 @@ class PlexosNetworkConvention(BaseModel):
     A PLEXOS model holds one Transmission object for each study and only the chosen Model
     says which one applies, so the translator reads the MVA Base attribute nowhere and the
     user states the base here.
+
+    A key the model does not know is refused, because every field states a default and a
+    key the reader drops would leave the default in place without a word.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     impedance_unit: PlexosImpedanceUnit = DEFAULT_IMPEDANCE_UNIT
     impedance_base_mva: float = Field(default=DEFAULT_IMPEDANCE_BASE_MVA, gt=0.0)
