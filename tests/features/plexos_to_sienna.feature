@@ -120,6 +120,33 @@ Feature: PLEXOS to Sienna, in one hop
     And the component ids in the written Sienna system are unique
     And the file "decisions.md" contains "the stated Voltage of each endpoint Node"
 
+  Scenario: each field of a line sidecar record names the PLEXOS value behind it
+    SiennaSchemas holds no length, no circuit count and no flag that lifts a limit off a
+    line, so each one travels in the sidecar. The report names the PLEXOS value behind each
+    of them, so a reader can trace an s_max_pu of a million back to the Enforce Limits of
+    Never that asked for it.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North" with voltage 220
+    And the model contains node "South_Node" in region "North" with voltage 220
+    And the model contains line "NS" from "North_Node" to "South_Node" with no flow limits
+    And the model states line "NS" property "Resistance" as 4.84
+    And the model states line "NS" property "Max Rating" as 200
+    And the model states line "NS" property "Length" as 120
+    And the model states line "NS" property "Circuits" as 2
+    And the model states line "NS" property "Enforce Limits" as 0
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "decisions.md" contains "extensions.s_max_pu"
+    And the file "decisions.md" contains "an Enforce Limits of Never, which lifts the rating off the line as a multiple of it"
+    And the file "decisions.md" contains "extensions.length"
+    And the file "decisions.md" contains "the line Length"
+    And the file "decisions.md" contains "extensions.num_parallel"
+    And the file "decisions.md" contains "the line Circuits"
+
   Scenario: a line between two Nodes of one voltage stays a Line
     Given a Plexos model
     And the model contains region "North"

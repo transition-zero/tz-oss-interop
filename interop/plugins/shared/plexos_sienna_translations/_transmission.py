@@ -36,6 +36,7 @@ from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import (
     UNIT_DOLLARS_PER_MWH,
+    UNIT_KM,
     UNIT_KV,
     UNIT_MVA,
     UNIT_MW,
@@ -241,6 +242,27 @@ _WHEELING_DERIVATION = "the line Wheeling Charge"
 _WHEELING_NOTE = "a Sienna branch prices no flow, so the wheeling charge is dropped"
 _FREE_TO_MOVE_NOTE = "Line carries no Wheeling Charge, so its flow is free to move"
 
+_NOT_EXTENDABLE = False
+_SIDECAR_CARRIER_COLUMN = MappedColumns(("extensions.carrier",))
+_SIDECAR_LENGTH_COLUMN = MappedColumns(("extensions.length",), UNIT_KM)
+_SIDECAR_CIRCUITS_COLUMN = MappedColumns(("extensions.num_parallel",))
+_SIDECAR_LINE_EXTENDABLE_COLUMN = MappedColumns(("extensions.s_nom_extendable",))
+_SIDECAR_LIMIT_MULTIPLE_COLUMN = MappedColumns(("extensions.s_max_pu",))
+_SIDECAR_RATING_SERIES_COLUMN = MappedColumns(("extensions.rating_series",))
+_SIDECAR_LINK_EXTENDABLE_COLUMN = MappedColumns(("extensions.p_nom_extendable",))
+_SIDECAR_CARRIER_NOTE = "PLEXOS does not mark a line AC or DC; the sidecar carries AC"
+_SIDECAR_LENGTH_DERIVATION = "the line Length"
+_SIDECAR_LENGTH_NOTE = "Line carries no Length; the sidecar length defaults to 0.0"
+_SIDECAR_CIRCUITS_DERIVATION = "the line Circuits"
+_SIDECAR_CIRCUITS_NOTE = "Line carries no Circuits; the sidecar holds one circuit"
+_SIDECAR_EXTENDABLE_NOTE = "v1 is dispatch-only; the sidecar holds no build decision"
+_LIMIT_MULTIPLE_DERIVATION = (
+    "an Enforce Limits of Never, which lifts the rating off the line as a multiple of it"
+)
+_RATING_SERIES_DERIVATION = (
+    "{property}, which the window dates, so the share of the peak rides in a parquet"
+)
+
 _TAP_NOTE = "PLEXOS states no tap position; the transformer holds its nominal ratio"
 _CIRCUIT_NOTE = "the TransformerCircuit that holds the electrical data of this transformer"
 _BASE_VOLTAGES_DERIVATION = "the stated Voltage of each endpoint Node"
@@ -251,7 +273,11 @@ _BUSLESS_NOTE = "an endpoint Node was not translated to a bus"
 
 @dataclass(frozen=True)
 class _LineMapping:
-    """One Sienna Line: each destination value, where it came from, and what it fills."""
+    """One Sienna Line: each destination value, where it came from, and what it fills.
+
+    The last six fields fill the sidecar record of the line, because SiennaSchemas holds
+    no field for any of them.
+    """
 
     name: str
     available: Decision = maps_to(SiennaLineCol.AVAILABLE)
@@ -267,11 +293,21 @@ class _LineMapping:
     angle_limits: Decision = maps_to(SiennaLineCol.ANGLE_LIMITS)
     power_units: Decision = maps_to(SiennaLineCol.POWER_UNITS)
     base_power: Decision = maps_to(SiennaLineCol.BASE_POWER, unit=UNIT_MVA)
+    carrier: Decision = declares(_SIDECAR_CARRIER_COLUMN)
+    length: Decision = declares(_SIDECAR_LENGTH_COLUMN)
+    num_parallel: Decision = declares(_SIDECAR_CIRCUITS_COLUMN)
+    s_nom_extendable: Decision = declares(_SIDECAR_LINE_EXTENDABLE_COLUMN)
+    s_max_pu: Decision = declares(_SIDECAR_LIMIT_MULTIPLE_COLUMN)
+    rating_series: Decision = declares(_SIDECAR_RATING_SERIES_COLUMN)
 
 
 @dataclass(frozen=True)
 class _LinkMapping:
-    """One Sienna TwoTerminalGenericHVDCLine: each destination value and where it came from."""
+    """One Sienna TwoTerminalGenericHVDCLine: each destination value and where it came from.
+
+    ``marginal_cost``, ``carrier`` and ``p_nom_extendable`` fill the sidecar record of the
+    branch, because SiennaSchemas holds no field for any of them.
+    """
 
     name: str
     available: Decision = maps_to(SiennaLinkCol.AVAILABLE)
@@ -285,14 +321,24 @@ class _LinkMapping:
     loss: Decision = maps_to(SiennaLinkCol.LOSS)
     power_units: Decision = maps_to(SiennaLinkCol.POWER_UNITS)
     base_power: Decision = maps_to(SiennaLinkCol.BASE_POWER, unit=UNIT_MVA)
+    carrier: Decision = declares(_SIDECAR_CARRIER_COLUMN)
+    p_nom_extendable: Decision = declares(_SIDECAR_LINK_EXTENDABLE_COLUMN)
 
 
 @dataclass(frozen=True)
 class _TransformerMapping:
-    """One Sienna TwoWindingTransformer, which holds its name and the circuit it names."""
+    """One Sienna TwoWindingTransformer: the circuit it names, and what the sidecar holds.
+
+    The last four fields fill the sidecar record of the transformer, because SiennaSchemas
+    holds no field for any of them.
+    """
 
     name: str
     circuit: Decision = maps_to(SiennaTwoWindingTransformerCol.CIRCUIT)
+    carrier: Decision = declares(_SIDECAR_CARRIER_COLUMN)
+    length: Decision = declares(_SIDECAR_LENGTH_COLUMN)
+    num_parallel: Decision = declares(_SIDECAR_CIRCUITS_COLUMN)
+    s_nom_extendable: Decision = declares(_SIDECAR_LINE_EXTENDABLE_COLUMN)
 
 
 @dataclass(frozen=True)
@@ -515,6 +561,21 @@ class _WindowValues(NamedTuple):
         """Whether Enforce Limits changes inside the window, which no Sienna field holds."""
         return self.limit is not None and not self.limit.is_steady
 
+    def choose_series_property(self, line: StagedLine) -> str | None:
+        """The rating property whose series the line carries, or None where it carries none.
+
+        A line whose limit PLEXOS never enforces carries no series, because a series would put
+        the limit back. A banded rating carries none either, because the staged series names no
+        band and the tightest band governs.
+        """
+        if self.rating_peak is None or self.rating_peak <= NO_FLOW:
+            return None
+        if _choose_limit_multiple(line, self.limit) is not None or self.is_sampled:
+            return None
+        if self.rating_property in line.banded:
+            return None
+        return self.rating_property
+
 
 class _WarnedLine(NamedTuple):
     """One branch and the group of the warning that speaks for it."""
@@ -658,7 +719,7 @@ def _add_line(
     reporter.record_id(line.name, SiennaLineCol.ID, row[SiennaLineCol.ID])
     translated.lines.append(row)
     _record_dropped(reporter, line, _DROPPED_LINE_PROPERTIES)
-    _report_line_losses(translated, reporter, line, window, row[SiennaLineCol.RATING])
+    _report_line_losses(translated, reporter, line, window, mapping)
 
 
 def _report_line_losses(
@@ -666,12 +727,12 @@ def _report_line_losses(
     reporter: SiennaComponentReporter,
     line: StagedLine,
     window: _WindowValues,
-    rating: float,
+    mapping: _LineMapping,
 ) -> None:
     """Add the sidecar record of one line, and report each value the Line cannot carry."""
-    series_property = _add_line_extension(translated, line, window)
-    _report_rating_below_zero(translated, reporter, line, window, series_property)
-    _report_zero_rating_limit(translated, reporter, line, rating, window)
+    _add_line_extension(translated, line, window, mapping)
+    _report_rating_below_zero(translated, reporter, line, window)
+    _report_zero_rating_limit(translated, reporter, line, mapping.rating.value, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_sampled_rating(translated, reporter, line, window)
@@ -679,28 +740,28 @@ def _report_line_losses(
 
 
 def _add_line_extension(
-    translated: TranslatedTransmission, line: StagedLine, window: _WindowValues
-) -> str | None:
-    """Add the sidecar record of one line, and give back the series that the line carries."""
-    series_property = _choose_series_property(line, window)
+    translated: TranslatedTransmission,
+    line: StagedLine,
+    window: _WindowValues,
+    mapping: _LineMapping,
+) -> None:
+    """Add the sidecar record of one line, and name the rating series that the line carries."""
+    series_property = window.choose_series_property(line)
     if series_property is not None:
         translated.series_property_by_line[line.name] = series_property
-    translated.line_extensions.append(_build_line_extension(line, window, series_property))
-    return series_property
+    translated.line_extensions.append(_build_line_extension(mapping))
 
 
-def _build_line_extension(
-    line: StagedLine, window: _WindowValues, series_property: str | None
-) -> LineExtension:
+def _build_line_extension(mapping: _LineMapping) -> LineExtension:
     """The sidecar record of one line, which holds each field no Sienna field holds."""
     return LineExtension(
-        name=line.name,
-        carrier=PyPSACarrier.AC,
-        length=_build_stated_value(line, PlexosProperty.LENGTH, ZERO_LENGTH),
-        num_parallel=_build_stated_value(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
-        s_nom_extendable=False,
-        s_max_pu=_choose_limit_multiple(line, window.limit),
-        rating_series=_choose_rating_series(series_property),
+        name=mapping.name,
+        carrier=mapping.carrier.value,
+        length=mapping.length.value,
+        num_parallel=mapping.num_parallel.value,
+        s_nom_extendable=mapping.s_nom_extendable.value,
+        s_max_pu=mapping.s_max_pu.value,
+        rating_series=mapping.rating_series.value,
     )
 
 
@@ -721,29 +782,6 @@ def _find_enforcement(line: StagedLine, limit: ValueSpan | None) -> float | None
     if limit is not None:
         return limit.opening
     return line.properties.get(PlexosProperty.ENFORCE_LIMITS)
-
-
-def _choose_series_property(line: StagedLine, window: _WindowValues) -> str | None:
-    """The rating property whose series the line carries, or None where it carries none.
-
-    A line whose limit PLEXOS never enforces carries no series, because a series would put
-    the limit back. A banded rating carries none either, because the staged series names no
-    band and the tightest band governs.
-    """
-    if window.rating_peak is None or window.rating_peak <= NO_FLOW:
-        return None
-    if _choose_limit_multiple(line, window.limit) is not None or window.is_sampled:
-        return None
-    if window.rating_property in line.banded:
-        return None
-    return window.rating_property
-
-
-def _choose_rating_series(series_property: str | None) -> str | None:
-    """The parquet that holds the varying rating, where the line carries a series."""
-    if series_property is None:
-        return None
-    return companion_filename(ExtensionKind.LINE)
 
 
 def _report_zero_rating_limit(
@@ -809,17 +847,22 @@ def _add_transformer(
 ) -> None:
     """Add the circuit that holds the electrical data, and the transformer that names it."""
     circuit_id = _add_circuit(translated, line, inputs, reporters.circuit, first_id)
-    _add_two_winding_transformer(translated, line, circuit_id, reporters.transformer, first_id)
+    mapping = _add_two_winding_transformer(
+        translated, line, circuit_id, reporters.transformer, first_id
+    )
     _record_dropped(reporters.circuit, line, _DROPPED_LINE_PROPERTIES)
     _report_circuit_losses(translated, reporters.circuit, line, inputs.build_window(line))
-    translated.transformer_extensions.append(
-        TransformerExtension(
-            name=line.name,
-            carrier=PyPSACarrier.AC,
-            length=_build_stated_value(line, PlexosProperty.LENGTH, ZERO_LENGTH),
-            num_parallel=_build_stated_value(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
-            s_nom_extendable=False,
-        )
+    translated.transformer_extensions.append(_build_transformer_extension(mapping))
+
+
+def _build_transformer_extension(mapping: _TransformerMapping) -> TransformerExtension:
+    """The sidecar record of one transformer, which holds each field no Sienna field holds."""
+    return TransformerExtension(
+        name=mapping.name,
+        carrier=mapping.carrier.value,
+        length=mapping.length.value,
+        num_parallel=mapping.num_parallel.value,
+        s_nom_extendable=mapping.s_nom_extendable.value,
     )
 
 
@@ -864,7 +907,7 @@ def _add_two_winding_transformer(
     circuit_id: int,
     reporter: SiennaComponentReporter,
     first_id: int,
-) -> None:
+) -> _TransformerMapping:
     """Add the TwoWindingTransformer that names the circuit of one line."""
     mapping = _derive_transformer(line, circuit_id)
     reporter.record_mapping(line.name, mapping)
@@ -874,6 +917,7 @@ def _add_two_winding_transformer(
         line.name, SiennaTwoWindingTransformerCol.ID, row[SiennaTwoWindingTransformerCol.ID]
     )
     translated.transformers.append(row)
+    return mapping
 
 
 def _add_link(
@@ -892,13 +936,20 @@ def _add_link(
     translated.links.append(row)
     _record_dropped(reporter, line, _DROPPED_LINK_PROPERTIES)
     _report_link_losses(translated, reporter, line, window)
-    translated.link_extensions.append(
-        ControllableLineExtension(
-            name=line.name,
-            carrier=PyPSACarrier.AC,
-            p_nom_extendable=False,
-            marginal_cost=line.properties.get(PlexosProperty.WHEELING_CHARGE),
-        )
+    translated.link_extensions.append(_build_link_extension(line, mapping))
+
+
+def _build_link_extension(line: StagedLine, mapping: _LinkMapping) -> ControllableLineExtension:
+    """The sidecar record of one branch that moves power on a set point.
+
+    The record states a wheeling charge only where the Line states one, so a line that
+    prices no flow leaves the PyPSA default of zero in place.
+    """
+    return ControllableLineExtension(
+        name=mapping.name,
+        carrier=mapping.carrier.value,
+        p_nom_extendable=mapping.p_nom_extendable.value,
+        marginal_cost=line.properties.get(PlexosProperty.WHEELING_CHARGE),
     )
 
 
@@ -953,11 +1004,69 @@ def _derive_line(
         angle_limits=Decision.default(
             {"min": -DEFAULT_ANGLE_RADIANS, "max": DEFAULT_ANGLE_RADIANS}, _ANGLE_NOTE
         ),
+        carrier=Decision.default(PyPSACarrier.AC, _SIDECAR_CARRIER_NOTE),
+        length=_derive_length(line),
+        num_parallel=_derive_num_parallel(line),
+        s_nom_extendable=Decision.default(_NOT_EXTENDABLE, _SIDECAR_EXTENDABLE_NOTE),
+        s_max_pu=_derive_limit_multiple(line, window),
+        rating_series=_derive_rating_series(line, window),
     )
 
 
 def _derive_transformer(line: StagedLine, circuit_id: int) -> _TransformerMapping:
-    return _TransformerMapping(name=line.name, circuit=Decision.default(circuit_id, _CIRCUIT_NOTE))
+    return _TransformerMapping(
+        name=line.name,
+        circuit=Decision.default(circuit_id, _CIRCUIT_NOTE),
+        carrier=Decision.default(PyPSACarrier.AC, _SIDECAR_CARRIER_NOTE),
+        length=_derive_length(line),
+        num_parallel=_derive_num_parallel(line),
+        s_nom_extendable=Decision.default(_NOT_EXTENDABLE, _SIDECAR_EXTENDABLE_NOTE),
+    )
+
+
+def _derive_length(line: StagedLine) -> Decision:
+    """How long the line is, which the sidecar carries and no Sienna branch field holds."""
+    length = line.properties.get(PlexosProperty.LENGTH)
+    if length is None:
+        return Decision.default(ZERO_LENGTH, _SIDECAR_LENGTH_NOTE)
+    source = SourceValue(PlexosClass.LINE, line.name, PlexosProperty.LENGTH, length, UNIT_KM)
+    return Decision.derived(length, [source], _SIDECAR_LENGTH_DERIVATION)
+
+
+def _derive_num_parallel(line: StagedLine) -> Decision:
+    """How many circuits the line runs, which the sidecar carries and Sienna does not."""
+    circuits = line.properties.get(PlexosProperty.CIRCUITS)
+    if circuits is None:
+        return Decision.default(SINGLE_CIRCUIT, _SIDECAR_CIRCUITS_NOTE)
+    source = SourceValue(PlexosClass.LINE, line.name, PlexosProperty.CIRCUITS, circuits)
+    return Decision.derived(circuits, [source], _SIDECAR_CIRCUITS_DERIVATION)
+
+
+def _derive_limit_multiple(line: StagedLine, window: _WindowValues) -> Decision:
+    """The multiple that lifts the limit off a line whose rating PLEXOS never enforces."""
+    multiple = _choose_limit_multiple(line, window.limit)
+    if multiple is None:
+        return Decision.unreported(None)
+    source = SourceValue(
+        PlexosClass.LINE,
+        line.name,
+        PlexosProperty.ENFORCE_LIMITS,
+        _find_enforcement(line, window.limit),
+    )
+    return Decision.derived(multiple, [source], _LIMIT_MULTIPLE_DERIVATION)
+
+
+def _derive_rating_series(line: StagedLine, window: _WindowValues) -> Decision:
+    """The parquet the share of a dated rating rides in, where the line carries one."""
+    series_property = window.choose_series_property(line)
+    if series_property is None:
+        return Decision.unreported(None)
+    source = _build_line_value(line, series_property, window.rating_peak)
+    return Decision.derived(
+        companion_filename(ExtensionKind.LINE),
+        [source],
+        _RATING_SERIES_DERIVATION.format(property=series_property),
+    )
 
 
 def _derive_circuit(
@@ -1013,6 +1122,8 @@ def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
             {"min": NO_REACTIVE_LIMIT, "max": NO_REACTIVE_LIMIT}, _REACTIVE_LIMITS_NOTE
         ),
         loss=Decision.default(loss_curve_value(0.0), _LOSS_NOTE),
+        carrier=Decision.default(PyPSACarrier.AC, _SIDECAR_CARRIER_NOTE),
+        p_nom_extendable=Decision.default(_NOT_EXTENDABLE, _SIDECAR_EXTENDABLE_NOTE),
     )
 
 
@@ -1101,14 +1212,13 @@ def _report_rating_below_zero(
     reporter: SiennaComponentReporter,
     line: StagedLine,
     window: _WindowValues,
-    series_property: str | None,
 ) -> None:
     """Say so where the rating that the window dates falls below zero at some snapshot.
 
     A rating that is below zero at every snapshot clamps to a peak of zero, so the line
     carries no share series at all and every value of the series is lost.
     """
-    dated_property = series_property or window.rating_property
+    dated_property = window.choose_series_property(line) or window.rating_property
     if not window.is_below_zero(dated_property):
         return
     _record_against_line(
@@ -1547,8 +1657,3 @@ def _build_unrated_min_flow_note(min_flow: float) -> str:
         f"Line carries a Min Flow of {min_flow} MW but no Max Flow to scale it "
         "against, so it moves power one way only"
     )
-
-
-def _build_stated_value(line: StagedLine, plexos_property: str, default: float) -> float:
-    value = line.properties.get(plexos_property)
-    return default if value is None else value
