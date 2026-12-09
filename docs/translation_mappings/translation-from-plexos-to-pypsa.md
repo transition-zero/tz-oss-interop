@@ -174,20 +174,22 @@ have both, it connects nothing. The translator does not write it, and it records
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
 | `p_nom` | MW | `Max Flow`, else the `Max Rating` | `derived` |
-| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` for a line bounded by its `Max Rating` | `derived` |
+| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` where the bound holds either way | `derived` |
 | `p_max_pu` | | `1.0` | `default` |
 | `efficiency` | | `1.0`. The link has no losses. | `default` |
 | `marginal_cost` | $/MWh | `Wheeling Charge`. If there is none, `0.0`. | `direct` |
 | `active` | | `True` | `default` |
 | `carrier` | | `AC` | `default` |
 
-A line that operates in two directions has a negative `Min Flow`. Such a line gets
-`p_min_pu = -1`. A line that operates in one direction gets `0`.
+A line that states a `Min Flow` takes it as a fraction of its `p_nom`, so a `Min Flow` of
+-200 MW on a `p_nom` of 400 MW gives `p_min_pu` -0.5. A line that states no `Min Flow` moves
+power one way, unless the limit that bounds it holds either way.
 
 A line that names no `Max Flow` takes the `Max Rating` it does name as its `p_nom`. A
-`Max Rating` is a thermal limit, so it holds in both directions and such a line gets
-`p_min_pu = -1`. A stated zero is a limit the model states, so a line of `Max Flow` 0 moves
-no power whatever its `Max Rating` says. A line that names neither moves no power either.
+`Max Rating` is a thermal limit, and a line that states zero impedance was an electrical line
+whose rating holds either way, so a line that either one bounds gets `p_min_pu = -1`. A
+stated zero is a limit the model states, so a line of `Max Flow` 0 moves no power whatever
+its `Max Rating` says. A line that names neither moves no power either.
 
 ### A line that states zero impedance
 
@@ -196,6 +198,11 @@ reactance is a short, and PyPSA builds its admittance from one over that reactan
 power flow over it has no solution. Such a line becomes a `Link` and moves power on its
 rating alone. `decisions.md` records each stated zero as `NOT_MAPPED` against the link, and
 one warning counts the lines that moved.
+
+An impedance that the model dates keeps the highest value of the window, because PyPSA holds
+no impedance series on a line, and `decisions.md` names the line. The branch the line becomes
+reads that same number, so a line that the window makes electrical never writes the zero
+reactance that would send it down the transport path.
 
 A line that names one impedance above zero stays a `Line`, whatever its other impedance
 says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0. A

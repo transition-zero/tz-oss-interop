@@ -72,7 +72,7 @@ class PlexosToSiennaMapComponents(TranslationStep):
             ),
             PlexosToSiennaMapTransmission(
                 _scoped(recorder, PlexosToSiennaMapTransmission.name),
-                plexos_sienna_network.network,
+                plexos_sienna_network,
             ),
             PlexosToSiennaMapStorage(_scoped(recorder, PlexosToSiennaMapStorage.name), targets),
             PlexosToSiennaMapReserves(_scoped(recorder, PlexosToSiennaMapReserves.name)),

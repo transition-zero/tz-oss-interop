@@ -11,6 +11,7 @@ memory.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import polars as pl
@@ -22,6 +23,10 @@ from interop.plugins.shared.plexos_constants import PlexosClass
 _LOWEST = "lowest"
 _HIGHEST = "highest"
 _OPENING = "opening"
+_MINUEND = "minuend"
+_SUBTRAHEND = "subtrahend"
+_STATIC_MINUEND = "static_minuend"
+_STATIC_SUBTRAHEND = "static_subtrahend"
 
 
 class ValueSpan(NamedTuple):
@@ -37,11 +42,112 @@ class ValueSpan(NamedTuple):
         return self.lowest == self.highest
 
 
+class StaticPair(NamedTuple):
+    """What each side of a difference holds for a line whose model dates that side."""
+
+    minuend: float
+    subtrahend: float
+
+
 def build_line_spans(state: State, plexos_property: str) -> dict[str, ValueSpan]:
     """The span of one property of each line that the model dates inside the window."""
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
         return {}
+    return _read_spans(staged)
+
+
+def build_difference_spans(
+    state: State,
+    minuend_property: str,
+    subtrahend_property: str,
+    statics: Mapping[str, StaticPair],
+) -> dict[str, ValueSpan]:
+    """The span of one property less another, snapshot by snapshot, for each line that dates one.
+
+    The two properties meet on the snapshot and never on the span, so the lowest of the
+    difference is a number the line really holds at some snapshot. A side that the model
+    replicates reads at its most favourable, because the difference answers whether the line
+    is ever in service.
+    """
+    minuend = _read_highest_of_snapshot(state, minuend_property, _MINUEND)
+    subtrahend = _read_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
+    if minuend is None and subtrahend is None:
+        return {}
+    return _read_spans(_express_difference(_join_sides(minuend, subtrahend), statics))
+
+
+def _read_highest_of_snapshot(
+    state: State, plexos_property: str, alias: str
+) -> pl.LazyFrame | None:
+    """The highest value this property takes at each snapshot of each line."""
+    staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
+    if staged is None:
+        return None
+    return _group_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).max().alias(alias))
+
+
+def _read_lowest_of_snapshot(state: State, plexos_property: str, alias: str) -> pl.LazyFrame | None:
+    """The lowest value this property takes at each snapshot of each line."""
+    staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
+    if staged is None:
+        return None
+    return _group_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).min().alias(alias))
+
+
+def _group_by_snapshot(staged: pl.LazyFrame, value: pl.Expr) -> pl.LazyFrame:
+    """One row for each line and snapshot, which a replicated property can state twice."""
+    return staged.group_by(StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT).agg(value)
+
+
+def _join_sides(minuend: pl.LazyFrame | None, subtrahend: pl.LazyFrame | None) -> pl.LazyFrame:
+    """Both sides of the difference on one row for each line and snapshot."""
+    if subtrahend is None:
+        assert minuend is not None
+        return minuend.with_columns(pl.lit(None, pl.Float64).alias(_SUBTRAHEND))
+    if minuend is None:
+        return subtrahend.with_columns(pl.lit(None, pl.Float64).alias(_MINUEND))
+    return minuend.join(
+        subtrahend,
+        on=[StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT],
+        how="full",
+        coalesce=True,
+    )
+
+
+def _express_difference(joined: pl.LazyFrame, statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
+    """The difference at each snapshot, with the side the model does not date held steady."""
+    difference = _express_side(_MINUEND, _STATIC_MINUEND) - _express_side(
+        _SUBTRAHEND, _STATIC_SUBTRAHEND
+    )
+    return joined.join(
+        _build_static_table(statics), on=StagedTimeSeriesCol.COMPONENT, how="left"
+    ).with_columns(difference.alias(StagedTimeSeriesCol.VALUE))
+
+
+def _express_side(column: str, static_column: str) -> pl.Expr:
+    """One side of the difference, which falls back to the value the line states once."""
+    return pl.col(column).fill_null(pl.col(static_column)).fill_null(0.0)
+
+
+def _build_static_table(statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
+    """What each line states once, for the side of the difference its model does not date."""
+    return pl.LazyFrame(
+        {
+            StagedTimeSeriesCol.COMPONENT: list(statics),
+            _STATIC_MINUEND: [pair.minuend for pair in statics.values()],
+            _STATIC_SUBTRAHEND: [pair.subtrahend for pair in statics.values()],
+        },
+        schema={
+            StagedTimeSeriesCol.COMPONENT: pl.String,
+            _STATIC_MINUEND: pl.Float64,
+            _STATIC_SUBTRAHEND: pl.Float64,
+        },
+    )
+
+
+def _read_spans(staged: pl.LazyFrame) -> dict[str, ValueSpan]:
+    """The lowest, the highest and the opening value of each line in the staged table."""
     value = pl.col(StagedTimeSeriesCol.VALUE)
     spans = (
         staged.sort(StagedTimeSeriesCol.SNAPSHOT)

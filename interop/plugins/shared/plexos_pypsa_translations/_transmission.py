@@ -122,6 +122,17 @@ ZERO_IMPEDANCE_NOTE = (
     "and becomes a transport branch"
 )
 
+DATED_IMPEDANCE_NOTE = (
+    "the model dates this impedance, and no destination field holds an impedance series, so "
+    "the highest impedance of the window travels"
+)
+
+DATED_IMPEDANCE_SKIP = SkipGroup(
+    counted="Line(s)",
+    reason="state an impedance that changes inside the window",
+    outcome="so each one takes the highest impedance of the window",
+)
+
 ZERO_IMPEDANCE_SKIP = SkipGroup(
     counted="Line(s)",
     reason="state zero for every impedance they name",
@@ -155,7 +166,7 @@ _P_NOM_DERIVATION = "the line Max Flow"
 _RATED_P_NOM_DERIVATION = "the line Max Rating, which bounds a line stating no Max Flow"
 _P_NOM_NOTE = "Line carries neither Max Flow nor Max Rating; p_nom defaults to 0.0"
 _P_MIN_PU_DERIVATION = "Min Flow / Max Flow"
-_RATED_P_MIN_PU_DERIVATION = "the line Max Rating, which is a thermal limit holding either way"
+_RATED_P_MIN_PU_DERIVATION = "the line flow limit, which holds against the forward direction too"
 _P_MIN_PU_NOTE = "Line carries no Min Flow, so it moves power one way only"
 _P_MAX_PU_NOTE = "full forward capacity available; p_max_pu defaults to 1.0"
 _EFFICIENCY_NOTE = "transport link is lossless; efficiency defaults to 1.0"
@@ -188,6 +199,8 @@ class StagedLine:
     is_zero_impedance: bool = False
     # The properties the model states in more than one band, which collapse to one number.
     banded: frozenset[str] = frozenset()
+    # The impedance properties the model dates, whose shape no destination field holds.
+    dated_impedance: frozenset[str] = frozenset()
 
 
 class EndpointlessLine(NamedTuple):
@@ -257,6 +270,7 @@ def map_transmission(state: State, recorder: ScopedRecorder) -> None:
     mappable = _record_skipped(reporters, source, built_bus_names(state))
     report_unstaged_lines(reporters.line, reporters.link, mappable)
     report_zero_impedance(reporters.link, mappable)
+    report_dated_impedance(reporters.line, mappable)
     _write_lines(state, reporters.line, [line for line in mappable if line.is_electrical])
     _write_links(state, reporters.link, [line for line in mappable if not line.is_electrical])
 
@@ -381,7 +395,8 @@ def _build_staged_line(
     return StagedLine(
         name=name,
         endpoints=endpoints,
-        properties=readable,
+        properties=_resolve_impedance(readable, spans),
+        dated_impedance=frozenset(spans),
         is_electrical=impedance is ImpedanceReading.ELECTRICAL,
         unstaged=unstaged,
         is_zero_impedance=impedance is ImpedanceReading.ZERO,
@@ -425,6 +440,22 @@ def _highest_impedance(
     return properties[plexos_property]
 
 
+def _resolve_impedance(
+    properties: dict[str, float], spans: Mapping[str, ValueSpan]
+) -> dict[str, float]:
+    """The properties of the line, with each dated impedance at its highest of the window.
+
+    The branch a line becomes is decided by the same number, so a line that the window makes
+    electrical never writes the zero reactance that sent it there.
+    """
+    if not spans:
+        return properties
+    resolved = dict(properties)
+    for plexos_property, span in spans.items():
+        resolved[plexos_property] = span.highest
+    return resolved
+
+
 def _endpoints_by_line(state: State) -> dict[str, Endpoints]:
     """Lines with both endpoint memberships resolved; a line missing either is absent."""
     memberships = state.source_topology[PlexosResolvedTable.MEMBERSHIPS]
@@ -466,6 +497,33 @@ def _record_skipped(
                 f"endpoint {missing!r} was not translated to a bus",
             )
     return mappable
+
+
+def report_dated_impedance(
+    reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str = UNIT_OHM
+) -> None:
+    """Record each impedance the model dates, whose shape no destination field holds.
+
+    ``unit`` is the unit the model states its impedance in, which this leg reads as ohms.
+    """
+    dated = [line for line in lines if line.dated_impedance and line.is_electrical]
+    for line in dated:
+        _record_dated_impedance(reporter, line, unit)
+    warn_about_groups((DATED_IMPEDANCE_SKIP, line.name) for line in dated)
+
+
+def _record_dated_impedance(reporter: DroppedValueRecorder, line: StagedLine, unit: str) -> None:
+    for plexos_property in sorted(line.dated_impedance):
+        reporter.record_dropped(
+            SourceValue(
+                PlexosClass.LINE,
+                line.name,
+                plexos_property,
+                line.properties.get(plexos_property),
+                unit,
+            ),
+            DATED_IMPEDANCE_NOTE,
+        )
 
 
 def report_zero_impedance(
@@ -634,6 +692,25 @@ def _is_rated_by_thermal_limit(line: StagedLine) -> bool:
     )
 
 
+def is_bounded_either_way(line: StagedLine, plexos_property: str) -> bool:
+    """Whether a flow limit of the line holds against its forward direction too.
+
+    A Max Rating is a thermal limit, and a line that states zero impedance was an electrical
+    line whose rating holds either way, so each keeps that symmetry.
+    """
+    return line.is_zero_impedance or plexos_property == PlexosProperty.MAX_RATING
+
+
+def _choose_either_way_bound(line: StagedLine) -> str | None:
+    """The limit of a line that moves power either way, or None where the line is one way."""
+    plexos_property = (
+        PlexosProperty.MAX_RATING if _is_rated_by_thermal_limit(line) else PlexosProperty.MAX_FLOW
+    )
+    if plexos_property in line.properties and is_bounded_either_way(line, plexos_property):
+        return plexos_property
+    return None
+
+
 def _p_nom(line: StagedLine) -> Decision:
     """``Max Flow``, else the thermal ``Max Rating``; a Line carrying neither moves nothing."""
     if _is_rated_by_thermal_limit(line):
@@ -670,11 +747,12 @@ def _p_min_pu(line: StagedLine, p_nom: float) -> Decision:
 
 
 def _p_min_pu_from_rating(line: StagedLine) -> Decision:
-    """A Max Rating is a thermal limit, so a line bounded by one moves it either way."""
-    if not _is_rated_by_thermal_limit(line):
+    """A line whose bound holds either way carries that bound against its forward direction."""
+    plexos_property = _choose_either_way_bound(line)
+    if plexos_property is None:
         return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)
-    max_rating = line.properties[PlexosProperty.MAX_RATING]
-    source = _line_source(line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW)
+    bound = line.properties[plexos_property]
+    source = _line_source(line.name, plexos_property, bound, UNIT_MW)
     return Decision.derived(_FULL_REVERSE_FLOW, [source], _RATED_P_MIN_PU_DERIVATION)
 
 

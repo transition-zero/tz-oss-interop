@@ -509,3 +509,19 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "Tie" attribute "s_nom" is 500
     And the PyPSA network "outputs/network.nc" has no links
+
+  Scenario: a transport line bounded by its thermal rating moves power both ways
+    A Max Rating is a thermal limit, so it holds against the forward direction too, and a
+    line that states no impedance and no Max Flow carries it either way.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model states line "North_South" property "Max Rating" as 700
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 1 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 700
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1

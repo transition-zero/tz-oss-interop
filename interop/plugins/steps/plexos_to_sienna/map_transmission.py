@@ -11,7 +11,7 @@ from interop.core.extensions import ExtensionKind, append_extensions
 from interop.core.pipeline import State, TranslationStep
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.plexos_sienna_translations import map_transmission
-from interop.plugins.shared.plexos_sienna_user_mappings import PlexosNetworkConvention
+from interop.plugins.shared.plexos_sienna_user_mappings import PlexosSiennaNetworkMappings
 from interop.plugins.shared.sienna_constants import (
     HVDC_DESTINATION_SCHEMA,
     LINES_DESTINATION_SCHEMA,
@@ -27,9 +27,9 @@ class PlexosToSiennaMapTransmission(TranslationStep):
     name: ClassVar[str] = "plexos_to_sienna_map_transmission"
     params_schema: ClassVar[type[BaseModel] | None] = None
 
-    def __init__(self, recorder: ScopedRecorder, network: PlexosNetworkConvention) -> None:
+    def __init__(self, recorder: ScopedRecorder, network: PlexosSiennaNetworkMappings) -> None:
         self._recorder = recorder
-        self._network = network
+        self._network = network.network
 
     def run(self, state: State, params: BaseModel | None) -> State:
         translated = map_transmission(state, self._recorder, self._network)

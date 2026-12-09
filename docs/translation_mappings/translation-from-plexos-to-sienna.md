@@ -284,7 +284,7 @@ connects nothing, so the translator leaves it out and records it.
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | The highest `Units` of the window less the lowest `Units Out` of it, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window, else `True` | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
 
 The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
@@ -321,9 +321,13 @@ SiennaSchemas holds no series against a rating, and `decisions.md` names the lin
 that is no Sienna `Line` carries no rating series either, so a dated rating on one keeps the
 peak for the whole window and `decisions.md` names it.
 
-`Units Out` takes a line out of service. A line that it takes out for the whole window is
-unavailable. A line that it takes out for part of the window stays available, because a
-Sienna branch holds no availability series, and `decisions.md` names the line.
+`Units Out` takes a line out of service. The two counts meet on the snapshot, so a line is
+unavailable where every snapshot of the window takes its last circuit out. A line that leaves
+service for part of the window stays available, because a Sienna branch holds no availability
+series, and `decisions.md` names the property that changed.
+
+An impedance that the model dates keeps the highest value of the window, because no Sienna
+field holds an impedance series, and `decisions.md` names the line.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 
@@ -350,7 +354,7 @@ tolerance.
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | The highest `Units` of the window less the lowest `Units Out` of it, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window, else `True` | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
@@ -375,7 +379,7 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
 | `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
-| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `from_to_max` for a line of zero impedance, else `0.0` | `derived` |
+| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way, else `0.0` | `derived` |
 | `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
@@ -385,7 +389,8 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `Wheeling Charge` | | The HVDC type prices no flow. | `dropped` |
 
 A line that flows in two directions has a negative `Min Flow`, so its lower limit is
-negative. A line that flows one way has a lower limit of zero.
+negative. A line that flows one way has a lower limit of zero. Where the window dates the
+`Min Flow`, the deepest reverse flow of the window applies.
 
 `Max Flow` is the limit of a line that moves power between its limits, so it answers first.
 A line that names no `Max Flow` is bounded by the `Max Rating` it does name. A stated zero is
@@ -394,9 +399,11 @@ power whatever its `Max Rating` says. A line that names neither moves no power e
 the window dates the limit, the peak of the window applies, and `decisions.md` records that
 the shape of the limit did not travel.
 
-A line that states zero impedance was an electrical line, whose rating holds in both
-directions, so it keeps that symmetry where it names no `Min Flow`. Every other transport
-line moves power one way unless a negative `Min Flow` opens the other.
+Two bounds hold either way. A `Max Rating` is a thermal limit, and a line that states zero
+impedance was an electrical line whose rating holds in both directions. A line that either
+one bounds keeps that symmetry where it names no `Min Flow`. Every other transport line moves
+power one way unless a negative `Min Flow` opens the other. The `plexos-to-pypsa` leg reads
+the same rule into `p_min_pu`.
 
 ### A line that states zero impedance
 

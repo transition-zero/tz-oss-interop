@@ -700,6 +700,43 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_nom" is 550
     And the log contains "state a dated rating and reach no Sienna Line"
 
+  Scenario: a line that keeps no circuit at any snapshot arrives inactive
+    The circuits and the circuits out meet on the snapshot, so a line whose last circuit is
+    out at every snapshot of the window is unavailable, although each count changes inside it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 1 on line "North_South"
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And line "North_South" states "Units" of 0 from "2026-01-02"
+    And line "North_South" states "Units Out" of 0 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+    And the log does not contain "leave service for part of the snapshot window"
+
+  Scenario: a Min Flow that the model dates opens the deepest reverse flow of the window
+    A transport line holds one reverse limit, so the deepest reverse flow of the window
+    applies and not the one the window opens on.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Max Flow" of 400 on line "North_South"
+    And the model contains property "Min Flow" of -100 on line "North_South"
+    And line "North_South" states "Min Flow" of -300 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 400
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.75
+
   Scenario: a tie that steps impedance above zero stays an electrical line
     Given a Plexos model
     And the model contains region "Grid"
@@ -713,6 +750,8 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "Tie" attribute "s_nom" is 500
     And the PyPSA network "outputs/network.nc" has no links
+    And the PyPSA network "outputs/network.nc" line "Tie" attribute "x" is 9.68
+    And the log contains "state an impedance that changes inside the window"
 
   Scenario: a rating that stays below zero is recorded although the line carries no series
     Given a Plexos model
@@ -776,3 +815,4 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
     And the log contains "carry a dated rating of several bands"
+
