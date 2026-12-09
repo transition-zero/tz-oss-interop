@@ -304,7 +304,7 @@ def _write_lines(state: State, reporter: ComponentReporter, lines: list[StagedLi
     mappings = [_derive_line(line) for line in lines]
     for mapping, line in zip(mappings, lines, strict=True):
         reporter.record_mapping(mapping.name, mapping)
-        reporter.record_dropped(_line_source(line.name, None, None), _VOLTAGE_ANGLE_NOTE)
+        reporter.record_dropped(_build_line_source(line.name, None, None), _VOLTAGE_ANGLE_NOTE)
         _record_dropped(reporter, line, _DROPPED_LINE_PROPERTIES)
     append_destination_rows(
         state,
@@ -338,7 +338,7 @@ def read_transmission(state: State) -> TransmissionSource:
         _LINE_MULTI_VALUE_RULES,
     )
     unstaged = read_unstaged_placeholders(state, PlexosClass.LINE)
-    endpoints_by_line = _endpoints_by_line(state)
+    endpoints_by_line = _build_endpoints_by_line(state)
     spans = _build_impedance_spans(state)
     banded = build_banded_properties(
         state.source_topology[PlexosResolvedTable.PROPERTIES], PlexosClass.LINE
@@ -395,7 +395,7 @@ def _build_staged_line(
     return StagedLine(
         name=name,
         endpoints=endpoints,
-        properties=_resolve_impedance(readable, spans),
+        properties=_build_properties_at_highest_impedance(readable, spans),
         dated_impedance=frozenset(spans),
         is_electrical=impedance is ImpedanceReading.ELECTRICAL,
         unstaged=unstaged,
@@ -419,7 +419,7 @@ def _build_impedance_reading(
     if set(IMPEDANCE_PROPERTIES) & set(unstaged):
         return ImpedanceReading.ELECTRICAL
     stated = [
-        _highest_impedance(name, properties, spans)
+        _build_highest_impedance(name, properties, spans)
         for name in IMPEDANCE_PROPERTIES
         if name in properties or name in spans
     ]
@@ -430,7 +430,7 @@ def _build_impedance_reading(
     return ImpedanceReading.ELECTRICAL
 
 
-def _highest_impedance(
+def _build_highest_impedance(
     plexos_property: str, properties: dict[str, float], spans: Mapping[str, ValueSpan]
 ) -> float:
     """The highest value one impedance of the line reaches inside the window."""
@@ -440,7 +440,7 @@ def _highest_impedance(
     return properties[plexos_property]
 
 
-def _resolve_impedance(
+def _build_properties_at_highest_impedance(
     properties: dict[str, float], spans: Mapping[str, ValueSpan]
 ) -> dict[str, float]:
     """The properties of the line, with each dated impedance at its highest of the window.
@@ -456,7 +456,7 @@ def _resolve_impedance(
     return resolved
 
 
-def _endpoints_by_line(state: State) -> dict[str, Endpoints]:
+def _build_endpoints_by_line(state: State) -> dict[str, Endpoints]:
     """Lines with both endpoint memberships resolved; a line missing either is absent."""
     memberships = state.source_topology[PlexosResolvedTable.MEMBERSHIPS]
     node_from = relate_child(memberships, PlexosClass.LINE, PlexosCollection.NODE_FROM)
@@ -484,7 +484,8 @@ def _record_skipped(
     """Report every Line that cannot become transmission, and return the rest."""
     for endpointless in source.endpointless:
         reporters.skipping(endpointless).record_skipped(
-            _line_source(endpointless.name, PlexosCollection.NODE_FROM, None), _ENDPOINTLESS_NOTE
+            _build_line_source(endpointless.name, PlexosCollection.NODE_FROM, None),
+            _ENDPOINTLESS_NOTE,
         )
     mappable = []
     for line in source.lines:
@@ -493,7 +494,7 @@ def _record_skipped(
             mappable.append(line)
         else:
             reporters.skipping(line).record_skipped(
-                _line_source(line.name, PlexosCollection.NODES, missing),
+                _build_line_source(line.name, PlexosCollection.NODES, missing),
                 f"endpoint {missing!r} was not translated to a bus",
             )
     return mappable
@@ -562,12 +563,12 @@ def _record_dropped(
         charge = line.properties.get(plexos_property)
         if charge is not None:
             reporter.record_dropped(
-                _line_source(line.name, plexos_property, charge, UNIT_DOLLARS_PER_MWH),
+                _build_line_source(line.name, plexos_property, charge, UNIT_DOLLARS_PER_MWH),
                 _WHEELING_NOTE,
             )
 
 
-def _line_source(
+def _build_line_source(
     name: str, attribute: str | None, value: object, unit: str | None = None
 ) -> SourceValue:
     return SourceValue(PlexosClass.LINE, name, attribute, value, unit)
@@ -577,17 +578,17 @@ def _line_source(
 
 
 def _derive_line(line: StagedLine) -> _LineMapping:
-    impedance = _impedance(line)
+    impedance = _derive_impedance(line)
     return _LineMapping(
         name=line.name,
-        endpoints=_endpoints(line, PyPSALineCol.BUS0, PyPSALineCol.BUS1),
+        endpoints=_derive_endpoints(line, PyPSALineCol.BUS0, PyPSALineCol.BUS1),
         r=impedance[PyPSALineCol.R],
         x=impedance[PyPSALineCol.X],
         b=impedance[PyPSALineCol.B],
         g=Decision.default(_NO_CONDUCTANCE, _CONDUCTANCE_NOTE),
-        s_nom=_s_nom(line),
-        length=_length(line),
-        num_parallel=_num_parallel(line),
+        s_nom=_derive_s_nom(line),
+        length=_derive_length(line),
+        num_parallel=_derive_num_parallel(line),
         active=Decision.default(DEFAULT_COMPONENT_ACTIVE, _LINE_ACTIVE_NOTE),
         carrier=Decision.default(PyPSACarrier.AC, _LINE_CARRIER_NOTE),
         s_nom_extendable=Decision.default(_NOT_EXTENDABLE, _LINE_EXTENDABLE_NOTE),
@@ -595,60 +596,60 @@ def _derive_line(line: StagedLine) -> _LineMapping:
     )
 
 
-def _endpoints(line: StagedLine, bus0: str, bus1: str) -> Decision:
+def _derive_endpoints(line: StagedLine, bus0: str, bus1: str) -> Decision:
     node_from, node_to = line.endpoints
     return Decision.derived(
         PerColumn({bus0: node_from, bus1: node_to}),
         [
-            _line_source(line.name, PlexosCollection.NODE_FROM, node_from),
-            _line_source(line.name, PlexosCollection.NODE_TO, node_to),
+            _build_line_source(line.name, PlexosCollection.NODE_FROM, node_from),
+            _build_line_source(line.name, PlexosCollection.NODE_TO, node_to),
         ],
         _ENDPOINTS_DERIVATION,
     )
 
 
-def _impedance(line: StagedLine) -> dict[str, Decision]:
+def _derive_impedance(line: StagedLine) -> dict[str, Decision]:
     """The r/x/b passthrough, defaulting each absent field to zero with its own event."""
     return {
-        column: _impedance_field(line, plexos_property, column)
+        column: _derive_impedance_field(line, plexos_property, column)
         for plexos_property, column in _IMPEDANCE_FIELDS
     }
 
 
-def _impedance_field(line: StagedLine, plexos_property: str, column: str) -> Decision:
+def _derive_impedance_field(line: StagedLine, plexos_property: str, column: str) -> Decision:
     unit = _IMPEDANCE_UNITS[column]
     value = line.properties.get(plexos_property)
     if value is None:
         return Decision.default(
             _NO_IMPEDANCE, f"Line carries no value for {column}; it defaults to 0.0"
         )
-    source = _line_source(line.name, plexos_property, value, unit)
+    source = _build_line_source(line.name, plexos_property, value, unit)
     return Decision.derived(value, [source], _OHMS_PASSTHROUGH if unit == UNIT_OHM else _DIRECT)
 
 
-def _s_nom(line: StagedLine) -> Decision:
+def _derive_s_nom(line: StagedLine) -> Decision:
     """``Max Rating``, else ``Max Flow``; a Line carrying neither is unrated."""
     for plexos_property in (PlexosProperty.MAX_RATING, PlexosProperty.MAX_FLOW):
         rating = line.properties.get(plexos_property)
         if rating is not None:
-            source = _line_source(line.name, plexos_property, rating, UNIT_MVA)
+            source = _build_line_source(line.name, plexos_property, rating, UNIT_MVA)
             return Decision.derived(rating, [source], _S_NOM_DERIVATION)
     return Decision.default(_UNRATED, _S_NOM_NOTE)
 
 
-def _num_parallel(line: StagedLine) -> Decision:
+def _derive_num_parallel(line: StagedLine) -> Decision:
     circuits = line.properties.get(PlexosProperty.CIRCUITS)
     if circuits is None:
         return Decision.default(_SINGLE_CIRCUIT, _CIRCUITS_NOTE)
-    source = _line_source(line.name, PlexosProperty.CIRCUITS, circuits)
+    source = _build_line_source(line.name, PlexosProperty.CIRCUITS, circuits)
     return Decision.derived(circuits, [source], _CIRCUITS_DERIVATION)
 
 
-def _length(line: StagedLine) -> Decision:
+def _derive_length(line: StagedLine) -> Decision:
     length = line.properties.get(PlexosProperty.LENGTH)
     if length is None:
         return Decision.default(_ZERO_LENGTH, _LENGTH_NOTE)
-    source = _line_source(line.name, PlexosProperty.LENGTH, length, UNIT_KM)
+    source = _build_line_source(line.name, PlexosProperty.LENGTH, length, UNIT_KM)
     return Decision.derived(length, [source], _LENGTH_DERIVATION)
 
 
@@ -660,27 +661,29 @@ def _derive_link(line: StagedLine) -> _LinkMapping:
 
     ``Max Flow`` becomes ``p_nom`` and ``Min Flow / Max Flow`` the reverse-flow fraction.
     """
-    p_nom = _p_nom(line)
+    p_nom = _derive_p_nom(line)
     return _LinkMapping(
         name=line.name,
-        endpoints=_endpoints(line, PyPSALinkCol.BUS0, PyPSALinkCol.BUS1),
+        endpoints=_derive_endpoints(line, PyPSALinkCol.BUS0, PyPSALinkCol.BUS1),
         p_nom=p_nom,
-        p_min_pu=_p_min_pu(line, p_nom.value),
+        p_min_pu=_derive_p_min_pu(line, p_nom.value),
         p_max_pu=Decision.default(_FULL_FORWARD_CAPACITY, _P_MAX_PU_NOTE),
         efficiency=Decision.default(_LOSSLESS, _EFFICIENCY_NOTE),
-        marginal_cost=_marginal_cost(line),
+        marginal_cost=_derive_marginal_cost(line),
         active=Decision.default(DEFAULT_COMPONENT_ACTIVE, _LINE_ACTIVE_NOTE),
         carrier=Decision.default(PyPSACarrier.AC, _LINK_CARRIER_NOTE),
         p_nom_extendable=Decision.default(_NOT_EXTENDABLE, _LINK_EXTENDABLE_NOTE),
     )
 
 
-def _marginal_cost(line: StagedLine) -> Decision:
+def _derive_marginal_cost(line: StagedLine) -> Decision:
     """What one MWh costs to move over the line, which PyPSA prices as a marginal cost."""
     charge = line.properties.get(PlexosProperty.WHEELING_CHARGE)
     if charge is None:
         return Decision.default(_FREE_TO_MOVE, _MARGINAL_COST_NOTE)
-    source = _line_source(line.name, PlexosProperty.WHEELING_CHARGE, charge, UNIT_DOLLARS_PER_MWH)
+    source = _build_line_source(
+        line.name, PlexosProperty.WHEELING_CHARGE, charge, UNIT_DOLLARS_PER_MWH
+    )
     return Decision.derived(charge, [source], _MARGINAL_COST_DERIVATION)
 
 
@@ -716,53 +719,53 @@ def _choose_either_way_bound(line: StagedLine) -> str | None:
     return None
 
 
-def _p_nom(line: StagedLine) -> Decision:
+def _derive_p_nom(line: StagedLine) -> Decision:
     """``Max Flow``, else the thermal ``Max Rating``; a Line carrying neither moves nothing."""
     if _is_rated_by_thermal_limit(line):
-        return _p_nom_from_rating(line)
+        return _derive_p_nom_from_rating(line)
     max_flow = line.properties.get(PlexosProperty.MAX_FLOW)
     if max_flow is None:
         return Decision.default(_UNRATED, _P_NOM_NOTE)
-    source = _line_source(line.name, PlexosProperty.MAX_FLOW, max_flow, UNIT_MW)
+    source = _build_line_source(line.name, PlexosProperty.MAX_FLOW, max_flow, UNIT_MW)
     return Decision.derived(max_flow, [source], _P_NOM_DERIVATION)
 
 
-def _p_nom_from_rating(line: StagedLine) -> Decision:
+def _derive_p_nom_from_rating(line: StagedLine) -> Decision:
     """A Line that names no Max Flow is bounded by the thermal rating it does name."""
     max_rating = line.properties[PlexosProperty.MAX_RATING]
-    source = _line_source(line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW)
+    source = _build_line_source(line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW)
     return Decision.derived(max_rating, [source], _RATED_P_NOM_DERIVATION)
 
 
-def _p_min_pu(line: StagedLine, p_nom: float) -> Decision:
+def _derive_p_min_pu(line: StagedLine, p_nom: float) -> Decision:
     """``Min Flow`` as a fraction of ``p_nom``; without both, the link is one-way."""
     min_flow = line.properties.get(PlexosProperty.MIN_FLOW)
     if min_flow is None:
-        return _p_min_pu_from_rating(line)
+        return _derive_p_min_pu_from_rating(line)
     if not p_nom:
-        return Decision.default(_NO_REVERSE_FLOW, _unrated_min_flow_note(min_flow))
+        return Decision.default(_NO_REVERSE_FLOW, _build_unrated_min_flow_note(min_flow))
     bound_property = _choose_bound_property(line)
     return Decision.derived(
         min_flow / p_nom,
         [
-            _line_source(line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW),
-            _line_source(line.name, bound_property, p_nom, UNIT_MW),
+            _build_line_source(line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW),
+            _build_line_source(line.name, bound_property, p_nom, UNIT_MW),
         ],
         _P_MIN_PU_DERIVATION,
     )
 
 
-def _p_min_pu_from_rating(line: StagedLine) -> Decision:
+def _derive_p_min_pu_from_rating(line: StagedLine) -> Decision:
     """A line whose bound holds either way carries that bound against its forward direction."""
     plexos_property = _choose_either_way_bound(line)
     if plexos_property is None:
         return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)
     bound = line.properties[plexos_property]
-    source = _line_source(line.name, plexos_property, bound, UNIT_MW)
+    source = _build_line_source(line.name, plexos_property, bound, UNIT_MW)
     return Decision.derived(_FULL_REVERSE_FLOW, [source], _RATED_P_MIN_PU_DERIVATION)
 
 
-def _unrated_min_flow_note(min_flow: float) -> str:
+def _build_unrated_min_flow_note(min_flow: float) -> str:
     return (
         f"Line carries a Min Flow of {min_flow} MW but no Max Flow to scale it "
         "against, so it moves power one way only"

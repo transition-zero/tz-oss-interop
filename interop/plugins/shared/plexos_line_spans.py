@@ -86,7 +86,9 @@ def build_difference_spans(
     subtrahend = _build_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
     if minuend is None and subtrahend is None:
         return {}
-    return _build_spans_with_sides(_express_difference(_join_sides(minuend, subtrahend), statics))
+    return _build_spans_with_sides(
+        _express_difference(_build_joined_sides(minuend, subtrahend), statics)
+    )
 
 
 def _build_highest_of_snapshot(
@@ -96,7 +98,7 @@ def _build_highest_of_snapshot(
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
         return None
-    return _group_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).max().alias(alias))
+    return _build_rows_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).max().alias(alias))
 
 
 def _build_lowest_of_snapshot(
@@ -106,15 +108,17 @@ def _build_lowest_of_snapshot(
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
         return None
-    return _group_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).min().alias(alias))
+    return _build_rows_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).min().alias(alias))
 
 
-def _group_by_snapshot(staged: pl.LazyFrame, value: pl.Expr) -> pl.LazyFrame:
+def _build_rows_by_snapshot(staged: pl.LazyFrame, value: pl.Expr) -> pl.LazyFrame:
     """One row for each line and snapshot, which a replicated property can state twice."""
     return staged.group_by(StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT).agg(value)
 
 
-def _join_sides(minuend: pl.LazyFrame | None, subtrahend: pl.LazyFrame | None) -> pl.LazyFrame:
+def _build_joined_sides(
+    minuend: pl.LazyFrame | None, subtrahend: pl.LazyFrame | None
+) -> pl.LazyFrame:
     """Both sides of the difference on one row for each line and snapshot."""
     if subtrahend is None:
         assert minuend is not None

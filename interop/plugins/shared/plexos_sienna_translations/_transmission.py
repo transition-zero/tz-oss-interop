@@ -360,7 +360,7 @@ def map_transmission(
     mapped = _list_bus_connected_lines(source.lines, inputs)
     _add_branches(translated, mapped, inputs, reporters, state)
     _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
-    report_zero_impedance(reporters.link, mapped, _impedance_unit(network))
+    report_zero_impedance(reporters.link, mapped, _choose_impedance_unit(network))
     _report_dated_impedance(reporters, inputs.stated_voltage_by_node, mapped, network)
     _warn_about_warned_lines(translated.warned_lines)
     return replace(
@@ -374,8 +374,8 @@ def _build_branch_inputs(
 ) -> _BranchInputs:
     """Everything every branch translation reads besides the line itself."""
     return _BranchInputs(
-        voltage_by_bus=_voltage_by_bus(state),
-        stated_voltage_by_node=_stated_voltage_by_node(state),
+        voltage_by_bus=_build_voltage_by_bus(state),
+        stated_voltage_by_node=_build_stated_voltage_by_node(state),
         network=network,
         series=build_line_series(state),
         units_spans=build_line_spans(state, PlexosProperty.UNITS),
@@ -429,7 +429,7 @@ def _list_bus_connected_lines(
     lines: Sequence[StagedLine], inputs: _BranchInputs
 ) -> list[StagedLine]:
     """Every line both of whose endpoint Nodes became a bus."""
-    return [line for line in lines if _endpoints_are_buses(line, inputs.voltage_by_bus)]
+    return [line for line in lines if _has_bus_endpoints(line, inputs.voltage_by_bus)]
 
 
 def _report_busless(
@@ -437,7 +437,7 @@ def _report_busless(
 ) -> None:
     """Record each line that an endpoint Node left without a bus to connect to."""
     for line in lines:
-        if _endpoints_are_buses(line, inputs.voltage_by_bus):
+        if _has_bus_endpoints(line, inputs.voltage_by_bus):
             continue
         reporter = reporters.line if line.is_electrical else reporters.link
         reporter.record_skipped(SourceValue(PlexosClass.LINE, line.name, None, None), _BUSLESS_NOTE)
@@ -579,7 +579,7 @@ def _report_dated_impedance(
     for line in lines:
         groups[_choose_reporter(line, stated_voltages, reporters)].append(line)
     for reporter, grouped in groups.items():
-        report_dated_impedance(reporter, grouped, _impedance_unit(network))
+        report_dated_impedance(reporter, grouped, _choose_impedance_unit(network))
 
 
 def _report_unstaged(
@@ -604,7 +604,7 @@ def _choose_reporter(
     return reporters.circuit if _is_voltage_step(line, stated_voltages) else reporters.line
 
 
-def _stated_voltage_by_node(state: State) -> dict[str, float]:
+def _build_stated_voltage_by_node(state: State) -> dict[str, float]:
     """The Voltage each PLEXOS Node states, leaving out a Node that states none.
 
     A model with no Node states no voltage, and the bus source table takes a Node table.
@@ -625,7 +625,7 @@ def _is_voltage_step(line: StagedLine, stated_voltages: dict[str, float]) -> boo
     return primary is not None and secondary is not None and primary != secondary
 
 
-def _voltage_by_bus(state: State) -> dict[str, float]:
+def _build_voltage_by_bus(state: State) -> dict[str, float]:
     table = state.destination_tables.get(SiennaComponent.AC_BUS)
     if table is None:
         return {}
@@ -638,7 +638,7 @@ def _voltage_by_bus(state: State) -> dict[str, float]:
     )
 
 
-def _endpoints_are_buses(line: StagedLine, voltages: dict[str, float]) -> bool:
+def _has_bus_endpoints(line: StagedLine, voltages: dict[str, float]) -> bool:
     return line.endpoints.node_from in voltages and line.endpoints.node_to in voltages
 
 
@@ -696,8 +696,8 @@ def _build_line_extension(
     return LineExtension(
         name=line.name,
         carrier=PyPSACarrier.AC,
-        length=_property(line, PlexosProperty.LENGTH, ZERO_LENGTH),
-        num_parallel=_property(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
+        length=_build_stated_value(line, PlexosProperty.LENGTH, ZERO_LENGTH),
+        num_parallel=_build_stated_value(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
         s_nom_extendable=False,
         s_max_pu=_choose_limit_multiple(line, window.limit),
         rating_series=_choose_rating_series(series_property),
@@ -816,8 +816,8 @@ def _add_transformer(
         TransformerExtension(
             name=line.name,
             carrier=PyPSACarrier.AC,
-            length=_property(line, PlexosProperty.LENGTH, ZERO_LENGTH),
-            num_parallel=_property(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
+            length=_build_stated_value(line, PlexosProperty.LENGTH, ZERO_LENGTH),
+            num_parallel=_build_stated_value(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
             s_nom_extendable=False,
         )
     )
@@ -936,15 +936,15 @@ def _derive_line(
 ) -> _LineMapping:
     return _LineMapping(
         name=line.name,
-        available=_availability(line, window),
-        endpoints=_endpoints(line),
+        available=_derive_availability(line, window),
+        endpoints=_derive_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
         reactive_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
-        r=_impedance(line, PlexosProperty.RESISTANCE, voltage, impedance),
-        x=_impedance(line, PlexosProperty.REACTANCE, voltage, impedance),
+        r=_derive_impedance(line, PlexosProperty.RESISTANCE, voltage, impedance),
+        x=_derive_impedance(line, PlexosProperty.REACTANCE, voltage, impedance),
         b=Decision.default({"from": NO_SUSCEPTANCE, "to": NO_SUSCEPTANCE}, _SUSCEPTANCE_NOTE),
         g=Decision.default({"from": NO_SUSCEPTANCE, "to": NO_SUSCEPTANCE}, _SUSCEPTANCE_NOTE),
-        rating=_rating(line, window),
+        rating=_derive_rating(line, window),
         power_units=Decision.default(SiennaUnitSystem.COMPONENT_BASE, LINE_UNITS_NOTE),
         base_power=Decision.default(SYSTEM_BASE_MVA, _BASE_POWER_NOTE),
         rating_b=Decision.default(
@@ -969,12 +969,12 @@ def _derive_circuit(
 ) -> _CircuitMapping:
     return _CircuitMapping(
         name=line.name,
-        available=_availability(line, window),
-        endpoints=_endpoints(line),
-        r=_impedance(line, PlexosProperty.RESISTANCE, primary, impedance),
-        x=_impedance(line, PlexosProperty.REACTANCE, primary, impedance),
+        available=_derive_availability(line, window),
+        endpoints=_derive_endpoints(line),
+        r=_derive_impedance(line, PlexosProperty.RESISTANCE, primary, impedance),
+        x=_derive_impedance(line, PlexosProperty.REACTANCE, primary, impedance),
         tap=Decision.default(NOMINAL_TAP, _TAP_NOTE),
-        rating=_rating(line, window),
+        rating=_derive_rating(line, window),
         base_voltages=_derive_base_voltages(line, primary, secondary),
         power_units=Decision.default(SiennaUnitSystem.COMPONENT_BASE, LINE_UNITS_NOTE),
         base_power=Decision.default(SYSTEM_BASE_MVA, _BASE_POWER_NOTE),
@@ -1002,11 +1002,11 @@ def _derive_base_voltages(line: StagedLine, primary: float, secondary: float) ->
 def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
     return _LinkMapping(
         name=line.name,
-        available=_availability(line, window),
-        endpoints=_endpoints(line),
+        available=_derive_availability(line, window),
+        endpoints=_derive_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
-        ratings=_ratings(line, window),
-        marginal_cost=_marginal_cost(line),
+        ratings=_derive_ratings(line, window),
+        marginal_cost=_derive_marginal_cost(line),
         power_units=Decision.default(SiennaUnitSystem.NATURAL_UNITS, LINK_UNITS_NOTE),
         base_power=Decision.default(SYSTEM_BASE_MVA, _BASE_POWER_NOTE),
         reactive_power_limits=Decision.default(
@@ -1016,7 +1016,7 @@ def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
     )
 
 
-def _availability(line: StagedLine, window: _WindowValues) -> Decision:
+def _derive_availability(line: StagedLine, window: _WindowValues) -> Decision:
     """Whether the line is in service for the whole window, which Units less Units Out states.
 
     A line that leaves service for part of the window stays available, because a Sienna
@@ -1207,11 +1207,11 @@ def _record_against_line(
 def _build_line_value(line: StagedLine, plexos_property: str, value: float | None) -> SourceValue:
     """One flow property of a line, as the audit trail names it."""
     return SourceValue(
-        PlexosClass.LINE, line.name, plexos_property, value, _flow_unit(plexos_property)
+        PlexosClass.LINE, line.name, plexos_property, value, _choose_flow_unit(plexos_property)
     )
 
 
-def _flow_unit(plexos_property: str) -> str:
+def _choose_flow_unit(plexos_property: str) -> str:
     """PLEXOS states Max Rating in MVA and Max Flow in MW."""
     return UNIT_MVA if plexos_property == PlexosProperty.MAX_RATING else UNIT_MW
 
@@ -1325,7 +1325,7 @@ def _build_outage_source(line: StagedLine, window: _WindowValues) -> SourceValue
     return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, circuits.lowest)
 
 
-def _endpoints(line: StagedLine) -> Decision:
+def _derive_endpoints(line: StagedLine) -> Decision:
     sources = [
         SourceValue(PlexosClass.LINE, line.name, "Node From", line.endpoints.node_from),
         SourceValue(PlexosClass.LINE, line.name, "Node To", line.endpoints.node_to),
@@ -1339,7 +1339,7 @@ def _endpoints(line: StagedLine) -> Decision:
     return Decision.derived(value, sources, _ENDPOINTS_DERIVATION)
 
 
-def _impedance(
+def _derive_impedance(
     line: StagedLine,
     plexos_property: str,
     voltage: float,
@@ -1350,12 +1350,12 @@ def _impedance(
         return Decision.default(0.0, UNSTAGED_PLACEHOLDER_NOTE.format(property=plexos_property))
     stated = line.properties.get(plexos_property, 0.0)
     source = SourceValue(
-        PlexosClass.LINE, line.name, plexos_property, stated, _impedance_unit(impedance)
+        PlexosClass.LINE, line.name, plexos_property, stated, _choose_impedance_unit(impedance)
     )
     return Decision.derived(
         _convert_impedance_to_per_unit(stated, voltage, impedance),
         [source],
-        _impedance_derivation(impedance).format(property=plexos_property),
+        _choose_impedance_derivation(impedance).format(property=plexos_property),
     )
 
 
@@ -1372,22 +1372,22 @@ def _convert_impedance_to_per_unit(
     return stated * SYSTEM_BASE_MVA / voltage**2 if voltage else 0.0
 
 
-def _impedance_unit(impedance: PlexosNetworkConvention) -> str:
+def _choose_impedance_unit(impedance: PlexosNetworkConvention) -> str:
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return UNIT_PER_UNIT
     return UNIT_OHM
 
 
-def _impedance_derivation(impedance: PlexosNetworkConvention) -> str:
+def _choose_impedance_derivation(impedance: PlexosNetworkConvention) -> str:
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return _PER_UNIT_DERIVATION
     return _OHM_DERIVATION
 
 
-def _rating(line: StagedLine, window: _WindowValues) -> Decision:
+def _derive_rating(line: StagedLine, window: _WindowValues) -> Decision:
     """The rating of the line, which is the peak of the horizon where the model dates one."""
     plexos_property = window.rating_property
-    unit = _flow_unit(plexos_property)
+    unit = _choose_flow_unit(plexos_property)
     peak = window.find_usable_peak(line, plexos_property)
     if peak is not None:
         source = SourceValue(PlexosClass.LINE, line.name, plexos_property, peak, unit)
@@ -1414,7 +1414,7 @@ def _has_stated_value(line: StagedLine, series: LineSeries, plexos_property: str
     )
 
 
-def _marginal_cost(line: StagedLine) -> Decision:
+def _derive_marginal_cost(line: StagedLine) -> Decision:
     """What one MWh costs to move over the line, which Sienna prices nowhere."""
     charge = line.properties.get(PlexosProperty.WHEELING_CHARGE)
     if charge is None:
@@ -1438,13 +1438,13 @@ class _FlowBound(NamedTuple):
         return self.peak is not None
 
 
-def _ratings(line: StagedLine, window: _WindowValues) -> Decision:
+def _derive_ratings(line: StagedLine, window: _WindowValues) -> Decision:
     """The rating and the operational flow limit of a transport line, in megawatts."""
     bound = _choose_flow_bound(line, window)
     if bound is None:
-        return _unrated_ratings(line)
+        return _derive_unrated_ratings(line)
     return Decision.derived(
-        _build_ratings(bound.megawatts, _reverse_bound(line, bound, window)),
+        _build_ratings(bound.megawatts, _build_reverse_bound(line, bound, window)),
         _build_bound_sources(line, bound, window),
         _LIMITS_DERIVATION,
     )
@@ -1477,7 +1477,7 @@ def _find_flow_bound(
     return _FlowBound(stated, plexos_property, None)
 
 
-def _reverse_bound(line: StagedLine, bound: _FlowBound, window: _WindowValues) -> float:
+def _build_reverse_bound(line: StagedLine, bound: _FlowBound, window: _WindowValues) -> float:
     """What the line carries against its forward direction.
 
     A negative Min Flow states the reverse bound, at the deepest it reaches inside the window.
@@ -1513,10 +1513,10 @@ def _build_bound_sources(
     return sources
 
 
-def _unrated_ratings(line: StagedLine) -> Decision:
+def _derive_unrated_ratings(line: StagedLine) -> Decision:
     """A line that states no flow limit at all moves no power."""
     min_flow = line.properties.get(PlexosProperty.MIN_FLOW, 0.0)
-    note = _unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
+    note = _build_unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
     return Decision.default(_build_ratings(0.0, 0.0), _build_unrated_note(line, note))
 
 
@@ -1542,13 +1542,13 @@ def _build_ratings(forward_max: float, reverse_max: float) -> PerColumn:
     )
 
 
-def _unrated_min_flow_note(min_flow: float) -> str:
+def _build_unrated_min_flow_note(min_flow: float) -> str:
     return (
         f"Line carries a Min Flow of {min_flow} MW but no Max Flow to scale it "
         "against, so it moves power one way only"
     )
 
 
-def _property(line: StagedLine, plexos_property: str, default: float) -> float:
+def _build_stated_value(line: StagedLine, plexos_property: str, default: float) -> float:
     value = line.properties.get(plexos_property)
     return default if value is None else value
