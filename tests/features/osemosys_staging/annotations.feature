@@ -187,6 +187,42 @@ Feature: The objects part of a user mappings file and the inferences annotate ea
       | R2     | ATE1 |         | R2       | R2/ATE1 |
     And the file "decisions.md" contains "location R1: a fuel takes the location of its region"
 
+  Scenario: A member that a parameter names in one region is reported in that region alone
+    The annotation table holds one row for each region and each member, and a model of many
+    regions states nothing at all about nearly every pair of them. A report of each such pair
+    buries the rest, so only the pairs that a parameter names reach `decisions.md`.
+    Given the otoole set "REGION" holds "R1 R2"
+    And the otoole set "TECHNOLOGY" holds "WIND"
+    And the otoole parameter "TotalAnnualMaxCapacity" keyed by "REGION TECHNOLOGY YEAR" with default -1 has the rows:
+      | REGION | TECHNOLOGY | YEAR | VALUE |
+      | R1     | WIND       | 2030 | 50    |
+    When I stage the otoole model into "canonical"
+    Then the pipeline exit code is 0
+    And the canonical table "canonical/annotations/technology.parquet" has the rows:
+      | region | technology | kind | category | location | name    |
+      | R1     | WIND       |      |          | R1       | R1/WIND |
+      | R2     | WIND       |      |          | R2       | R2/WIND |
+    And the log contains "no kind fits 1 technology(ies) in their region, so each keeps an empty kind: R1/WIND"
+    And the file "decisions.md" contains "R1/WIND"
+    And the file "decisions.md" does not contain "R2/WIND"
+
+  Scenario: A row that cannot fill its location is reported for each member it matches
+    A row whose location template names a group that its own match does not capture gives no
+    location. The pair reaches no parameter of the model, and the user wrote the row, so the
+    report names it anyway and the user reads what their own row did.
+    Given the otoole set "REGION" holds "R1 R2"
+    And the otoole set "FUEL" holds "E1"
+    And the otoole parameter "SpecifiedAnnualDemand" keyed by "REGION FUEL YEAR" with default 0 has the rows:
+      | REGION | FUEL | YEAR | VALUE |
+      | R1     | E1   | 2030 | 100   |
+    And a file "user_mappings.yaml" containing the lines:
+      | line                                                                                                 |
+      | osemosys: {objects: {fuels: [{match: "^(?P<country>[A-Z]{2})?E1$", location: "{country}"}]}} |
+    When I stage the otoole model into "canonical"
+    Then the pipeline exit code is 0
+    And the file "decisions.md" contains "captures no country for E1"
+    And the file "decisions.md" contains "R2/E1"
+
   Scenario: A technology that no kind fits keeps an empty kind
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "IDLE"

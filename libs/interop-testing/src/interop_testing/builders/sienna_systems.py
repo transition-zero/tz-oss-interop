@@ -48,6 +48,18 @@ class ReservoirLevels(NamedTuple):
     inflow: float
 
 
+def _build_series_key(row: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """What names one series of the document: its owner type, its owner and its own name."""
+    return row.get("owner_type"), row.get("owner_name"), row.get("name")
+
+
+def _choose_initial_time(held: list[dict[str, Any]]) -> str:
+    """The start of the series that a replacement replaces, or the start of a new series."""
+    if not held:
+        return TIME_SERIES_INITIAL_TIME
+    return str(held[0]["initial_time"])
+
+
 class SiennaSystemBuilder:
     """Incrementally builds a Sienna system and serialises it once.
 
@@ -330,6 +342,17 @@ class SiennaSystemBuilder:
             }
         )
 
+    def _get_storage(self, name: str) -> dict[str, Any]:
+        for storage in self._storage:
+            if storage["name"] == name:
+                return storage
+        raise KeyError(f"no storage {name!r} added yet")
+
+    def set_storage_field(self, name: str, field: str, value: Any) -> None:
+        """Set one field of an EnergyReservoirStorage that the add call does not take."""
+        self._check_not_saved(f"{field} for EnergyReservoirStorage {name!r}")
+        self._get_storage(name)[field] = value
+
     def _generator_by_name(self, name: str) -> dict[str, Any]:
         for generator in self._generators:
             if generator["name"] == name:
@@ -381,6 +404,37 @@ class SiennaSystemBuilder:
                 "power_units": "NATURAL_UNITS",
             }
         )
+
+    def set_generator_quadratic_term(self, name: str, term: float) -> None:
+        """Bend the variable cost curve of one generator, which OSeMOSYS prices no activity by."""
+        self._check_not_saved(f"cost curve of generator {name!r}")
+        for row in self._generators:
+            if row["name"] != name:
+                continue
+            curve = row["operation_cost"]["variable_operation_cost"]["value_curve"]
+            curve["function_data"]["function_type"] = "QUADRATIC"
+            curve["function_data"]["quadratic_term"] = term
+            return
+        raise KeyError(f"the system holds no generator named {name!r}")
+
+    def set_generator_cost_curve_field(self, name: str, field: str, value: str) -> None:
+        """Set one scalar field of the variable cost curve of a generator, such as its basis."""
+        self._check_not_saved(f"cost curve of generator {name!r}")
+        self._generator_cost_curve(name)[field] = value
+
+    def set_generator_own_cost(self, name: str, cost: float) -> None:
+        """The variable operation and maintenance cost of a generator, in dollars for each
+        MWh."""
+        self._check_not_saved(f"cost curve of generator {name!r}")
+        curve = self._generator_cost_curve(name)
+        curve["vom_cost"]["function_data"]["proportional_term"] = cost
+
+    def _generator_cost_curve(self, name: str) -> dict[str, Any]:
+        for row in self._generators:
+            if row["name"] == name:
+                curve: dict[str, Any] = row["operation_cost"]["variable_operation_cost"]
+                return curve
+        raise KeyError(f"the system holds no generator named {name!r}")
 
     def set_load_power_units(self, name: str, power_units: str) -> None:
         self._check_not_saved(f"power_units for PowerLoad {name!r}")
@@ -710,6 +764,27 @@ class SiennaSystemBuilder:
             }
         )
 
+    def _get_reservoir(self, name: str) -> dict[str, Any]:
+        for reservoir in self._reservoirs:
+            if reservoir["name"] == name:
+                return reservoir
+        raise KeyError(f"no reservoir {name!r} added yet")
+
+    def set_reservoir_field(self, name: str, field: str, value: Any) -> None:
+        """Set one field of a HydroReservoir that the add call does not take."""
+        self._check_not_saved(f"{field} for HydroReservoir {name!r}")
+        self._get_reservoir(name)[field] = value
+
+    def add_reservoir_turbine(self, name: str, turbine: str) -> None:
+        """Name one HydroTurbine among the downstream turbines of a HydroReservoir."""
+        self._check_not_saved(f"downstream turbine {turbine!r} for HydroReservoir {name!r}")
+        reservoir = self._get_reservoir(name)
+        turbine_id = self._generator_by_name(turbine)["id"]
+        downstream = reservoir.setdefault("downstream_turbines", [])
+        if turbine_id in downstream:
+            raise KeyError(f"HydroReservoir {name!r} already feeds {turbine!r}")
+        downstream.append(turbine_id)
+
     def add_unknown_component(self, type_name: str, name: str) -> None:
         """Add a row under a type name that SiennaSchemas does not define."""
         self._check_not_saved(f"{type_name} {name!r}")
@@ -756,6 +831,13 @@ class SiennaSystemBuilder:
         link["rating_from"] = rating_from
         link["rating_to"] = rating_to
 
+    def set_link_flow_limit(self, name: str, from_to_max: float, to_from_max: float) -> None:
+        """The megawatts that an HVDC line carries each way, which the add call sets to 0 back."""
+        self._check_not_saved(f"operational flow limit for HVDC line {name!r}")
+        limit = self._link_by_name(name)["operational_flow_limit"]
+        limit["from_to_max"] = from_to_max
+        limit["to_from_max"] = to_from_max
+
     def set_link_constant_loss(self, name: str, megawatts: float) -> None:
         self._check_not_saved(f"constant loss for HVDC line {name!r}")
         self._link_by_name(name)["loss"]["value_curve"]["function_data"]["constant_term"] = (
@@ -774,6 +856,29 @@ class SiennaSystemBuilder:
         """Add a series whose first value falls at ``start``, not at the default start."""
         self._check_not_saved(f"time series {name!r} for {owner_name!r}")
         self._time_series.append(single_time_series(owner_type, owner_name, name, values, start))
+
+    def set_time_series_resolution(
+        self, owner_type: str, owner_name: str, name: str, values: list[float], hours: int
+    ) -> None:
+        """Replace the series of one owner with one whose step is ``hours``.
+
+        The replacement keeps the start of the series that it replaces, so a fixture that
+        states its own start keeps that start and only its step changes.
+        """
+        self._check_not_saved(f"time series {name!r} for {owner_name!r}")
+        key = (owner_type, owner_name, name)
+        held = [row for row in self._time_series if _build_series_key(row) == key]
+        self._time_series = [row for row in self._time_series if _build_series_key(row) != key]
+        self._time_series.append(
+            single_time_series(
+                owner_type,
+                owner_name,
+                name,
+                values,
+                initial_time=_choose_initial_time(held),
+                resolution_seconds=hours * TIME_SERIES_RESOLUTION_SECONDS,
+            )
+        )
 
     def add_arc_time_series(self, line: str, name: str, values: list[float]) -> None:
         """Add a per-unit series that the Arc of a Line owns, which has no name."""
@@ -831,14 +936,23 @@ class SiennaSystemBuilder:
         The file and the value column are the ones that the kind of the owner states for the
         field, so a reader finds the values where it looks for them.
         """
+        self.add_companion_series_from(
+            owner_type, owner_name, field, values, TIME_SERIES_INITIAL_TIME
+        )
+
+    def add_companion_series_from(
+        self, owner_type: str, owner_name: str, field: str, values: list[float], start: str
+    ) -> None:
+        """Add a companion series whose first value falls at ``start``, not at the default
+        start."""
         companion = get_companion(ExtensionKind(KIND_BY_SIENNA_TYPE[owner_type]))
         filename = companion.filename
         column = companion.columns[field]
         self.add_ext(owner_type, owner_name, {field: filename})
-        start = datetime.fromisoformat(TIME_SERIES_INITIAL_TIME)
+        first = datetime.fromisoformat(start)
         step = timedelta(seconds=TIME_SERIES_RESOLUTION_SECONDS)
         self._companions.setdefault(filename, []).extend(
-            {"snapshot": start + index * step, "name": owner_name, column: value}
+            {"snapshot": first + index * step, "name": owner_name, column: value}
             for index, value in enumerate(values)
         )
 

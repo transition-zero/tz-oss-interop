@@ -26,6 +26,7 @@ Feature: A pull request mutates only the files that it changes
       | interop/plugins/sources/plexos_patterns.py   |         |
       | interop/plugins/sources/plexos_horizon.py, interop/plugins/sources/plexos_tables.py | |
       | interop/core/extension_records.py            |         |
+      | interop/plugins/validators/sienna/fuel_supply.py |     |
 
   Scenario: no target makes a report that skips the run by choice
     Given a pull request run with no mutation target

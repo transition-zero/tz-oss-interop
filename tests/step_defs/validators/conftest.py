@@ -4,9 +4,16 @@ from pathlib import Path
 
 import pytest
 import yaml
+from interop_testing.builders.sienna_documents import (
+    sienna_extensions_filename,
+    sienna_h5_filename,
+)
+from interop_testing.builders.sienna_systems import SiennaSystemBuilder
 from pytest_bdd import parsers, when
 
 from tests.step_defs.conftest import invoke_validate
+
+_SYSTEM_PATH = Path("inputs/system.json")
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +40,25 @@ def pipeline_user_mappings() -> None:
         ),
         encoding="utf-8",
     )
+
+
+@when(parsers.parse('I validate the Sienna system against the pipeline "{pipeline}"'))
+def run_validate_sienna(
+    monkeypatch: pytest.MonkeyPatch,
+    sienna_system_builder: SiennaSystemBuilder,
+    pipeline: str,
+) -> None:
+    """Write the built system and its companions, then run validate over them."""
+    sienna_system_builder.save(_SYSTEM_PATH)
+    directory = _SYSTEM_PATH.parent
+    sidecar = directory / sienna_extensions_filename(_SYSTEM_PATH)
+    answers: dict[str, str] = {
+        "source_system_json_path": str(_SYSTEM_PATH),
+        "source_time_series_h5_path": str(directory / sienna_h5_filename(_SYSTEM_PATH)),
+    }
+    if sidecar.is_file():
+        answers["source_extensions_json_path"] = str(sidecar)
+    invoke_validate(monkeypatch, "sienna", "osemosys-csv", pipeline, **answers)
 
 
 @when(parsers.parse('I run validate against "{nc_path}" pipeline "{pipeline}"'))

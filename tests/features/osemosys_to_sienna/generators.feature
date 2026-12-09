@@ -724,6 +724,19 @@ Feature: osemosys-csv-to-sienna turns the supply technologies of one model year 
         | carriers: [                                                                                                                  |
         | {osemosys_category: gas-cc, sienna_component_type: ThermalStandard, sienna_fuel_type: NATURAL_GAS, sienna_prime_mover_type: CC}] |
 
+    Scenario: A plant that states no emission rate of its own states an empty own rate
+      The LNG terminal that sells the gas emits 50 t of CO2 for each GWh of gas, and the plant
+      itself emits nothing. The record of the plant states an empty own rate, and not no own
+      rate at all, so a reader of the sidecar counts the emission of the gas at the terminal
+      alone.
+      Given the otoole parameter "EmissionActivityRatio" keyed by "REGION TECHNOLOGY EMISSION MODE_OF_OPERATION YEAR" with default 0 has the rows:
+        | REGION | TECHNOLOGY | EMISSION | MODE_OF_OPERATION | YEAR | VALUE |
+        | R1     | ATGASLNG   | CO2      | 1                 | 2030 | 50    |
+      When I translate the otoole model to Sienna for the year "2030"
+      Then the pipeline exit code is 0
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASCC" having "own_emission_rates_t_per_mwh" set to {}
+      And the file "outputs/extensions.json" parses as JSON generator extension record for "ATGASCC" having "emission_rates_t_per_mwh" set to {"CO2": 0.1}
+
     Scenario: A plant states the bus of its fuel, and its cost and its emissions without the fuel
       The plant burns 2 MWh of gas for each MWh of electricity. Its own cost is 1 $/MWh, and
       its own 0.1 t/MWh of CO2 costs 1 $/MWh more. Its Sienna fuel comes from the cheapest
