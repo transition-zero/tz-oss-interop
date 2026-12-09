@@ -156,6 +156,7 @@ _USER_MAPPINGS_PROMPT = "User mappings file?"
 _SIDE_USER_MAPPINGS_PROMPT = "User mappings file for {framework}?"
 # Every field of the schema states a default, so the run works with no file at all.
 _OPTIONAL_MAPPINGS_HINT = "(optional)"
+_DEFAULT_MAPPINGS_PATH = "inputs/user_mappings.yaml"
 
 
 def _prompt_user_mappings(
@@ -176,12 +177,20 @@ def _prompt_user_mappings(
         return None
     mapping_path_str = questionary.path(
         f"{_build_prompt(prompt, needed)}  {PATH_PROMPT_HINT}",
-        default=replay.get(DetailKey.USER_MAPPINGS_PATH, "inputs/user_mappings.yaml"),
+        default=_build_default_path(needed, replay),
     ).ask()
-    if mapping_path_str is None:
+    if mapping_path_str is None or not mapping_path_str.strip():
         return _choose_escape_outcome(needed)
     details[DetailKey.USER_MAPPINGS_PATH] = mapping_path_str
     return to_location(mapping_path_str)
+
+
+def _build_default_path(needed: UserMappingsNeed, replay: dict[str, Any]) -> str:
+    """An optional prompt offers no path, so the Enter key alone leaves the defaults in place."""
+    replayed = replay.get(DetailKey.USER_MAPPINGS_PATH)
+    if replayed is not None:
+        return str(replayed)
+    return "" if needed is UserMappingsNeed.OPTIONAL else _DEFAULT_MAPPINGS_PATH
 
 
 def _build_prompt(prompt: str, needed: UserMappingsNeed) -> str:

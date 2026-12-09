@@ -86,25 +86,35 @@ def _has_membership_columns(memberships: pl.LazyFrame) -> bool:
     return PlexosMembershipCol.PARENT_CLASS in memberships.collect_schema().names()
 
 
-def list_banded_properties(
+def build_banded_properties(
     properties: pl.LazyFrame, plexos_class: PlexosClass
 ) -> dict[str, frozenset[str]]:
-    """The properties of each object that state more than one band.
+    """The properties of each object that state more than one band, keyed by object name.
 
     ``collapse_properties_by_object`` reduces the bands of such a property to one number, so
-    a caller that needs to know a band was there asks here.
+    a caller that needs to know a band was there asks here. A row whose value sits in a data
+    file states its band and no number, so the bands and never the rows are counted.
     """
-    counts: dict[str, dict[str, int]] = {}
-    for row in read_property_rows(properties, plexos_class).iter_rows(named=True):
-        if row[PlexosPropertyCol.VALUE] is None:
-            continue
-        by_property = counts.setdefault(row[PlexosPropertyCol.CHILD_OBJECT], {})
-        name = row[PlexosPropertyCol.PROPERTY]
-        by_property[name] = by_property.get(name, 0) + 1
+    bands = _build_bands_by_property(properties, plexos_class)
     return {
-        name: frozenset(property_name for property_name, count in by_property.items() if count > 1)
-        for name, by_property in counts.items()
+        name: frozenset(
+            property_name for property_name, seen in by_property.items() if len(seen) > 1
+        )
+        for name, by_property in bands.items()
     }
+
+
+def _build_bands_by_property(
+    properties: pl.LazyFrame, plexos_class: PlexosClass
+) -> dict[str, dict[str, set[Any]]]:
+    """Every band each property of each object states, which a dated row repeats."""
+    bands: dict[str, dict[str, set[Any]]] = {}
+    for row in read_property_rows(properties, plexos_class).iter_rows(named=True):
+        by_property = bands.setdefault(row[PlexosPropertyCol.CHILD_OBJECT], {})
+        by_property.setdefault(row[PlexosPropertyCol.PROPERTY], set()).add(
+            row[PlexosPropertyCol.BAND]
+        )
+    return bands
 
 
 def collapse_properties_by_object(

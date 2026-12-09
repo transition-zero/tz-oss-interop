@@ -284,7 +284,7 @@ connects nothing, so the translator leaves it out and records it.
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window, else `True` | `derived` or `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
 
 The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
@@ -354,7 +354,7 @@ tolerance.
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window, else `True` | `derived` or `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
@@ -390,7 +390,8 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 
 A line that flows in two directions has a negative `Min Flow`, so its lower limit is
 negative. A line that flows one way has a lower limit of zero. Where the window dates the
-`Min Flow`, the deepest reverse flow of the window applies.
+`Min Flow`, the deepest reverse flow of the window applies, and `decisions.md` records that
+the shape of the reverse limit did not travel.
 
 `Max Flow` is the limit of a line that moves power between its limits, so it answers first.
 A line that names no `Max Flow` is bounded by the `Max Rating` it does name. A stated zero is

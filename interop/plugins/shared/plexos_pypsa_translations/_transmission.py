@@ -33,9 +33,9 @@ from interop.plugins.shared.plexos_constants import (
 from interop.plugins.shared.plexos_line_spans import ValueSpan, build_line_spans
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     MultiValueRule,
+    build_banded_properties,
     built_bus_names,
     collapse_properties_by_object,
-    list_banded_properties,
     read_unstaged_placeholders,
     relate_child,
 )
@@ -165,7 +165,7 @@ _VOLTAGE_ANGLE_NOTE = "PLEXOS has no voltage-angle limits; v_ang_min and v_ang_m
 _P_NOM_DERIVATION = "the line Max Flow"
 _RATED_P_NOM_DERIVATION = "the line Max Rating, which bounds a line stating no Max Flow"
 _P_NOM_NOTE = "Line carries neither Max Flow nor Max Rating; p_nom defaults to 0.0"
-_P_MIN_PU_DERIVATION = "Min Flow / Max Flow"
+_P_MIN_PU_DERIVATION = "Min Flow over the limit that bounds the forward flow"
 _RATED_P_MIN_PU_DERIVATION = "the line flow limit, which holds against the forward direction too"
 _P_MIN_PU_NOTE = "Line carries no Min Flow, so it moves power one way only"
 _P_MAX_PU_NOTE = "full forward capacity available; p_max_pu defaults to 1.0"
@@ -340,7 +340,7 @@ def read_transmission(state: State) -> TransmissionSource:
     unstaged = read_unstaged_placeholders(state, PlexosClass.LINE)
     endpoints_by_line = _endpoints_by_line(state)
     spans = _build_impedance_spans(state)
-    banded = list_banded_properties(
+    banded = build_banded_properties(
         state.source_topology[PlexosResolvedTable.PROPERTIES], PlexosClass.LINE
     )
     names = sorted(source.select(PlexosObjectCol.NAME).collect()[PlexosObjectCol.NAME])
@@ -360,7 +360,7 @@ def read_transmission(state: State) -> TransmissionSource:
         endpointless=tuple(
             EndpointlessLine(
                 name,
-                _read_impedance(
+                _build_impedance_reading(
                     properties.get(name, {}),
                     tuple(unstaged.get(name, [])),
                     spans.get(name, {}),
@@ -391,7 +391,7 @@ def _build_staged_line(
     banded: frozenset[str],
 ) -> StagedLine:
     readable = {key: value for key, value in properties.items() if key not in unstaged}
-    impedance = _read_impedance(properties, unstaged, spans)
+    impedance = _build_impedance_reading(properties, unstaged, spans)
     return StagedLine(
         name=name,
         endpoints=endpoints,
@@ -404,7 +404,7 @@ def _build_staged_line(
     )
 
 
-def _read_impedance(
+def _build_impedance_reading(
     properties: dict[str, float],
     unstaged: tuple[str, ...],
     spans: Mapping[str, ValueSpan],
@@ -701,11 +701,16 @@ def is_bounded_either_way(line: StagedLine, plexos_property: str) -> bool:
     return line.is_zero_impedance or plexos_property == PlexosProperty.MAX_RATING
 
 
+def _choose_bound_property(line: StagedLine) -> str:
+    """The limit that bounds the forward flow of a transport line."""
+    if _is_rated_by_thermal_limit(line):
+        return PlexosProperty.MAX_RATING
+    return PlexosProperty.MAX_FLOW
+
+
 def _choose_either_way_bound(line: StagedLine) -> str | None:
     """The limit of a line that moves power either way, or None where the line is one way."""
-    plexos_property = (
-        PlexosProperty.MAX_RATING if _is_rated_by_thermal_limit(line) else PlexosProperty.MAX_FLOW
-    )
+    plexos_property = _choose_bound_property(line)
     if plexos_property in line.properties and is_bounded_either_way(line, plexos_property):
         return plexos_property
     return None
@@ -736,11 +741,12 @@ def _p_min_pu(line: StagedLine, p_nom: float) -> Decision:
         return _p_min_pu_from_rating(line)
     if not p_nom:
         return Decision.default(_NO_REVERSE_FLOW, _unrated_min_flow_note(min_flow))
+    bound_property = _choose_bound_property(line)
     return Decision.derived(
         min_flow / p_nom,
         [
             _line_source(line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW),
-            _line_source(line.name, PlexosProperty.MAX_FLOW, p_nom, UNIT_MW),
+            _line_source(line.name, bound_property, p_nom, UNIT_MW),
         ],
         _P_MIN_PU_DERIVATION,
     )

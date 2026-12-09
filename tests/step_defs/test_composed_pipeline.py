@@ -777,6 +777,11 @@ def run_translate_with_user_mappings(
     invoke_translate(monkeypatch, "alpha", "gamma", pipeline, user_mappings_path=user_mappings_path)
 
 
+@when(parsers.parse('I run translate pipeline "{pipeline}" answering the mappings prompt'))
+def run_translate_answering_mappings_prompt(monkeypatch: pytest.MonkeyPatch, pipeline: str) -> None:
+    invoke_translate(monkeypatch, "alpha", "gamma", pipeline, user_mappings_path="")
+
+
 @when(parsers.parse('I run translate headlessly with pipeline "{pipeline}" keeping staging'))
 def run_translate_keeping_staging(monkeypatch: pytest.MonkeyPatch, pipeline: str) -> None:
     invoke_main(monkeypatch, ["headless_cli", "--pipeline", pipeline, "--keep-staging"])

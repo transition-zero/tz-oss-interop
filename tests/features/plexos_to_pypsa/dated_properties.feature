@@ -736,6 +736,7 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 400
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.75
+    And the log contains "state a Min Flow that changes inside the window"
 
   Scenario: a tie that steps impedance above zero stays an electrical line
     Given a Plexos model

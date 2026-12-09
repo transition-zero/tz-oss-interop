@@ -175,6 +175,15 @@ Feature: composed pipeline
     Then the file "outputs/final.json" contains "from the file"
     And the user was asked for a mappings file exactly once
 
+  Scenario: an optional mappings prompt that the user answers with nothing leaves the defaults
+    An optional prompt offers no path, so the user who holds no file answers it with nothing
+    and the run reads its own defaults.
+    Given a step plugin "report_setting" reading a mappings schema of defaults
+    And a pipeline "beta-to-gamma" reporting its setting and writing to "outputs/final.json"
+    And a composed pipeline "alpha-to-gamma" chaining "alpha-to-beta" then "beta-to-gamma"
+    When I run translate pipeline "alpha-to-gamma" answering the mappings prompt
+    Then the file "outputs/final.json" contains "the default"
+
   Scenario: a mappings file a later leg derives cannot satisfy an earlier one
     Given a step plugin "report_carriers" recording the carriers it was given
     And a carrier mappings file "inputs/carriers.yaml" naming "gas_cc"

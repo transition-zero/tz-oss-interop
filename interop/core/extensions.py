@@ -574,6 +574,10 @@ class ReserveCompanionCol(StrEnum):
     REQUIREMENT_MW = "requirement_mw"
 
 
+# The sidecar field that names the companion parquet a component carries.
+RATING_SERIES_FIELD = "rating_series"
+
+
 class Companion(NamedTuple):
     """The parquet a kind's series live in, and the value column of each field that names it.
 
@@ -599,10 +603,12 @@ _COMPANIONS: dict[ExtensionKind, Companion] = {
         "storage.parquet",
         {
             "inflow_series": StorageCompanionCol.INFLOW_MW,
-            "rating_series": StorageCompanionCol.RATING_PU,
+            RATING_SERIES_FIELD: StorageCompanionCol.RATING_PU,
         },
     ),
-    ExtensionKind.LINE: Companion("lines.parquet", {"rating_series": LineCompanionCol.S_MAX_PU}),
+    ExtensionKind.LINE: Companion(
+        "lines.parquet", {RATING_SERIES_FIELD: LineCompanionCol.S_MAX_PU}
+    ),
     ExtensionKind.CONTROLLABLE_LINE: Companion(
         "controllable_lines.parquet", {"p_max_pu_series": ControllableLineCompanionCol.P_MAX_PU}
     ),

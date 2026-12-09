@@ -70,24 +70,36 @@ class LineSeries:
 
     def _build_property_shares(self, plexos_property: str, names: list[str]) -> pl.LazyFrame:
         """Each staged value of one property, as the share of the peak of its own line."""
-        peaks = pl.LazyFrame(
+        return (
+            self.table_by_property[plexos_property]
+            .join(
+                self._build_peak_table(plexos_property, names),
+                on=StagedTimeSeriesCol.COMPONENT,
+                how="inner",
+            )
+            .rename({StagedTimeSeriesCol.SNAPSHOT: CompanionSeriesCol.SNAPSHOT})
+            .select(
+                pl.col(CompanionSeriesCol.SNAPSHOT),
+                pl.col(StagedTimeSeriesCol.COMPONENT).alias(CompanionSeriesCol.NAME),
+                _express_share(),
+            )
+        )
+
+    def _build_peak_table(self, plexos_property: str, names: list[str]) -> pl.LazyFrame:
+        """The peak each named line reaches in one property, as a table to join on."""
+        return pl.LazyFrame(
             {
                 StagedTimeSeriesCol.COMPONENT: names,
                 _PEAK: [self.peak_by_line[(name, plexos_property)] for name in names],
             }
         )
-        return (
-            self.table_by_property[plexos_property]
-            .join(peaks, on=StagedTimeSeriesCol.COMPONENT, how="inner")
-            .rename({StagedTimeSeriesCol.SNAPSHOT: CompanionSeriesCol.SNAPSHOT})
-            .select(
-                pl.col(CompanionSeriesCol.SNAPSHOT),
-                pl.col(StagedTimeSeriesCol.COMPONENT).alias(CompanionSeriesCol.NAME),
-                (
-                    pl.col(StagedTimeSeriesCol.VALUE).clip(lower_bound=_NO_RATING) / pl.col(_PEAK)
-                ).alias(LineCompanionCol.S_MAX_PU),
-            )
-        )
+
+
+def _express_share() -> pl.Expr:
+    """One staged rating, as the share of the peak of its own line."""
+    return (pl.col(StagedTimeSeriesCol.VALUE).clip(lower_bound=_NO_RATING) / pl.col(_PEAK)).alias(
+        LineCompanionCol.S_MAX_PU
+    )
 
 
 NO_LINE_SERIES = LineSeries(

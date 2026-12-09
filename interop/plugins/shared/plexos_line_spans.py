@@ -42,6 +42,18 @@ class ValueSpan(NamedTuple):
         return self.lowest == self.highest
 
 
+class DifferenceSpan(NamedTuple):
+    """The span of a difference, and both sides of it where the difference is highest.
+
+    A caller that records what it read names each side at one snapshot of the window, so the
+    two numbers it names never state a difference that no snapshot holds.
+    """
+
+    span: ValueSpan
+    minuend: float
+    subtrahend: float
+
+
 class StaticPair(NamedTuple):
     """What each side of a difference holds for a line whose model dates that side."""
 
@@ -54,7 +66,7 @@ def build_line_spans(state: State, plexos_property: str) -> dict[str, ValueSpan]
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
         return {}
-    return _read_spans(staged)
+    return _build_spans(staged)
 
 
 def build_difference_spans(
@@ -62,7 +74,7 @@ def build_difference_spans(
     minuend_property: str,
     subtrahend_property: str,
     statics: Mapping[str, StaticPair],
-) -> dict[str, ValueSpan]:
+) -> dict[str, DifferenceSpan]:
     """The span of one property less another, snapshot by snapshot, for each line that dates one.
 
     The two properties meet on the snapshot and never on the span, so the lowest of the
@@ -70,14 +82,14 @@ def build_difference_spans(
     replicates reads at its most favourable, because the difference answers whether the line
     is ever in service.
     """
-    minuend = _read_highest_of_snapshot(state, minuend_property, _MINUEND)
-    subtrahend = _read_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
+    minuend = _build_highest_of_snapshot(state, minuend_property, _MINUEND)
+    subtrahend = _build_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
     if minuend is None and subtrahend is None:
         return {}
-    return _read_spans(_express_difference(_join_sides(minuend, subtrahend), statics))
+    return _build_spans_with_sides(_express_difference(_join_sides(minuend, subtrahend), statics))
 
 
-def _read_highest_of_snapshot(
+def _build_highest_of_snapshot(
     state: State, plexos_property: str, alias: str
 ) -> pl.LazyFrame | None:
     """The highest value this property takes at each snapshot of each line."""
@@ -87,7 +99,9 @@ def _read_highest_of_snapshot(
     return _group_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).max().alias(alias))
 
 
-def _read_lowest_of_snapshot(state: State, plexos_property: str, alias: str) -> pl.LazyFrame | None:
+def _build_lowest_of_snapshot(
+    state: State, plexos_property: str, alias: str
+) -> pl.LazyFrame | None:
     """The lowest value this property takes at each snapshot of each line."""
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
@@ -117,12 +131,47 @@ def _join_sides(minuend: pl.LazyFrame | None, subtrahend: pl.LazyFrame | None) -
 
 def _express_difference(joined: pl.LazyFrame, statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
     """The difference at each snapshot, with the side the model does not date held steady."""
-    difference = _express_side(_MINUEND, _STATIC_MINUEND) - _express_side(
-        _SUBTRAHEND, _STATIC_SUBTRAHEND
+    return (
+        joined.join(_build_static_table(statics), on=StagedTimeSeriesCol.COMPONENT, how="left")
+        .with_columns(
+            _express_side(_MINUEND, _STATIC_MINUEND).alias(_MINUEND),
+            _express_side(_SUBTRAHEND, _STATIC_SUBTRAHEND).alias(_SUBTRAHEND),
+        )
+        .with_columns((pl.col(_MINUEND) - pl.col(_SUBTRAHEND)).alias(StagedTimeSeriesCol.VALUE))
     )
-    return joined.join(
-        _build_static_table(statics), on=StagedTimeSeriesCol.COMPONENT, how="left"
-    ).with_columns(difference.alias(StagedTimeSeriesCol.VALUE))
+
+
+def _build_spans_with_sides(table: pl.LazyFrame) -> dict[str, DifferenceSpan]:
+    """The span of the difference of each line, beside both sides at its highest snapshot."""
+    spans = _build_spans(table)
+    sides = _build_highest_sides(table)
+    return {
+        name: DifferenceSpan(span, *sides[name]) for name, span in spans.items() if name in sides
+    }
+
+
+def _build_highest_sides(table: pl.LazyFrame) -> dict[str, tuple[float, float]]:
+    """Both sides of the difference, at the snapshot where the difference is highest."""
+    sides = (
+        table.group_by(StagedTimeSeriesCol.COMPONENT)
+        .agg(_express_at_highest(_MINUEND), _express_at_highest(_SUBTRAHEND))
+        .collect()
+    )
+    return {
+        name: (float(minuend), float(subtrahend))
+        for name, minuend, subtrahend in zip(
+            sides[StagedTimeSeriesCol.COMPONENT].to_list(),
+            sides[_MINUEND].to_list(),
+            sides[_SUBTRAHEND].to_list(),
+            strict=True,
+        )
+        if minuend is not None and subtrahend is not None
+    }
+
+
+def _express_at_highest(column: str) -> pl.Expr:
+    """One side of the difference, where the difference reaches its highest."""
+    return pl.col(column).sort_by(StagedTimeSeriesCol.VALUE, descending=True).first().alias(column)
 
 
 def _express_side(column: str, static_column: str) -> pl.Expr:
@@ -146,10 +195,15 @@ def _build_static_table(statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
     )
 
 
-def _read_spans(staged: pl.LazyFrame) -> dict[str, ValueSpan]:
+def _build_spans(staged: pl.LazyFrame) -> dict[str, ValueSpan]:
     """The lowest, the highest and the opening value of each line in the staged table."""
+    return _build_spans_by_line(_read_span_rows(staged))
+
+
+def _read_span_rows(staged: pl.LazyFrame) -> pl.DataFrame:
+    """One row for each line, holding the three numbers a span states."""
     value = pl.col(StagedTimeSeriesCol.VALUE)
-    spans = (
+    return (
         staged.sort(StagedTimeSeriesCol.SNAPSHOT)
         .group_by(StagedTimeSeriesCol.COMPONENT)
         .agg(
@@ -159,6 +213,10 @@ def _read_spans(staged: pl.LazyFrame) -> dict[str, ValueSpan]:
         )
         .collect()
     )
+
+
+def _build_spans_by_line(spans: pl.DataFrame) -> dict[str, ValueSpan]:
+    """The span of each line, leaving out a line whose rows state nothing."""
     return {
         name: ValueSpan(float(lowest), float(highest), float(opening))
         for name, lowest, highest, opening in zip(
