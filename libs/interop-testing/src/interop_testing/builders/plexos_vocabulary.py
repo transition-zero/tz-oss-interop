@@ -129,5 +129,8 @@ INCLUDE_PROPERTY = "Include"
 VOLL_PROPERTY = "VoLL"
 # A Scenario's read-order priority is a PLEXOS object attribute, not a property.
 READ_ORDER_ATTRIBUTE = "Read Order"
+# The position of a Node is a PLEXOS object attribute too, stated in degrees.
+LATITUDE_ATTRIBUTE = "Latitude"
+LONGITUDE_ATTRIBUTE = "Longitude"
 # Every PLEXOS object carries a category; the fixtures use one shared default.
 DEFAULT_CATEGORY = "-"

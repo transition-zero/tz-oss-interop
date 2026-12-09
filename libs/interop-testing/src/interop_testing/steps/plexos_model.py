@@ -40,6 +40,23 @@ def given_model_contains_node(
     plexos_model_builder.add_node(name, region=region)
 
 
+@given(
+    parsers.parse(
+        'the model contains node "{name}" in region "{region}"'
+        " at latitude {latitude:g} longitude {longitude:g}"
+    )
+)
+def given_model_contains_node_at_a_position(
+    plexos_model_builder: PlexosModelBuilder,
+    name: str,
+    region: str,
+    latitude: float,
+    longitude: float,
+) -> None:
+    """A node whose t_attribute_data states where it sits, in degrees."""
+    plexos_model_builder.add_node(name, region=region, latitude=latitude, longitude=longitude)
+
+
 @given(parsers.parse('the model contains zone "{name}" holding nodes "{nodes}"'))
 def given_model_contains_zone(
     plexos_model_builder: PlexosModelBuilder, name: str, nodes: str

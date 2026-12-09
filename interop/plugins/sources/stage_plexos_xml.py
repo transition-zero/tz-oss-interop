@@ -12,6 +12,8 @@ Parses the ``<MasterDataSet>`` XML into its ``t_*`` tables, then stages:
   is file-backed;
 - ``topology/dated_properties.parquet``, every row of a property the model dates
   before it is narrowed to the window, each beside the dates it applies between;
+- ``topology/attributes.parquet``, each value an object states in ``t_attribute_data``,
+  with its object and its attribute resolved back to names;
 - one ``source_time_series`` frame per (owner class, property) whose value comes
   from an external CSV, streamed in as ``(snapshot, component, sample, value)`` rows.
   ``sample`` is null except where the CSV carries one column per Monte Carlo
@@ -44,6 +46,7 @@ from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.plexos_constants import (
+    PlexosAttributeCol,
     PlexosMembershipCol,
     PlexosObjectCol,
     PlexosPropertyCol,
@@ -97,6 +100,9 @@ from interop.plugins.sources.plexos_scenarios import (
     build_scenario_overlay,
 )
 from interop.plugins.sources.plexos_tables import (
+    ATTRIBUTE_DATA_TABLE,
+    ATTRIBUTE_ID,
+    ATTRIBUTE_TABLE,
     CLASS_ID,
     CLASS_TABLE,
     DATA_ID,
@@ -114,6 +120,7 @@ from interop.plugins.sources.plexos_tables import (
     RowsByTable,
     build_data_reference,
     build_name_lookup,
+    build_object_identity_lookup,
 )
 from interop.plugins.sources.plexos_timeslices import TimesliceSource, is_timeslice_include
 from interop.ports.outbound.filesystem import FilesystemPort, Location
@@ -269,9 +276,13 @@ class StagePlexosXml(StagedSource):
         memberships = PlexosResolvedTable.MEMBERSHIPS
         properties = PlexosResolvedTable.PROPERTIES
         dated = PlexosResolvedTable.DATED_PROPERTIES
+        attributes = PlexosResolvedTable.ATTRIBUTES
         topology[memberships] = self._stage_table(memberships, resolved.memberships, staging_dir)
         topology[properties] = self._stage_table(properties, resolved.properties, staging_dir)
         topology[dated] = self._stage_table(dated, resolved.dated_properties, staging_dir)
+        topology[attributes] = self._stage_table(
+            attributes, resolved.attributes, staging_dir, _ATTRIBUTES_SCHEMA
+        )
         return topology
 
     def _stage(self, objects_by_class: _RowsByClass, staging_dir: Path) -> dict[str, pl.LazyFrame]:
@@ -280,12 +291,21 @@ class StagePlexosXml(StagedSource):
             for class_name, rows in objects_by_class.items()
         }
 
-    def _stage_table(self, name: str, rows: _Rows, staging_dir: Path) -> pl.LazyFrame:
+    def _stage_table(
+        self,
+        name: str,
+        rows: _Rows,
+        staging_dir: Path,
+        schema: dict[str, pl.DataType | type[pl.DataType]] | None = None,
+    ) -> pl.LazyFrame:
         out = staging_dir / _TOPOLOGY_SUBDIR / f"{name}.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
         # PLEXOS exports omit optional elements; without scanning every row, a
         # key first appearing after the inference window is silently dropped.
-        pl.DataFrame(rows, infer_schema_length=None).write_parquet(out)
+        if schema is None:
+            pl.DataFrame(rows, infer_schema_length=None).write_parquet(out)
+        else:
+            pl.DataFrame(rows, schema=schema).write_parquet(out)
         return pl.scan_parquet(out)
 
     def _stage_time_series(
@@ -441,7 +461,8 @@ class _ResolvedDataset:
     ``stepped_properties`` holds every value a property takes within the window, and only
     for the properties that take more than one, so a consumer can read the shape.
     ``dated_properties`` holds every row of a property the model dates, with the dates it
-    applies between, narrowed to no window at all. ``dated_file_paths`` names each data
+    applies between, narrowed to no window at all. ``attributes`` holds each value an
+    object states for an attribute of its class. ``dated_file_paths`` names each data
     file that the source read as dated values by object, which stages no series.
     """
 
@@ -450,6 +471,7 @@ class _ResolvedDataset:
     properties: _Rows
     stepped_properties: _Rows
     dated_properties: _Rows
+    attributes: _Rows
     dated_file_paths: set[str]
 
 
@@ -477,12 +499,14 @@ def _resolve_dataset(
     from_files = build_rows_from_dated_files(resolved, dated_files, units)
     units.warn()
     in_force, stepped = apply_window(from_files.rows, selection.window)
+    objects_by_class = _resolve_object_classes(tables, dropped)
     return _ResolvedDataset(
-        objects_by_class=_resolve_object_classes(tables, dropped),
+        objects_by_class=objects_by_class,
         memberships=memberships,
         properties=in_force,
         stepped_properties=stepped,
         dated_properties=read_dated_rows(from_files.rows),
+        attributes=_resolve_attributes(tables, objects_by_class, dropped),
         dated_file_paths=from_files.dated_file_paths,
     )
 
@@ -743,6 +767,57 @@ def _to_float(value: str) -> float | None:
         return float(value)
     except ValueError:
         return None
+
+
+_ATTRIBUTES_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
+    PlexosAttributeCol.OBJECT_CLASS: pl.Utf8,
+    PlexosAttributeCol.OBJECT_NAME: pl.Utf8,
+    PlexosAttributeCol.ATTRIBUTE: pl.Utf8,
+    PlexosAttributeCol.VALUE: pl.Utf8,
+}
+
+
+def _resolve_attributes(
+    tables: RowsByTable, objects_by_class: _RowsByClass, dropped: DroppedRecords
+) -> _Rows:
+    """Resolve each ``t_attribute_data`` row's object and attribute ids back to names.
+
+    A PLEXOS attribute is a field of the object itself, which is a different table from
+    the properties that hang off a membership. The value stays the raw text that the file
+    states, because an attribute holds text as well as a number.
+    """
+    identities = build_object_identity_lookup(objects_by_class)
+    attributes = build_name_lookup(tables, ATTRIBUTE_TABLE, ATTRIBUTE_ID)
+    rows = (
+        _attribute_row(row, identities, attributes, dropped)
+        for row in tables.get(ATTRIBUTE_DATA_TABLE, [])
+    )
+    return [row for row in rows if row is not None]
+
+
+def _attribute_row(
+    row: dict[str, Any],
+    identities: Lookup,
+    attributes: Lookup,
+    dropped: DroppedRecords,
+) -> dict[str, Any] | None:
+    """One attribute value with its ids resolved, or None where either id dangles."""
+    object_id = row.get(OBJECT_ID)
+    identity = dropped.resolve(
+        identities, Reference(ATTRIBUTE_DATA_TABLE, object_id, OBJECT_ID, object_id)
+    )
+    attribute = dropped.resolve(
+        attributes,
+        Reference(ATTRIBUTE_DATA_TABLE, object_id, ATTRIBUTE_ID, row.get(ATTRIBUTE_ID)),
+    )
+    if identity is None or attribute is None:
+        return None
+    return {
+        PlexosAttributeCol.OBJECT_CLASS: identity.object_class,
+        PlexosAttributeCol.OBJECT_NAME: identity.name,
+        PlexosAttributeCol.ATTRIBUTE: attribute,
+        PlexosAttributeCol.VALUE: row.get(VALUE),
+    }
 
 
 def _resolve_object_classes(tables: RowsByTable, dropped: DroppedRecords) -> _RowsByClass:

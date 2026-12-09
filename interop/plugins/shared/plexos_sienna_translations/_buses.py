@@ -5,18 +5,22 @@ what the later mappings filter against. Every staged Node becomes one ACBus. A N
 ``Voltage`` becomes ``base_voltage``, ``Is Slack Bus`` becomes ``bustype``, the
 containing Region name becomes ``area``, and the containing Zone name becomes
 ``load_zone``. ``sienna_relate_components`` turns those names into the Area and the
-LoadZone tables.
+LoadZone tables. The Node attributes ``Latitude`` and ``Longitude`` have no ACBus field,
+so they travel in the bus record of ``extensions.json``.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import polars as pl
 
 from interop.core.extensions import BusExtension
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import UNIT_KV
+from interop.plugins.shared.constants import UNIT_DEGREES, UNIT_KV, require_extension_attribute
 from interop.plugins.shared.plexos_constants import (
+    PlexosAttribute,
     PlexosClass,
     PlexosCollection,
     PlexosObjectCol,
@@ -25,6 +29,7 @@ from interop.plugins.shared.plexos_constants import (
 )
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     collapse_properties_by_object,
+    read_attribute_numbers,
     read_unstaged_placeholders,
     relate_child,
 )
@@ -51,6 +56,7 @@ from interop.plugins.shared.sienna_constants import (
 )
 from interop.plugins.shared.sienna_events import build_defaulted, build_derived, build_sienna_field
 from interop.plugins.shared.translation_runner import Translation
+from interop.ports.outbound.reporting import TranslationEvent
 
 # What a Node states in PLEXOS words, one row per Node, before any Sienna column exists.
 NODE_NAME = "node_name"
@@ -59,6 +65,8 @@ NODE_VOLTAGE_IS_UNSTAGED = "node_voltage_is_unstaged"
 NODE_IS_SLACK = "node_is_slack"
 NODE_REGION = "node_region"
 NODE_ZONE = "node_zone"
+NODE_LONGITUDE = "node_longitude"
+NODE_LATITUDE = "node_latitude"
 
 _ID_NOTE = "assigned by 1-based row position in the ACBus table"
 _NUMBER_NOTE = "assigned by 1-based row position in the ACBus table"
@@ -79,6 +87,10 @@ _LOAD_ZONE_NOTE = "Node sits in no Zone; load_zone is left empty"
 # PLEXOS marks no Node AC or DC, and every Node the translation reads is electrical.
 _CARRIER_NOTE = "PLEXOS does not mark a Node AC or DC; carrier defaults to AC"
 
+_LONGITUDE_FIELD = require_extension_attribute(BusExtension, "longitude")
+_LATITUDE_FIELD = require_extension_attribute(BusExtension, "latitude")
+_POSITION_NOTE = "the Node states no Latitude and no Longitude, so the bus carries no position"
+
 
 def build_buses_source_table(state: State) -> pl.DataFrame:
     """One row per staged Node, in PLEXOS words, sorted by name so ids are stable."""
@@ -86,6 +98,7 @@ def build_buses_source_table(state: State) -> pl.DataFrame:
         state.source_topology[PlexosResolvedTable.PROPERTIES], PlexosClass.NODE
     )
     unstaged = read_unstaged_placeholders(state, PlexosClass.NODE)
+    attributes = read_attribute_numbers(state, PlexosClass.NODE)
     memberships = state.source_topology[PlexosResolvedTable.MEMBERSHIPS]
     region_by_node = relate_child(memberships, PlexosClass.NODE, PlexosCollection.REGION)
     zone_by_node = relate_child(memberships, PlexosClass.NODE, PlexosCollection.ZONE)
@@ -107,6 +120,8 @@ def build_buses_source_table(state: State) -> pl.DataFrame:
                 ),
                 NODE_REGION: region_by_node.get(name),
                 NODE_ZONE: zone_by_node.get(name),
+                NODE_LONGITUDE: attributes.get(name, {}).get(PlexosAttribute.LONGITUDE),
+                NODE_LATITUDE: attributes.get(name, {}).get(PlexosAttribute.LATITUDE),
             }
             for name in names
         ],
@@ -117,6 +132,8 @@ def build_buses_source_table(state: State) -> pl.DataFrame:
             NODE_IS_SLACK: pl.Float64,
             NODE_REGION: pl.Utf8,
             NODE_ZONE: pl.Utf8,
+            NODE_LONGITUDE: pl.Float64,
+            NODE_LATITUDE: pl.Float64,
         },
     )
 
@@ -140,10 +157,16 @@ def report_unstaged_node_values(state: State, recorder: ScopedRecorder) -> None:
     report_unstaged_placeholders(reporter, PlexosClass.NODE, unstaged)
 
 
-def build_bus_extensions(buses: pl.DataFrame) -> list[BusExtension]:
-    """The carrier each bus carries, which Sienna's ACBus has no field for."""
+def build_bus_extensions(source: pl.DataFrame, buses: pl.DataFrame) -> list[BusExtension]:
+    """The carrier and the position of each bus, which Sienna's ACBus has no field for."""
+    node_by_name = {row[NODE_NAME]: row for row in source.iter_rows(named=True)}
     return [
-        BusExtension(name=name, carrier=PyPSACarrier.AC)
+        BusExtension(
+            name=name,
+            carrier=PyPSACarrier.AC,
+            longitude=node_by_name[name][NODE_LONGITUDE],
+            latitude=node_by_name[name][NODE_LATITUDE],
+        )
         for name in buses[SiennaACBusCol.NAME].to_list()
     ]
 
@@ -439,6 +462,41 @@ BUS_CARRIER = Translation(
     ),
 )
 
+
+def _build_position_events(row: dict[str, Any]) -> list[TranslationEvent]:
+    """One event for each coordinate the Node states, or one for the pair it states not."""
+    stated = [
+        (PlexosAttribute.LONGITUDE, _LONGITUDE_FIELD, row[NODE_LONGITUDE]),
+        (PlexosAttribute.LATITUDE, _LATITUDE_FIELD, row[NODE_LATITUDE]),
+    ]
+    name = row[NODE_NAME]
+    if all(value is None for _, _, value in stated):
+        fields = [build_sienna_field(SiennaComponent.AC_BUS, name, field) for _, field, _ in stated]
+        return build_defaulted(fields, _POSITION_NOTE)
+    return [
+        event
+        for attribute, field, value in stated
+        if value is not None
+        for event in _build_coordinate_events(name, attribute, field, value)
+    ]
+
+
+def _build_coordinate_events(
+    name: str, attribute: PlexosAttribute, field: str, value: float
+) -> list[TranslationEvent]:
+    """One half of a node position, on its way to the sidecar."""
+    return build_derived(
+        [plexos_field(PlexosClass.NODE, name, attribute, value, UNIT_DEGREES)],
+        [build_sienna_field(SiennaComponent.AC_BUS, name, field, value, UNIT_DEGREES)],
+        "direct",
+    )
+
+
+BUS_POSITION = Translation(
+    exprs=[],
+    make_events=lambda old, new: _build_position_events(old),
+)
+
 BUS_TRANSLATIONS: list[Translation] = [
     BUS_ID,
     BUS_NAME,
@@ -452,4 +510,5 @@ BUS_TRANSLATIONS: list[Translation] = [
     BUS_AREA,
     BUS_LOAD_ZONE,
     BUS_CARRIER,
+    BUS_POSITION,
 ]

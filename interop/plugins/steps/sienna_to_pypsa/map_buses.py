@@ -72,6 +72,7 @@ def _map_fuel_buses(
         records.get_fields(record.name, FUEL_BUS_MAPPED_FIELDS)
         reporter.record_fuel_bus(record.name, record.carrier, record.location)
         reporter.record_fuel_bus_defaults(record.name, _FUEL_BUS_V_NOM, _FUEL_BUS_CONTROL)
+        reporter.record_position(record.name, record.longitude, record.latitude)
     return [_build_fuel_bus_row(record) for record in fuels]
 
 
@@ -92,6 +93,8 @@ def _build_fuel_bus_row(record: BusExtension) -> dict[str, Any]:
         PyPSABusCol.CARRIER: record.carrier,
         PyPSABusCol.CONTROL: _FUEL_BUS_CONTROL,
         PyPSABusCol.LOCATION: record.location or UNSET_BUS_LOCATION,
+        PyPSABusCol.LONGITUDE: record.longitude,
+        PyPSABusCol.LATITUDE: record.latitude,
     }
 
 
@@ -105,6 +108,8 @@ class _BusMapping:
     bustype: ACBusType
     control: PyPSABusControl
     carrier: PyPSACarrier
+    longitude: float | None
+    latitude: float | None
 
 
 def _derive_bus(row: dict[str, Any], ext: BusExtension) -> _BusMapping:
@@ -119,6 +124,8 @@ def _derive_bus(row: dict[str, Any], ext: BusExtension) -> _BusMapping:
         # The forward hop filters to AC buses, so a sidecar carrier reads back as AC too;
         # taking it from the record rather than assuming keeps the value the source's.
         carrier=PyPSACarrier(ext.carrier) if ext.carrier else PyPSACarrier.AC,
+        longitude=ext.longitude,
+        latitude=ext.latitude,
     )
 
 
@@ -126,6 +133,7 @@ def _record_bus(reporter: BusReporter, m: _BusMapping) -> None:
     reporter.record_v_nom(m.name, m.base_voltage, m.v_nom)
     reporter.record_control(m.name, m.bustype, m.control)
     reporter.record_carrier(m.name, m.carrier)
+    reporter.record_position(m.name, m.longitude, m.latitude)
 
 
 def _bus_row(m: _BusMapping) -> dict[str, Any]:
@@ -135,4 +143,6 @@ def _bus_row(m: _BusMapping) -> dict[str, Any]:
         PyPSABusCol.CARRIER: m.carrier,
         PyPSABusCol.CONTROL: m.control,
         PyPSABusCol.LOCATION: UNSET_BUS_LOCATION,
+        PyPSABusCol.LONGITUDE: m.longitude,
+        PyPSABusCol.LATITUDE: m.latitude,
     }

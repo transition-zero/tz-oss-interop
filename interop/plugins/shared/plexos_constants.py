@@ -50,6 +50,7 @@ class PlexosResolvedTable:
     MEMBERSHIPS = "memberships"
     PROPERTIES = "properties"
     DATED_PROPERTIES = "dated_properties"
+    ATTRIBUTES = "attributes"
 
 
 class PlexosObjectCol:
@@ -73,6 +74,22 @@ class PlexosMembershipCol:
     COLLECTION = "collection"
     CHILD_CLASS = "child_class"
     CHILD_OBJECT = "child_object"
+
+
+class PlexosAttributeCol:
+    """Columns of the resolved ``attributes`` table.
+
+    One row per attribute value that an object states in ``t_attribute_data``. A PLEXOS
+    attribute is a field of the object itself, which is a different table from the
+    properties that hang off a membership. ``value`` is the raw text that the file states,
+    because an attribute holds text as well as a number. The table holds no class default,
+    so an object that states no value for an attribute of its class has no row here.
+    """
+
+    OBJECT_CLASS = "object_class"
+    OBJECT_NAME = "object_name"
+    ATTRIBUTE = "attribute"
+    VALUE = "value"
 
 
 class PlexosPropertyCol:
@@ -168,6 +185,17 @@ class PlexosCollection(StrEnum):
     STORAGES = "Storages"
     MARKETS = "Markets"
     DATA_FILES = "Data Files"
+
+
+class PlexosAttribute(StrEnum):
+    """PLEXOS attribute names that a mapping reads from the resolved ``attributes`` table.
+
+    PLEXOS defines many more attributes per class than these, as it does for properties.
+    """
+
+    # Node and Generator: the position of the object, in degrees under WGS 84.
+    LATITUDE = "Latitude"
+    LONGITUDE = "Longitude"
 
 
 class PlexosProperty(StrEnum):

@@ -46,6 +46,6 @@ class PlexosToSiennaMapBuses(TranslationStep):
         )
         state.destination_tables[SiennaComponent.AC_BUS] = buses
         append_extensions(
-            state.destination_extensions, ExtensionKind.BUS, build_bus_extensions(buses)
+            state.destination_extensions, ExtensionKind.BUS, build_bus_extensions(source, buses)
         )
         return state

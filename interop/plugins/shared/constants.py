@@ -103,3 +103,5 @@ UNIT_KG_PER_GJ = "kg/GJ"
 UNIT_MWH_PER_MW = "MWh/MW"
 UNIT_MWH_PER_YEAR = "MWh/yr"
 UNIT_PER_UNIT = "pu"
+# A position on the globe, under the SRID that the network states.
+UNIT_DEGREES = "deg"

@@ -87,13 +87,19 @@ It gives the source of each field.
 | `carrier` | | `AC` | `default` |
 | `control` | | `Slack` if `Is Slack Bus` is true. If not, `PQ`. | `derived` |
 | `location` | | The name of the Region that contains the node | `derived` |
+| `x` | deg | `Node.Longitude` | `direct` |
+| `y` | deg | `Node.Latitude` | `direct` |
 
 Each `Node` becomes a bus. You select the name of a node. Thus the translator does not read
 a meaning from any name. A node with the name `External` or `Import` becomes a bus, the
 same as all the other nodes.
 
-PLEXOS has no AC or DC input on a node. Thus each bus is `AC`. The translator does not set
-the bus coordinates, because PLEXOS has no coordinate property.
+PLEXOS has no AC or DC input on a node. Thus each bus is `AC`.
+
+PLEXOS states a node position in `t_attribute_data`, which is a different table from the
+properties in `t_data`. `Latitude` and `Longitude` are object attributes. A node that states
+a position gives a bus at it. A node that states none keeps PyPSA's own default of `0.0` for
+both, and `decisions.md` says that the node states none.
 
 A node where a `Market` trades is a bus, the same as all the other nodes. The model puts
 real generators on such a node, and it gives ratings to the lines that touch it. If the

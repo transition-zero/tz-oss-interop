@@ -38,6 +38,8 @@ def given_network_contains_bus(
     v_mag_pu_set_m = re.search(r"v_mag_pu_set ([\d.]+)", rest)
     v_mag_pu_min_m = re.search(r"v_mag_pu_min ([\d.]+)", rest)
     v_mag_pu_max_m = re.search(r"v_mag_pu_max ([\d.]+)", rest)
+    x_m = re.search(r"\bx (-?[\d.]+)", rest)
+    y_m = re.search(r"\by (-?[\d.]+)", rest)
     pypsa_network_builder.add_bus(
         name=name,
         carrier=carrier,
@@ -47,6 +49,8 @@ def given_network_contains_bus(
         v_mag_pu_set=float(v_mag_pu_set_m.group(1)) if v_mag_pu_set_m else None,
         v_mag_pu_min=float(v_mag_pu_min_m.group(1)) if v_mag_pu_min_m else None,
         v_mag_pu_max=float(v_mag_pu_max_m.group(1)) if v_mag_pu_max_m else None,
+        x=float(x_m.group(1)) if x_m else None,
+        y=float(y_m.group(1)) if y_m else None,
     )
 
 

@@ -142,6 +142,13 @@ a few of them in one warning.
 | `carrier` | | `extensions.carrier` of the `bus` record. If absent, `AC`. | `sidecar` or `default` |
 | `control` | | `bustype`, through the table below | `derived` |
 | `location` | | The name of the `Area` that `area` points at | `derived` |
+| `x` | deg | `extensions.longitude` of the `bus` record. If absent, PyPSA's own `0.0`. | `sidecar` or `default` |
+| `y` | deg | `extensions.latitude` of the `bus` record. If absent, PyPSA's own `0.0`. | `sidecar` or `default` |
+
+PyPSA spells a bus position `x` for longitude and `y` for latitude, under the SRID in
+`n.srid`. Sienna states a position in the `GeographicInfo` SupplementalAttribute, which sits
+outside the component document, so the sidecar is the one place a position can come from. A
+bus whose record states none keeps PyPSA's own default, and `decisions.md` says so.
 
 The `bustype` becomes the PyPSA control mode:
 
@@ -607,7 +614,7 @@ The step `sienna_to_pypsa_map_components` builds them:
 
 | Record | Condition | PyPSA component |
 | --- | --- | --- |
-| `bus` | No `ACBus` has its name, and its `carrier` is not `AC` or `DC` | A `Bus` with the `carrier` and the `location` of the record, `v_nom` 1.0 and `control` `PQ` |
+| `bus` | No `ACBus` has its name, and its `carrier` is not `AC` or `DC` | A `Bus` with the `carrier`, the `location` and the position of the record, `v_nom` 1.0 and `control` `PQ` |
 | `generator` | It states a `bus` of the network, and no Sienna generator has its name | A `Generator` on that bus |
 | `load` | It states a `bus` of the network, and no Sienna load has its name | A `Load` on that bus |
 | `conversion` | As [Conversion records → `Link`](#conversion-records--link) states | A `Link` |

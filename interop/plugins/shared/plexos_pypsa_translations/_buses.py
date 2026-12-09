@@ -4,7 +4,8 @@ Buses map first: every other component resolves a bus reference by name, and the
 buses this writes is what the later mappings filter against. Every staged Node becomes a
 bus. A Node's ``Voltage`` becomes ``v_nom`` (or the PyPSA default when absent),
 ``Is Slack Bus`` becomes the control mode, and the containing Region name becomes
-``location``.
+``location``. The Node attributes ``Longitude`` and ``Latitude`` become the bus ``x`` and
+``y``.
 """
 
 from __future__ import annotations
@@ -14,8 +15,9 @@ from typing import NamedTuple
 
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import UNIT_KV
+from interop.plugins.shared.constants import UNIT_DEGREES, UNIT_KV
 from interop.plugins.shared.plexos_constants import (
+    PlexosAttribute,
     PlexosClass,
     PlexosCollection,
     PlexosObjectCol,
@@ -25,6 +27,7 @@ from interop.plugins.shared.plexos_constants import (
 )
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     collapse_properties_by_object,
+    read_attribute_numbers,
     relate_child,
 )
 from interop.plugins.shared.plexos_pypsa_translations.decisions import (
@@ -53,6 +56,9 @@ _CONTROL_DERIVATION = "Is Slack Bus -> Slack, else PQ"
 _CONTROL_NOTE = "Node carries no Is Slack Bus; control defaults to PQ"
 _LOCATION_DERIVATION = "containing Region name -> location"
 _LOCATION_NOTE = "Node has no containing Region; location is left empty"
+_POSITION_DERIVATION = "direct"
+_LONGITUDE_NOTE = "Node states no Longitude; x keeps PyPSA's own default"
+_LATITUDE_NOTE = "Node states no Latitude; y keeps PyPSA's own default"
 
 
 class _StagedNode(NamedTuple):
@@ -60,6 +66,7 @@ class _StagedNode(NamedTuple):
 
     name: str
     properties: dict[str, float]
+    attributes: dict[str, float]
     region: str | None
 
 
@@ -72,6 +79,8 @@ class _BusMapping:
     carrier: Decision = maps_to(PyPSABusCol.CARRIER)
     control: Decision = maps_to(PyPSABusCol.CONTROL)
     location: Decision = maps_to(PyPSABusCol.LOCATION)
+    longitude: Decision = maps_to(PyPSABusCol.LONGITUDE, unit=UNIT_DEGREES)
+    latitude: Decision = maps_to(PyPSABusCol.LATITUDE, unit=UNIT_DEGREES)
 
 
 def map_buses(state: State, recorder: ScopedRecorder) -> None:
@@ -94,6 +103,7 @@ def _read_nodes(state: State) -> list[_StagedNode]:
     properties = collapse_properties_by_object(
         state.source_topology[PlexosResolvedTable.PROPERTIES], PlexosClass.NODE
     )
+    attributes = read_attribute_numbers(state, PlexosClass.NODE)
     region_by_node = relate_child(
         state.source_topology[PlexosResolvedTable.MEMBERSHIPS],
         PlexosClass.NODE,
@@ -103,6 +113,7 @@ def _read_nodes(state: State) -> list[_StagedNode]:
         _StagedNode(
             name=name,
             properties=properties.get(name, {}),
+            attributes=attributes.get(name, {}),
             region=region_by_node.get(name),
         )
         for name in _node_names(state)
@@ -121,6 +132,8 @@ def _derive_bus(node: _StagedNode) -> _BusMapping:
         carrier=Decision.default(PyPSACarrier.AC, _CARRIER_NOTE),
         control=_control(node),
         location=_location(node),
+        longitude=_coordinate(node, PlexosAttribute.LONGITUDE, _LONGITUDE_NOTE),
+        latitude=_coordinate(node, PlexosAttribute.LATITUDE, _LATITUDE_NOTE),
     )
 
 
@@ -147,3 +160,12 @@ def _location(node: _StagedNode) -> Decision:
         return Decision.default(UNSET_BUS_LOCATION, _LOCATION_NOTE)
     source = SourceValue(PlexosClass.REGION, region, PlexosCollection.REGION, region)
     return Decision.derived(region, [source], _LOCATION_DERIVATION)
+
+
+def _coordinate(node: _StagedNode, attribute: PlexosAttribute, note: str) -> Decision:
+    """One half of the node position, or the null that leaves PyPSA's own default."""
+    value = node.attributes.get(attribute)
+    if value is None:
+        return Decision.default(None, note)
+    source = SourceValue(PlexosClass.NODE, node.name, attribute, value, UNIT_DEGREES)
+    return Decision.derived(value, [source], _POSITION_DERIVATION)

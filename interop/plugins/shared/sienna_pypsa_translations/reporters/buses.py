@@ -5,12 +5,14 @@ from __future__ import annotations
 from interop.core.extensions import ExtensionKind
 from interop.plugins.shared.constants import UNIT_KV
 from interop.plugins.shared.pypsa_constants import (
+    PYPSA_BUS_DEFAULTS,
     PyPSABusCol,
     PyPSABusControl,
     PyPSACarrier,
     PyPSAComponent,
 )
 from interop.plugins.shared.sienna_constants import ACBusType, SiennaACBusCol, SiennaComponent
+from interop.plugins.shared.sienna_pypsa_translations.mapped_fields import BUS_POSITION
 from interop.plugins.shared.sienna_pypsa_translations.reporters._base import SiennaToPypsaReporter
 from interop.ports.outbound.reporting import SourceField
 
@@ -20,6 +22,9 @@ _ACBUS_CARRIER = "ACBus -> AC carrier"
 _FUEL_BUS_V_NOM_NOTE = "a bus of a fuel has no voltage, so v_nom takes PyPSA's own default"
 _FUEL_BUS_CONTROL_NOTE = "a bus of a fuel controls no voltage, so control takes PyPSA's own default"
 _FUEL_BUS_LOCATION_NOTE = "the bus record states no location, so the bus takes none"
+_POSITION_NOTE = "the bus record states no position, so x and y take PyPSA's own default"
+# PyPSA's own x and y, which are the same number, so one name covers the pair.
+_PYPSA_DEFAULT_POSITION = PYPSA_BUS_DEFAULTS[PyPSABusCol.LONGITUDE]
 
 
 class BusReporter(SiennaToPypsaReporter):
@@ -57,6 +62,27 @@ class BusReporter(SiennaToPypsaReporter):
             sources=[self._source(name, SiennaACBusCol.AREA, area_name)],
             destinations=[self._destination(name, PyPSABusCol.LOCATION, area_name)],
             derivation=_AREA_TO_LOCATION,
+        )
+
+    def record_position(self, name: str, longitude: float | None, latitude: float | None) -> None:
+        """The position of a bus, which Sienna states nowhere in the component document."""
+        stated = list(zip(BUS_POSITION, (longitude, latitude), strict=True))
+        if all(value is None for _, value in stated):
+            self._record_no_position(name)
+            return
+        for mapped, value in stated:
+            if value is not None:
+                self.record_carried(
+                    ExtensionKind.BUS, name, mapped.field_name, mapped.column, value, mapped.unit
+                )
+
+    def _record_no_position(self, name: str) -> None:
+        self._default_applied(
+            destinations=[
+                self._destination(name, mapped.column, _PYPSA_DEFAULT_POSITION)
+                for mapped in BUS_POSITION
+            ],
+            note=_POSITION_NOTE,
         )
 
     def record_fuel_bus(self, name: str, carrier: str | None, location: str | None) -> None:

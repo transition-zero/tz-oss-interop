@@ -1,17 +1,25 @@
 """Translation objects for PyPSA Bus → Sienna ACBus.
 
 All bus field translations live here; relate_components only creates the Areas table.
-finalise() in map_components emits NOT_MAPPED for LOAD_ZONE.
+finalise() in map_components emits NOT_MAPPED for LOAD_ZONE. The bus position, which PyPSA
+spells ``x`` for longitude and ``y`` for latitude, has no ACBus field, so it travels in the
+bus record of ``extensions.json``.
 """
 
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import polars as pl
 
 from interop.core.extensions import BusExtension
-from interop.plugins.shared.constants import UNIT_KV, Framework
+from interop.plugins.shared.constants import (
+    UNIT_DEGREES,
+    UNIT_KV,
+    Framework,
+    require_extension_attribute,
+)
 from interop.plugins.shared.pypsa_constants import (
     DEFAULT_BUS_V_NOM,
     PYPSA_COMPONENT_NAMING,
@@ -50,10 +58,18 @@ _CONTROL_TO_BUSTYPE: dict[str, str] = {
 }
 _DEFAULT_BUSTYPE = ACBusType.PQ
 
+_LONGITUDE_FIELD = require_extension_attribute(BusExtension, "longitude")
+_LATITUDE_FIELD = require_extension_attribute(BusExtension, "latitude")
+_POSITION_NOTE = "the network states no x and no y for the bus, so the bus carries no position"
+
 
 def fill_bus_defaults(table: pl.DataFrame) -> pl.DataFrame:
-    """``v_nom``, ``carrier``, ``location``, ``control`` and the voltage magnitude columns are
-    optional in PyPSA, absent when no bus has a non-default value.
+    """``v_nom``, ``carrier``, ``location``, ``control``, the voltage magnitude columns and the
+    position are optional in PyPSA, absent when no bus has a non-default value.
+
+    ``x`` and ``y`` take no default, so an absent column reads as a bus with no position.
+    PyPSA writes the pair only where a bus states one, and its own default of 0.0 names a
+    point in the Gulf of Guinea that no model means.
     """
     return fill_defaults(
         table,
@@ -62,6 +78,8 @@ def fill_bus_defaults(table: pl.DataFrame) -> pl.DataFrame:
             (PyPSABusCol.V_MAG_PU_SET, _PYPSA_DEFAULT_V_MAG_PU_SET),
             (PyPSABusCol.V_MAG_PU_MIN, _PYPSA_DEFAULT_V_MAG_PU_MIN),
             (PyPSABusCol.V_MAG_PU_MAX, float("inf")),
+            (PyPSABusCol.LONGITUDE, None),
+            (PyPSABusCol.LATITUDE, None),
         ],
         str_defaults=[
             (PyPSABusCol.CARRIER, PyPSACarrier.AC),
@@ -452,6 +470,70 @@ BUS_VOLTAGE_LIMITS = Translation(
     ],
 )
 
+
+def _build_position_events(row: dict[str, Any]) -> list[TranslationEvent]:
+    """One event for each coordinate the bus states, or one for the pair it states not."""
+    stated = [
+        (PyPSABusCol.LONGITUDE, _LONGITUDE_FIELD, row[PyPSABusCol.LONGITUDE]),
+        (PyPSABusCol.LATITUDE, _LATITUDE_FIELD, row[PyPSABusCol.LATITUDE]),
+    ]
+    name = row[PyPSABusCol.NAME]
+    if all(value is None for _, _, value in stated):
+        return [_build_no_position_event(name, [field for _, field, _ in stated])]
+    return [
+        _build_coordinate_event(name, column, field, value)
+        for column, field, value in stated
+        if value is not None
+    ]
+
+
+def _build_no_position_event(name: str, fields: list[str]) -> TranslationEvent:
+    """The one event a bus with no x and no y records, naming both sidecar fields."""
+    return TranslationEvent(
+        kind=EventKind.TRANSLATOR_DEFAULT_APPLIED,
+        destinations=[
+            DestinationField(
+                framework=Framework.SIENNA,
+                component=SiennaComponent.AC_BUS,
+                name=name,
+                attribute=field,
+            )
+            for field in fields
+        ],
+        note=_POSITION_NOTE,
+    )
+
+
+def _build_coordinate_event(name: str, column: str, field: str, value: float) -> TranslationEvent:
+    """One half of a bus position, on its way to the sidecar."""
+    return TranslationEvent(
+        kind=EventKind.VALUE_DERIVED,
+        sources=[
+            SourceField(
+                framework=Framework.PYPSA,
+                component=PyPSAComponent.BUS,
+                name=name,
+                attribute=column,
+                value=value,
+                unit=UNIT_DEGREES,
+            )
+        ],
+        destinations=[
+            DestinationField(
+                framework=Framework.SIENNA,
+                component=SiennaComponent.AC_BUS,
+                name=name,
+                attribute=field,
+                value=value,
+                unit=UNIT_DEGREES,
+            )
+        ],
+        derivation="direct",
+    )
+
+
+BUS_POSITION = Translation(exprs=[], make_events=lambda old, new: _build_position_events(old))
+
 BUS_TRANSLATIONS: list[Translation] = [
     BUS_ID,
     BUS_NAME,
@@ -464,6 +546,7 @@ BUS_TRANSLATIONS: list[Translation] = [
     BUS_ANGLE,
     BUS_MAGNITUDE,
     BUS_VOLTAGE_LIMITS,
+    BUS_POSITION,
 ]
 
 
@@ -474,11 +557,16 @@ def build_bus_extensions(
     """Build extension records for all translated buses.
 
     Every bus produces a record preserving ``carrier`` (always ``"AC"`` after the
-    AC filter, but stored for round-trip completeness).
+    AC filter, but stored for round-trip completeness) and the position it states.
     """
     name_to_src = {row[PyPSABusCol.NAME]: row for row in enriched_src.iter_rows(named=True)}
     records = [
-        BusExtension(name=name, carrier=name_to_src[name][PyPSABusCol.CARRIER])
+        BusExtension(
+            name=name,
+            carrier=name_to_src[name][PyPSABusCol.CARRIER],
+            longitude=name_to_src[name][PyPSABusCol.LONGITUDE],
+            latitude=name_to_src[name][PyPSABusCol.LATITUDE],
+        )
         for name in dst[SiennaACBusCol.NAME].to_list()
     ]
     return records

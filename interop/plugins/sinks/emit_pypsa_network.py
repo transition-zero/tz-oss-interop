@@ -204,6 +204,8 @@ def _add_buses(network: pypsa.Network, buses: pl.DataFrame | None, referenced: s
                 PyPSABusCol.CONTROL,
                 PyPSABusCol.LOCATION,
             ),
+            # A bus with no position keeps PyPSA's own default of 0.0 for both.
+            optional=(PyPSABusCol.LONGITUDE, PyPSABusCol.LATITUDE),
         )
         added = set(buses[PyPSABusCol.NAME].to_list())
     missing = sorted(referenced - added)

@@ -15,7 +15,7 @@ Feature: PyPSA out and back through Sienna
   Scenario: the attributes with no Sienna home come back on the PyPSA network
     Given a project-local pipeline "pypsa-round-trip" chaining pypsa-to-sienna then back
     And a PyPSA network
-    And the network contains bus "bus_1" carrier "AC" v_nom 380.0
+    And the network contains bus "bus_1" carrier "AC" v_nom 380.0 x -70.691174 y -33.714834
     And the network contains bus "bus_2" carrier "AC" v_nom 380.0
     And the network contains load "load_1" on "bus_1" with static p_set 100.0 carrier "electricity" type "residential"
     And the network contains generator "coal_1" on "bus_1" carrier "coal" p_nom 500.0 committable True
@@ -29,6 +29,8 @@ Feature: PyPSA out and back through Sienna
     And a user mappings file with all standard carriers
     When I run translate against "inputs/round_trip.nc" pipeline "pypsa-round-trip" writing the network back to "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" bus "bus_1" has carrier "AC"
+    And the PyPSA network "outputs/network.nc" bus "bus_1" attribute "x" is -70.691174
+    And the PyPSA network "outputs/network.nc" bus "bus_1" attribute "y" is -33.714834
     And the PyPSA network "outputs/network.nc" load "load_1" has carrier "electricity"
     And the PyPSA network "outputs/network.nc" load "load_1" has type "residential"
     And the PyPSA network "outputs/network.nc" generator "coal_1" has carrier "coal"
