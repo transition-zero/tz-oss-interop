@@ -126,6 +126,33 @@ type, or the run stops and names the word.
 
 ---
 
+## The `network` section of the mappings file
+
+The same file holds a `network` section, which states the conventions of your model that
+the translator cannot read. Every field has a default, so a file with no `network` section
+is correct for a model that follows the PLEXOS convention.
+
+```yaml
+network:
+  impedance_unit: per_unit   # per_unit or ohm
+  impedance_base_mva: 100
+```
+
+| Field | Default | What it states |
+| --- | --- | --- |
+| `impedance_unit` | `per_unit` | How your model states `Resistance`, `Reactance` and `Susceptance` on a `Line` and on a `Transformer`. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
+| `impedance_base_mva` | `100` | The MVA base of a per unit value, which PLEXOS holds as the `MVA Base` attribute of the `Transmission` class. |
+
+The translator reads the `MVA Base` attribute nowhere. A model holds one `Transmission`
+object for each study, and only the chosen `Model` says which one applies, so reading one
+of them would be a guess.
+
+A per unit value rebases to the Sienna 100 MVA system base, which is the value times 100
+divided by `impedance_base_mva`. An ohm value divides by the base impedance of the
+`Node From` voltage, which is that voltage squared divided by 100.
+
+---
+
 ## `Node` → `ACBus`
 
 | Sienna field | Unit | From | Mapping |
@@ -251,8 +278,8 @@ connects nothing, so the translator leaves it out and records it.
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `r` | pu | `Resistance` ÷ the base impedance of the bus voltage | `derived` |
-| `x` | pu | `Reactance` ÷ the base impedance of the bus voltage | `derived` |
+| `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
@@ -278,8 +305,8 @@ tolerance.
 | `name` | | `Line.name`, on the `TwoWindingTransformer` | `direct` |
 | `circuit` | | The id of the `TransformerCircuit` | `derived` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `r` | pu | `Resistance` × 100 ÷ the `Node From` voltage squared | `derived` |
-| `x` | pu | `Reactance` × 100 ÷ the `Node From` voltage squared | `derived` |
+| `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |

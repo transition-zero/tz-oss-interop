@@ -13,7 +13,10 @@ from interop.plugins.shared.plexos_sienna_translations import (
     CarrierTargets,
     drop_profiles_off_the_window,
 )
-from interop.plugins.shared.plexos_sienna_user_mappings import PlexosSiennaCarrierMappings
+from interop.plugins.shared.plexos_sienna_user_mappings import (
+    PlexosSiennaCarrierMappings,
+    PlexosSiennaNetworkMappings,
+)
 from interop.plugins.steps.plexos_to_sienna.map_buses import PlexosToSiennaMapBuses
 from interop.plugins.steps.plexos_to_sienna.map_constraints import (
     PlexosToSiennaMapConstraints,
@@ -46,7 +49,7 @@ class PlexosToSiennaMapComponents(TranslationStep):
     Sub-steps run in dependency order: buses first, then everything that names a bus, then
     the reserves, which name the units.
 
-    The step reads the user's PLEXOS mappings file itself. Declaring the schema on
+    The step reads the user's PLEXOS mappings file itself. Declaring each schema on
     ``__init__`` is what makes ``UserMappingsLoader`` ask for the file in PLEXOS words.
     """
 
@@ -57,6 +60,7 @@ class PlexosToSiennaMapComponents(TranslationStep):
         self,
         recorder: ScopedRecorder,
         plexos_sienna_mappings: PlexosSiennaCarrierMappings,
+        plexos_sienna_network: PlexosSiennaNetworkMappings,
     ) -> None:
         targets = CarrierTargets(plexos_sienna_mappings)
         self._off_window_recorder = _scoped(recorder, _DROP_PROFILES_OFF_THE_WINDOW)
@@ -66,7 +70,10 @@ class PlexosToSiennaMapComponents(TranslationStep):
             PlexosToSiennaMapGenerators(
                 _scoped(recorder, PlexosToSiennaMapGenerators.name), targets
             ),
-            PlexosToSiennaMapTransmission(_scoped(recorder, PlexosToSiennaMapTransmission.name)),
+            PlexosToSiennaMapTransmission(
+                _scoped(recorder, PlexosToSiennaMapTransmission.name),
+                plexos_sienna_network.network,
+            ),
             PlexosToSiennaMapStorage(_scoped(recorder, PlexosToSiennaMapStorage.name), targets),
             PlexosToSiennaMapReserves(_scoped(recorder, PlexosToSiennaMapReserves.name)),
             PlexosToSiennaMapOutages(_scoped(recorder, PlexosToSiennaMapOutages.name)),

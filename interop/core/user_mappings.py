@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING, ClassVar, TypeAlias
 
 from pydantic import BaseModel
 
@@ -22,7 +22,14 @@ class NodeLookups:
 
 
 class UserMappings(BaseModel):
-    """Marker base class for user-defined mapping schemas."""
+    """Marker base class for user-defined mapping schemas.
+
+    A schema whose every field states a working default sets ``is_optional``, and the
+    loader then builds it from an empty document rather than refusing a run that gives no
+    file. A schema the user must fill in leaves it false.
+    """
+
+    is_optional: ClassVar[bool] = False
 
 
 UserMappingsLookup: TypeAlias = dict[type[UserMappings], UserMappings]

@@ -150,6 +150,9 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.75
 
   Scenario: an electrical Line carrying impedance becomes a Line
+    PLEXOS states Resistance and Reactance in per unit on a base of 100 MVA, and PyPSA states
+    a line impedance in Ohms. So each value multiplies by the base impedance of the from-Node
+    voltage, which is 230 squared over 100, or 529 Ohms.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
@@ -157,8 +160,8 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 0.5
-    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 4
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 264.5
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 2116
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "num_parallel" is 1
     And the PyPSA network "outputs/network.nc" has no links
@@ -294,6 +297,37 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the file "decisions.md" contains "Sienna has no home for a region Price of Dump Energy"
     And the file "decisions.md" contains "the wheeling charge is dropped"
 
+  Scenario: a model that states its impedance in Ohms says so in the mappings file
+    PLEXOS declares its impedance unit as per unit, and a model that holds Ohms instead says
+    so in the `network` section of the mappings file. The value then divides by the base
+    impedance of the from-Node voltage to reach Sienna, and the back leg multiplies by it
+    again, so PyPSA holds the Ohm value the model states.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model is saved as "inputs/ohms.xml"
+    And the PLEXOS mappings file states impedance in "ohm" on a base of 100 MVA
+    When I run translate against "inputs/ohms.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 0.5
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 4
+
+  Scenario: a per unit impedance on a base other than 100 MVA rebases to the Sienna base
+    Sienna states an impedance in per unit on a 100 MVA system base. A model whose own base is
+    200 MVA states that base, and each value halves to reach the Sienna base. PyPSA then holds
+    the value in Ohms, which is 2 x 529 / 2.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 1 reactance 2 max rating 900
+    And the model is saved as "inputs/rebased.xml"
+    And the PLEXOS mappings file states impedance in "per_unit" on a base of 200 MVA
+    When I run translate against "inputs/rebased.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 529
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 264.5
+
   Scenario: a near-zero reactance survives the rounding the sink applies
     Given a Plexos model
     And the model contains region "Grid"
@@ -302,8 +336,8 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model contains electrical line "Coupler" from "North" to "South" resistance 0.0000002 reactance 0.0000003 max rating 900
     And the model is saved as "inputs/coupler.xml"
     When I run translate against "inputs/coupler.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" line "Coupler" attribute "x" is 0.0000003
-    And the PyPSA network "outputs/network.nc" line "Coupler" attribute "r" is 0.0000002
+    Then the PyPSA network "outputs/network.nc" line "Coupler" attribute "x" is 0.0001587
+    And the PyPSA network "outputs/network.nc" line "Coupler" attribute "r" is 0.0001058
 
   Scenario: a trace row whose date states no period is left out and named, not a crash
     A trace file edited by hand can keep a row that states a day but no period. That row is

@@ -794,6 +794,20 @@ def given_plexos_mappings_file(datatable: list[list[str]]) -> Path:
     return path
 
 
+@given(
+    parsers.parse(
+        'the PLEXOS mappings file states impedance in "{unit}" on a base of {base:g} MVA'
+    )
+)
+def given_plexos_impedance_convention(unit: str, base: float) -> None:
+    """Add the `network` section, writing the mappings file when it holds nothing yet."""
+    path = Path(PLEXOS_MAPPINGS_PATH)
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None
+    document = document or {}
+    document["network"] = {"impedance_unit": unit, "impedance_base_mva": base}
+    path.write_text(yaml.dump(document, sort_keys=False), encoding="utf-8")
+
+
 @when(
     parsers.parse('I run the validation chain over "{system_json_path}" writing "{ps_json_path}"')
 )

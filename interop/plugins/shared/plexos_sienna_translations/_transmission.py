@@ -35,6 +35,7 @@ from interop.plugins.shared.constants import (
     UNIT_MVA,
     UNIT_MW,
     UNIT_OHM,
+    UNIT_PER_UNIT,
 )
 from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
 from interop.plugins.shared.plexos_pypsa_translations._transmission import (
@@ -58,6 +59,10 @@ from interop.plugins.shared.plexos_sienna_translations._buses import (
     build_buses_source_table,
 )
 from interop.plugins.shared.plexos_sienna_translations._shared import SiennaComponentReporter
+from interop.plugins.shared.plexos_sienna_user_mappings import (
+    PlexosImpedanceUnit,
+    PlexosNetworkConvention,
+)
 from interop.plugins.shared.pypsa_constants import PyPSACarrier
 from interop.plugins.shared.sienna_constants import (
     LINE_UNITS_NOTE,
@@ -97,7 +102,8 @@ _RATING_B_NOTE = "PLEXOS states one rating, so the emergency ratings are left un
 _REACTIVE_LIMITS_NOTE = "PLEXOS states no reactive limits; both ends default to zero"
 _LOSS_NOTE = "a PLEXOS transport line is lossless; the loss curve is flat at zero"
 _ENDPOINTS_DERIVATION = "Node From / Node To memberships -> the Arc endpoints"
-_IMPEDANCE_DERIVATION = "{property} x the system base / the from-Node voltage squared"
+_OHM_DERIVATION = "{property} x the system base / the from-Node voltage squared"
+_PER_UNIT_DERIVATION = "{property} x the system base / the stated impedance base"
 _RATING_DERIVATION = "Max Rating, else Max Flow, over the system base"
 _RATING_NOTE = "Line carries neither Max Rating nor Max Flow; rating defaults to 0.0"
 _LIMITS_DERIVATION = (
@@ -217,7 +223,9 @@ class _Reporters(NamedTuple):
     circuit: SiennaComponentReporter
 
 
-def map_transmission(state: State, recorder: ScopedRecorder) -> TranslatedTransmission:
+def map_transmission(
+    state: State, recorder: ScopedRecorder, network: PlexosNetworkConvention
+) -> TranslatedTransmission:
     """Translate every staged PLEXOS Line into the Sienna branch its properties name."""
     source = read_transmission(state)
     voltages = _voltage_by_bus(state)
@@ -239,7 +247,8 @@ def map_transmission(state: State, recorder: ScopedRecorder) -> TranslatedTransm
             )
             continue
         mapped.append(line)
-        _add_branch(translated, line, _Endpoints(voltages, stated_voltages), reporters, first_id)
+        inputs = _BranchInputs(voltages, stated_voltages, network)
+        _add_branch(translated, line, inputs, reporters, first_id)
     _report_unstaged(reporters, stated_voltages, mapped)
     return translated
 
@@ -253,27 +262,28 @@ def _build_reporters(recorder: ScopedRecorder) -> _Reporters:
     )
 
 
-class _Endpoints(NamedTuple):
-    """The base voltage of each bus, and the Voltage each Node states."""
+class _BranchInputs(NamedTuple):
+    """What every branch translation reads besides the line itself."""
 
-    by_bus: dict[str, float]
-    stated: dict[str, float]
+    voltage_by_bus: dict[str, float]
+    stated_voltage_by_node: dict[str, float]
+    impedance: PlexosNetworkConvention
 
 
 def _add_branch(
     translated: TranslatedTransmission,
     line: StagedLine,
-    endpoints: _Endpoints,
+    inputs: _BranchInputs,
     reporters: _Reporters,
     first_id: int,
 ) -> None:
     """Add the Sienna branch that one PLEXOS Line becomes."""
     if not line.is_electrical:
         _add_link(translated, line, reporters.link, first_id)
-    elif _is_voltage_step(line, endpoints.stated):
-        _add_transformer(translated, line, endpoints, reporters, first_id)
+    elif _is_voltage_step(line, inputs.stated_voltage_by_node):
+        _add_transformer(translated, line, inputs, reporters, first_id)
     else:
-        _add_line(translated, line, endpoints.by_bus, reporters.line, first_id)
+        _add_line(translated, line, inputs, reporters.line, first_id)
 
 
 def _report_unstaged(
@@ -339,12 +349,12 @@ def _endpoints_are_buses(line: StagedLine, voltages: dict[str, float]) -> bool:
 def _add_line(
     translated: TranslatedTransmission,
     line: StagedLine,
-    voltages: dict[str, float],
+    inputs: _BranchInputs,
     reporter: SiennaComponentReporter,
     first_id: int,
 ) -> None:
-    voltage = voltages[line.endpoints.node_from]
-    mapping = _derive_line(line, voltage)
+    voltage = inputs.voltage_by_bus[line.endpoints.node_from]
+    mapping = _derive_line(line, voltage, inputs.impedance)
     reporter.record_mapping(line.name, mapping)
     row = destination_row(mapping, SiennaLineCol.NAME, line.name)
     row[SiennaLineCol.ID] = first_id + translated.id_count
@@ -365,12 +375,12 @@ def _add_line(
 def _add_transformer(
     translated: TranslatedTransmission,
     line: StagedLine,
-    endpoints: _Endpoints,
+    inputs: _BranchInputs,
     reporters: _Reporters,
     first_id: int,
 ) -> None:
     """Add the circuit that holds the electrical data, and the transformer that names it."""
-    circuit_id = _add_circuit(translated, line, endpoints, reporters.circuit, first_id)
+    circuit_id = _add_circuit(translated, line, inputs, reporters.circuit, first_id)
     _add_two_winding_transformer(translated, line, circuit_id, reporters.transformer, first_id)
     _record_dropped(reporters.circuit, line, _DROPPED_LINE_PROPERTIES)
     translated.transformer_extensions.append(
@@ -387,15 +397,16 @@ def _add_transformer(
 def _add_circuit(
     translated: TranslatedTransmission,
     line: StagedLine,
-    endpoints: _Endpoints,
+    inputs: _BranchInputs,
     reporter: SiennaComponentReporter,
     first_id: int,
 ) -> int:
     """Add the TransformerCircuit of one line, and give back the id it takes."""
     mapping = _derive_circuit(
         line,
-        endpoints.stated[line.endpoints.node_from],
-        endpoints.stated[line.endpoints.node_to],
+        inputs.stated_voltage_by_node[line.endpoints.node_from],
+        inputs.stated_voltage_by_node[line.endpoints.node_to],
+        inputs.impedance,
     )
     reporter.record_mapping(line.name, mapping)
     row = destination_row(mapping, _CIRCUIT_NAME_COLUMN, line.name)
@@ -475,15 +486,17 @@ def _record_dropped(
             )
 
 
-def _derive_line(line: StagedLine, voltage: float) -> _LineMapping:
+def _derive_line(
+    line: StagedLine, voltage: float, impedance: PlexosNetworkConvention
+) -> _LineMapping:
     return _LineMapping(
         name=line.name,
         available=Decision.default(True, _AVAILABLE_NOTE),
         endpoints=_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
         reactive_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
-        r=_impedance(line, PlexosProperty.RESISTANCE, voltage),
-        x=_impedance(line, PlexosProperty.REACTANCE, voltage),
+        r=_impedance(line, PlexosProperty.RESISTANCE, voltage, impedance),
+        x=_impedance(line, PlexosProperty.REACTANCE, voltage, impedance),
         b=Decision.default({"from": NO_SUSCEPTANCE, "to": NO_SUSCEPTANCE}, _SUSCEPTANCE_NOTE),
         g=Decision.default({"from": NO_SUSCEPTANCE, "to": NO_SUSCEPTANCE}, _SUSCEPTANCE_NOTE),
         rating=_rating(line),
@@ -502,13 +515,18 @@ def _derive_transformer(line: StagedLine, circuit_id: int) -> _TransformerMappin
     return _TransformerMapping(name=line.name, circuit=Decision.default(circuit_id, _CIRCUIT_NOTE))
 
 
-def _derive_circuit(line: StagedLine, primary: float, secondary: float) -> _CircuitMapping:
+def _derive_circuit(
+    line: StagedLine,
+    primary: float,
+    secondary: float,
+    impedance: PlexosNetworkConvention,
+) -> _CircuitMapping:
     return _CircuitMapping(
         name=line.name,
         available=Decision.default(True, _AVAILABLE_NOTE),
         endpoints=_endpoints(line),
-        r=_impedance(line, PlexosProperty.RESISTANCE, primary),
-        x=_impedance(line, PlexosProperty.REACTANCE, primary),
+        r=_impedance(line, PlexosProperty.RESISTANCE, primary, impedance),
+        x=_impedance(line, PlexosProperty.REACTANCE, primary, impedance),
         tap=Decision.default(NOMINAL_TAP, _TAP_NOTE),
         rating=_rating(line),
         base_voltages=_derive_base_voltages(line, primary, secondary),
@@ -566,15 +584,49 @@ def _endpoints(line: StagedLine) -> Decision:
     return Decision.derived(value, sources, _ENDPOINTS_DERIVATION)
 
 
-def _impedance(line: StagedLine, plexos_property: str, voltage: float) -> Decision:
+def _impedance(
+    line: StagedLine,
+    plexos_property: str,
+    voltage: float,
+    impedance: PlexosNetworkConvention,
+) -> Decision:
+    """One impedance of a line, in per unit on the Sienna system base."""
     if plexos_property in line.unstaged:
         return Decision.default(0.0, UNSTAGED_PLACEHOLDER_NOTE.format(property=plexos_property))
-    ohms = line.properties.get(plexos_property, 0.0)
-    per_unit = ohms * SYSTEM_BASE_MVA / voltage**2 if voltage else 0.0
-    source = SourceValue(PlexosClass.LINE, line.name, plexos_property, ohms, UNIT_OHM)
-    return Decision.derived(
-        per_unit, [source], _IMPEDANCE_DERIVATION.format(property=plexos_property)
+    stated = line.properties.get(plexos_property, 0.0)
+    source = SourceValue(
+        PlexosClass.LINE, line.name, plexos_property, stated, _impedance_unit(impedance)
     )
+    return Decision.derived(
+        convert_impedance_to_per_unit(stated, voltage, impedance),
+        [source],
+        _impedance_derivation(impedance).format(property=plexos_property),
+    )
+
+
+def convert_impedance_to_per_unit(
+    stated: float, voltage: float, impedance: PlexosNetworkConvention
+) -> float:
+    """One PLEXOS impedance, in per unit on the Sienna system base.
+
+    A per unit value moves from the base the model states to the Sienna system base. An
+    ohm value divides by the base impedance of the from-Node voltage.
+    """
+    if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
+        return stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva
+    return stated * SYSTEM_BASE_MVA / voltage**2 if voltage else 0.0
+
+
+def _impedance_unit(impedance: PlexosNetworkConvention) -> str:
+    if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
+        return UNIT_PER_UNIT
+    return UNIT_OHM
+
+
+def _impedance_derivation(impedance: PlexosNetworkConvention) -> str:
+    if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
+        return _PER_UNIT_DERIVATION
+    return _OHM_DERIVATION
 
 
 def _rating(line: StagedLine) -> Decision:

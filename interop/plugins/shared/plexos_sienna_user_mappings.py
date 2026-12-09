@@ -1,4 +1,10 @@
-"""The carrier mappings file a PLEXOS user writes, in PLEXOS words.
+"""The mappings file a PLEXOS user writes, in PLEXOS words.
+
+The file holds two sections. `carriers` names each string of the model and the Sienna type
+it becomes. `network` states the conventions of the model that the translator cannot read,
+which is the unit and the base of an impedance today. Each section is its own schema,
+because a run that derives the carrier file replaces the user's own file for that schema,
+and a `network` section inside it would go without a word.
 
 Each row names a string from the PLEXOS model and the Sienna type it becomes. The
 `plexos_concept` field says where that string comes from, because a Fuel named "Solar" and a
@@ -12,9 +18,9 @@ than one the model states, so `derive-plexos-sienna-mappings` supplies a row for
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
-from pydantic import BaseModel, Discriminator, Tag
+from pydantic import BaseModel, Discriminator, Field, Tag
 
 from interop.core.user_mappings import UserMappings
 from interop.plugins.shared.pypsa_constants import PyPSACarrier
@@ -136,3 +142,36 @@ class PlexosSiennaCarrierMappings(UserMappings):
             raise ValueError(
                 f"Duplicate entries in the PLEXOS mappings file: {', '.join(sorted(duplicated))}"
             )
+
+
+class PlexosImpedanceUnit(StrEnum):
+    """How a PLEXOS model states Line and Transformer Resistance, Reactance and Susceptance."""
+
+    PER_UNIT = "per_unit"
+    OHM = "ohm"
+
+
+# What PLEXOS itself declares: each of the three properties carries the unit "pu", on the
+# MVA Base attribute of the Transmission class, whose own default is 100.
+DEFAULT_IMPEDANCE_UNIT = PlexosImpedanceUnit.PER_UNIT
+DEFAULT_IMPEDANCE_BASE_MVA = 100.0
+
+
+class PlexosNetworkConvention(BaseModel):
+    """How one PLEXOS model states the electrical values that have more than one convention.
+
+    A PLEXOS model holds one Transmission object for each study and only the chosen Model
+    says which one applies, so the translator reads the MVA Base attribute nowhere and the
+    user states the base here.
+    """
+
+    impedance_unit: PlexosImpedanceUnit = DEFAULT_IMPEDANCE_UNIT
+    impedance_base_mva: float = Field(default=DEFAULT_IMPEDANCE_BASE_MVA, gt=0.0)
+
+
+class PlexosSiennaNetworkMappings(UserMappings):
+    """The `network` section, which every field of defaults to the PLEXOS convention."""
+
+    is_optional: ClassVar[bool] = True
+
+    network: PlexosNetworkConvention = Field(default_factory=PlexosNetworkConvention)
