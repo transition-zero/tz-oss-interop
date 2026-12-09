@@ -86,6 +86,11 @@ DEFAULT_ANGLE_RADIANS: float = math.pi / 2
 NO_FLOW: float = 0.0
 NO_SUSCEPTANCE: float = 0.0
 SINGLE_CIRCUIT: float = 1.0
+# Enforce Limits 0 is Never, and 2 is Always.
+NEVER_ENFORCED: float = 0.0
+# PyPSA states a flow limit as a multiple of the rating, so a limit that PLEXOS never
+# enforces takes a multiple that no flow of a real network reaches.
+UNENFORCED_LIMIT_MULTIPLE: float = 1.0e6
 ZERO_LENGTH: float = 0.0
 NO_REACTIVE_LIMIT: float = 0.0
 NOMINAL_TAP: float = 1.0
@@ -94,6 +99,11 @@ NOMINAL_TAP: float = 1.0
 _CIRCUIT_NAME_COLUMN = "circuit_name"
 
 _AVAILABLE_NOTE = "PLEXOS Line states no availability; every line is available"
+_ZERO_RATING_LIMIT_NOTE = (
+    "Enforce Limits is Never and the rating is 0.0, so the PyPSA flow limit stays at 0.0, "
+    "because PyPSA states a limit as a multiple of the rating"
+)
+_AVAILABILITY_DERIVATION = "Units less Units Out, which is the circuits left in service"
 _BASE_POWER_NOTE = "PLEXOS states no network power base; the system base of 100 MVA applies"
 _FLOW_NOTE = "PLEXOS states no starting flow; the flow columns default to 0.0"
 _SUSCEPTANCE_NOTE = "PLEXOS states no shunt susceptance or conductance; both default to 0.0"
@@ -368,7 +378,34 @@ def _add_line(
             length=_property(line, PlexosProperty.LENGTH, ZERO_LENGTH),
             num_parallel=_property(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
             s_nom_extendable=False,
+            s_max_pu=_limit_multiple(line),
         )
+    )
+    _report_zero_rating_limit(reporter, line, row[SiennaLineCol.RATING])
+
+
+def _limit_multiple(line: StagedLine) -> float | None:
+    """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""
+    enforced = line.properties.get(PlexosProperty.ENFORCE_LIMITS)
+    if enforced is None or enforced != NEVER_ENFORCED:
+        return None
+    return UNENFORCED_LIMIT_MULTIPLE
+
+
+def _report_zero_rating_limit(
+    reporter: SiennaComponentReporter, line: StagedLine, rating: float
+) -> None:
+    """Say so where a limit that PLEXOS never enforces stays at zero in PyPSA."""
+    if rating != NO_FLOW or _limit_multiple(line) is None:
+        return
+    reporter.record_dropped(
+        SourceValue(
+            PlexosClass.LINE,
+            line.name,
+            PlexosProperty.ENFORCE_LIMITS,
+            line.properties[PlexosProperty.ENFORCE_LIMITS],
+        ),
+        _ZERO_RATING_LIMIT_NOTE,
     )
 
 
@@ -491,7 +528,7 @@ def _derive_line(
 ) -> _LineMapping:
     return _LineMapping(
         name=line.name,
-        available=Decision.default(True, _AVAILABLE_NOTE),
+        available=_availability(line),
         endpoints=_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
         reactive_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
@@ -523,7 +560,7 @@ def _derive_circuit(
 ) -> _CircuitMapping:
     return _CircuitMapping(
         name=line.name,
-        available=Decision.default(True, _AVAILABLE_NOTE),
+        available=_availability(line),
         endpoints=_endpoints(line),
         r=_impedance(line, PlexosProperty.RESISTANCE, primary, impedance),
         x=_impedance(line, PlexosProperty.REACTANCE, primary, impedance),
@@ -556,7 +593,7 @@ def _derive_base_voltages(line: StagedLine, primary: float, secondary: float) ->
 def _derive_link(line: StagedLine) -> _LinkMapping:
     return _LinkMapping(
         name=line.name,
-        available=Decision.default(True, _AVAILABLE_NOTE),
+        available=_availability(line),
         endpoints=_endpoints(line),
         active_power_flow=Decision.default(NO_FLOW, _FLOW_NOTE),
         ratings=_ratings(line),
@@ -568,6 +605,20 @@ def _derive_link(line: StagedLine) -> _LinkMapping:
         ),
         loss=Decision.default(loss_curve_value(0.0), _LOSS_NOTE),
     )
+
+
+def _availability(line: StagedLine) -> Decision:
+    """Whether the line is in service, which PLEXOS states as Units less Units Out."""
+    units = line.properties.get(PlexosProperty.UNITS)
+    units_out = line.properties.get(PlexosProperty.UNITS_OUT)
+    if units is None and units_out is None:
+        return Decision.default(True, _AVAILABLE_NOTE)
+    in_service = (SINGLE_CIRCUIT if units is None else units) - (units_out or 0.0)
+    sources = [
+        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, units),
+        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, units_out),
+    ]
+    return Decision.derived(in_service > 0.0, sources, _AVAILABILITY_DERIVATION)
 
 
 def _endpoints(line: StagedLine) -> Decision:

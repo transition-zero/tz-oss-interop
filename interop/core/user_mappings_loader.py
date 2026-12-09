@@ -198,8 +198,7 @@ class UserMappingsLoader:
         if schema.is_optional:
             return schema()
         raise UserInputError(
-            f"This pipeline requires a {schema.__name__} user mappings file, "
-            f"but {when_missing}."
+            f"This pipeline requires a {schema.__name__} user mappings file, but {when_missing}."
         )
 
     def _validate_as(self, schema: type[UserMappings], file: MappingsFile) -> UserMappings:

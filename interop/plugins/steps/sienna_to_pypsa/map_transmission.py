@@ -366,6 +366,7 @@ class _LineExtFields:
     num_parallel: float
     carrier: str | None
     s_nom_extendable: bool | None
+    s_max_pu: float | None
 
 
 def _read_line_ext(
@@ -378,6 +379,7 @@ def _read_line_ext(
         num_parallel=(ext.num_parallel if ext.num_parallel is not None else _DEFAULT_NUM_PARALLEL),
         carrier=ext.carrier,
         s_nom_extendable=ext.s_nom_extendable,
+        s_max_pu=ext.s_max_pu,
     )
 
 
@@ -676,6 +678,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
                     PyPSALineCol.V_ANG_MIN: angle.v_ang_min,
                     PyPSALineCol.V_ANG_MAX: angle.v_ang_max,
                     PyPSALineCol.S_NOM_EXTENDABLE: line_ext.s_nom_extendable,
+                    PyPSALineCol.S_MAX_PU: line_ext.s_max_pu,
                     PyPSALineCol.S_NOM_MIN: s_nom_min,
                 }
             )

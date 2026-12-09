@@ -109,7 +109,7 @@ Feature: the pypsa-to-sienna pipeline validates the source network before transl
       | s_nom     | -100.0 | CRITICAL | s_nom must be non-negative     |
       | r         | -1.0   | CRITICAL | r must be non-negative         |
       | x         | -1.0   | CRITICAL | x must be non-negative         |
-      | s_max_pu  | 2.0    | CRITICAL | s_max_pu must be within [0, 1] |
+      | s_max_pu  | -1.0   | CRITICAL | s_max_pu must be non-negative  |
 
   Scenario Outline: a link with an out-of-range <attribute> is flagged
     Given a PyPSA network

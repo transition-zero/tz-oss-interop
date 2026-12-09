@@ -265,6 +265,7 @@ def _add_lines(network: pypsa.Network, lines: pl.DataFrame | None) -> None:
             PyPSALineCol.V_ANG_MAX,
             PyPSALineCol.S_NOM_EXTENDABLE,
             PyPSALineCol.S_NOM_MIN,
+            PyPSALineCol.S_MAX_PU,
         ),
     )
 

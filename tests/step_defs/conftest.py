@@ -795,9 +795,7 @@ def given_plexos_mappings_file(datatable: list[list[str]]) -> Path:
 
 
 @given(
-    parsers.parse(
-        'the PLEXOS mappings file states impedance in "{unit}" on a base of {base:g} MVA'
-    )
+    parsers.parse('the PLEXOS mappings file states impedance in "{unit}" on a base of {base:g} MVA')
 )
 def given_plexos_impedance_convention(unit: str, base: float) -> None:
     """Add the `network` section, writing the mappings file when it holds nothing yet."""

@@ -283,8 +283,18 @@ connects nothing, so the translator leaves it out and records it.
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | `True` | `default` |
+| `available` | | `Units` less `Units Out`, which is the circuits left in service, else `True` | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
+
+The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
+because a Sienna `Line` holds neither.
+
+`Enforce Limits` states when the flow limit of the line applies. 0 is Never and 2 is
+Always. SiennaSchemas states a `rating` and no flag that turns it off, so a line whose
+limit the model never enforces keeps its rating and states `s_max_pu` of 1e6 on its
+`extensions.json` record. PyPSA reads `s_max_pu` as a multiple of the rating, so no flow of
+a real network reaches the limit. A line whose rating is 0.0 keeps a limit of 0.0, because
+the multiple of a rating of 0.0 is still 0.0, and `decisions.md` names each such line.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 
@@ -311,7 +321,7 @@ tolerance.
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | `True` | `default` |
+| `available` | | `Units` less `Units Out`, which is the circuits left in service, else `True` | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
