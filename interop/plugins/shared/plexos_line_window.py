@@ -1,0 +1,115 @@
+"""What the snapshot window says about the service and the limit of one PLEXOS Line.
+
+PLEXOS states how many circuits a Line runs as `Units`, how many of them are out of service
+as `Units Out`, and whether it applies the flow limit at all as `Enforce Limits`. It dates
+all three, so a data file can state a different count for each snapshot of the window.
+
+Both PLEXOS legs read the three the same way, so the reading lives here. Each call takes the
+collapsed properties of the line rather than the staged line itself, so this module stands
+below both legs and neither imports the other.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import NamedTuple
+
+from interop.plugins.shared.plexos_constants import PlexosProperty
+from interop.plugins.shared.plexos_line_spans import DifferenceSpan, ValueSpan
+
+SINGLE_CIRCUIT: float = 1.0
+NO_OUTAGE: float = 0.0
+
+# PLEXOS states 0 for Never and 2 for Always on Enforce Limits.
+NEVER_ENFORCED: float = 0.0
+
+# The multiple that lifts the limit off a branch whose rating the model never enforces. No
+# flow of a real network reaches a million times the rating, and the rating itself travels
+# unchanged, so a report still shows what the model stated.
+UNENFORCED_LIMIT_MULTIPLE: float = 1.0e6
+
+
+class LineService(NamedTuple):
+    """How many circuits of one line the model keeps in service across the window.
+
+    Each field is None where the model dates nothing, and the static property of the line
+    then answers instead.
+    """
+
+    units: ValueSpan | None
+    units_out: ValueSpan | None
+    in_service: DifferenceSpan | None
+
+    def is_stated(self, properties: Mapping[str, float]) -> bool:
+        """Whether the model says anything at all about the circuits the line has in service."""
+        return (
+            PlexosProperty.UNITS in properties
+            or PlexosProperty.UNITS_OUT in properties
+            or self.units is not None
+            or self.units_out is not None
+        )
+
+    @property
+    def is_steady(self) -> bool:
+        """Whether the circuits in service hold one count for the whole window."""
+        return (self.units is None or self.units.is_steady) and (
+            self.units_out is None or self.units_out.is_steady
+        )
+
+    def build_in_service(self, properties: Mapping[str, float]) -> DifferenceSpan:
+        """The circuits in service across the window, and the two counts at its best snapshot."""
+        if self.in_service is not None:
+            return self.in_service
+        circuits = build_circuits(properties)
+        outage = properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE
+        in_service = circuits - outage
+        return DifferenceSpan(ValueSpan(in_service, in_service, in_service), circuits, outage)
+
+    def build_circuit_span(self, properties: Mapping[str, float]) -> ValueSpan:
+        """How many circuits the line holds across the window, which Units states and can date."""
+        if self.units is not None:
+            return self.units
+        circuits = build_circuits(properties)
+        return ValueSpan(circuits, circuits, circuits)
+
+    def build_outage_span(self, properties: Mapping[str, float]) -> ValueSpan:
+        """How many circuits of the line are out across the window, which Units Out states."""
+        return build_span(self.units_out, properties.get(PlexosProperty.UNITS_OUT))
+
+    def is_out_for_part_of_window(self, properties: Mapping[str, float]) -> bool:
+        """Whether the line loses every circuit at one snapshot of the window and not at all."""
+        in_service = self.build_in_service(properties)
+        return in_service.span.lowest <= NO_OUTAGE < in_service.span.highest
+
+
+def build_circuits(properties: Mapping[str, float]) -> float:
+    """How many circuits the line holds, which is one where the model states no Units."""
+    units = properties.get(PlexosProperty.UNITS)
+    return SINGLE_CIRCUIT if units is None else units
+
+
+def build_span(span: ValueSpan | None, stated: float | None) -> ValueSpan:
+    """The span of one property of a line, which is one value where the model dates none."""
+    if span is not None:
+        return span
+    value = stated or 0.0
+    return ValueSpan(value, value, value)
+
+
+def find_enforcement(properties: Mapping[str, float], limit: ValueSpan | None) -> float | None:
+    """Whether PLEXOS enforces the limit when the window opens.
+
+    A data file states the value of the property for each snapshot, and the XML then holds a
+    placeholder alone, so the staged series answers for the line wherever the window holds one.
+    """
+    if limit is not None:
+        return limit.opening
+    return properties.get(PlexosProperty.ENFORCE_LIMITS)
+
+
+def choose_limit_multiple(properties: Mapping[str, float], limit: ValueSpan | None) -> float | None:
+    """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""
+    enforced = find_enforcement(properties, limit)
+    if enforced is None or enforced != NEVER_ENFORCED:
+        return None
+    return UNENFORCED_LIMIT_MULTIPLE

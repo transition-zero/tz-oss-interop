@@ -13,10 +13,8 @@ from interop.plugins.shared.plexos_sienna_translations import (
     CarrierTargets,
     drop_profiles_off_the_window,
 )
-from interop.plugins.shared.plexos_sienna_user_mappings import (
-    PlexosSiennaCarrierMappings,
-    PlexosSiennaNetworkMappings,
-)
+from interop.plugins.shared.plexos_sienna_user_mappings import PlexosSiennaCarrierMappings
+from interop.plugins.shared.plexos_user_mappings import PlexosNetworkMappings
 from interop.plugins.steps.plexos_to_sienna.map_buses import PlexosToSiennaMapBuses
 from interop.plugins.steps.plexos_to_sienna.map_constraints import (
     PlexosToSiennaMapConstraints,
@@ -60,7 +58,7 @@ class PlexosToSiennaMapComponents(TranslationStep):
         self,
         recorder: ScopedRecorder,
         plexos_sienna_mappings: PlexosSiennaCarrierMappings,
-        plexos_sienna_network: PlexosSiennaNetworkMappings,
+        plexos_sienna_network: PlexosNetworkMappings,
     ) -> None:
         targets = CarrierTargets(plexos_sienna_mappings)
         self._off_window_recorder = _scoped(recorder, _DROP_PROFILES_OFF_THE_WINDOW)

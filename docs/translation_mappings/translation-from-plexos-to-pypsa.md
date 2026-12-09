@@ -13,8 +13,9 @@ It gives the source of each field.
 > Refer to
 > [The carrier mappings file](translation-from-plexos-to-sienna.md#the-carrier-mappings-file).
 > A generator whose `Fuel` or category has no row in that file does not reach the network,
-> and `decisions.md` names it. The two Monte Carlo pipelines translate straight into PyPSA
-> and read no mappings file.
+> and `decisions.md` names it. The archived `plexos-to-pypsa-direct` pipeline writes the
+> network with no Sienna hop in between. It reads no carrier mappings, and every field of
+> a line in this document reaches it by the same rule.
 
 ---
 
@@ -173,12 +174,12 @@ have both, it connects nothing. The translator does not write it, and it records
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `p_nom` | MW | `Max Flow`, else the `Max Rating` | `derived` |
+| `p_nom` | MW | `Max Flow`, else the `Max Rating`, at its peak of the window | `derived` |
 | `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` where the bound holds either way | `derived` |
-| `p_max_pu` | | `1.0` | `default` |
+| `p_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `efficiency` | | `1.0`. The link has no losses. | `default` |
 | `marginal_cost` | $/MWh | `Wheeling Charge`. If there is none, `0.0`. | `direct` |
-| `active` | | `True` | `default` |
+| `active` | | `Units` less `Units Out`. If the line states neither, `True`. | `derived` |
 | `carrier` | | `AC` | `default` |
 
 A line that states a `Min Flow` takes it as a fraction of its `p_nom`, so a `Min Flow` of
@@ -220,14 +221,15 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `r` | Ω | `Resistance` | `direct` |
-| `x` | Ω | `Reactance` | `direct` |
-| `b` | S | `Susceptance` | `direct` |
+| `r` | Ω | `Resistance` x the from-bus voltage squared, over the stated base | `derived` |
+| `x` | Ω | `Reactance` x the from-bus voltage squared, over the stated base | `derived` |
+| `b` | S | `Susceptance` x the stated base, over the from-bus voltage squared | `derived` |
 | `g` | S | `0.0` | `default` |
-| `s_nom` | MVA | `Max Rating`. If there is none, `Max Flow`. | `direct` |
+| `s_nom` | MVA | `Max Rating`, else `Max Flow`, at its peak of the window | `derived` |
+| `s_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `num_parallel` | | `Circuits` | `direct` |
 | `length` | km | `Length` | `direct` |
-| `active` | | `True` | `default` |
+| `active` | | `Units` less `Units Out`. If the line states neither, `True`. | `derived` |
 | `carrier` | | `AC` | `default` |
 | `s_nom_extendable` | | `False`. The translator writes no expandable line. | `default` |
 | `v_ang_min` / `v_ang_max` | | PLEXOS states no voltage-angle limit. | `not mapped` |
@@ -235,6 +237,35 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 `s_nom` is one rating for the two directions. Thus if the forward limit and the reverse
 limit of a line are different, the translator keeps the forward limit only. A
 [`Rating`](#availability-and-outages) on a line decreases its capacity across time.
+
+### The impedance unit, the service and the dated limit of a line
+
+PLEXOS states `Resistance`, `Reactance` and `Susceptance` in per unit by its own
+convention, on the `MVA Base` of the `Transmission` class, which defaults to 100. A PyPSA
+line states an impedance in ohms, so each value converts against the voltage of the bus
+the line runs from. A model that holds ohms instead says so in the `network` section of
+the mappings file, and its values then pass through. Refer to
+[The network section](translation-from-plexos-to-sienna.md#the-network-section-of-the-mappings-file).
+
+A line whose `Units` less `Units Out` leaves no circuit at any snapshot of the window
+arrives inactive, because an active line with no rating still joins the voltage law loops
+and adds a limit the PLEXOS model does not have. A line that loses every circuit for part
+of the window stays active, and the share of its rating that each snapshot leaves rides in
+its `s_max_pu` series.
+
+`Enforce Limits` of 0 is Never, and 2 is Always. PyPSA reads `s_max_pu` as a multiple of
+the rating and states no upper bound on it, so a limit the model never enforces takes a
+multiple of a million, which no flow of a real network reaches. The rating itself travels
+unchanged, so a report still shows the number the model states. Such a line carries no
+rating series and no outage derate, because either one would put the limit back, and
+`decisions.md` names each line whose outage reaches no column that way.
+
+A flow limit that changes inside the window arrives as the peak of the window, with the
+share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
+force at the first snapshot would not serve, because the share of a rating of 0.0 is still
+0.0. A dated limit of several bands carries no series, because a staged series names no
+band and the tightest band governs. `decisions.md` names each line that loses the shape of
+its limit this way, and one warning counts them.
 
 ## `Generator` → `Generator`
 
@@ -1083,6 +1114,6 @@ convention, the translator will give wrong values.
 
 | Value | Assumed as |
 | --- | --- |
-| `Resistance`, `Reactance`, `Susceptance` | Physical units, that is, ohms and siemens |
+| `Resistance`, `Reactance`, `Susceptance` | Per unit on a base of 100 MVA, unless the `network` section of the mappings file says otherwise |
 | `Node.Voltage` | kV |
 | `Region.Load` | MW. But if the values of the regions have the total 1.0, the translator reads them as fractions. |

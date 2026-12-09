@@ -51,6 +51,13 @@ from interop.plugins.shared.plexos_line_spans import (
     build_difference_spans,
     build_line_spans,
 )
+from interop.plugins.shared.plexos_line_window import (
+    SINGLE_CIRCUIT,
+    LineService,
+    build_circuits,
+    choose_limit_multiple,
+    find_enforcement,
+)
 from interop.plugins.shared.plexos_pypsa_translations._transmission import (
     EndpointlessLine,
     StagedLine,
@@ -82,7 +89,7 @@ from interop.plugins.shared.plexos_sienna_translations._line_series import (
     build_line_series,
 )
 from interop.plugins.shared.plexos_sienna_translations._shared import SiennaComponentReporter
-from interop.plugins.shared.plexos_sienna_user_mappings import (
+from interop.plugins.shared.plexos_user_mappings import (
     PlexosImpedanceUnit,
     PlexosNetworkConvention,
 )
@@ -108,12 +115,6 @@ from interop.plugins.shared.translation_runner import build_first_free_id
 DEFAULT_ANGLE_RADIANS: float = math.pi / 2
 NO_FLOW: float = 0.0
 NO_SUSCEPTANCE: float = 0.0
-SINGLE_CIRCUIT: float = 1.0
-# Enforce Limits 0 is Never, and 2 is Always.
-_NEVER_ENFORCED: float = 0.0
-# PyPSA states a flow limit as a multiple of the rating, so a limit that PLEXOS never
-# enforces takes a multiple that no flow of a real network reaches.
-_UNENFORCED_LIMIT_MULTIPLE: float = 1.0e6
 ZERO_LENGTH: float = 0.0
 NO_REACTIVE_LIMIT: float = 0.0
 NOMINAL_TAP: float = 1.0
@@ -444,7 +445,9 @@ def _build_in_service_spans(state: State, lines: Sequence[StagedLine]) -> dict[s
 
 def _build_static_service(line: StagedLine) -> StaticPair:
     """The circuits and the circuits out the line states once, for the side its model dates."""
-    return StaticPair(_build_circuits(line), line.properties.get(PlexosProperty.UNITS_OUT) or 0.0)
+    return StaticPair(
+        build_circuits(line.properties), line.properties.get(PlexosProperty.UNITS_OUT) or 0.0
+    )
 
 
 def _build_translated_transmission() -> TranslatedTransmission:
@@ -550,11 +553,14 @@ class _WindowValues(NamedTuple):
         return self.series.is_sampled(self.name, self.rating_property)
 
     @property
+    def service(self) -> LineService:
+        """How many circuits the line keeps in service across the window."""
+        return LineService(self.units, self.units_out, self.in_service)
+
+    @property
     def is_availability_steady(self) -> bool:
         """Whether the circuits in service hold one count for the whole window."""
-        return (self.units is None or self.units.is_steady) and (
-            self.units_out is None or self.units_out.is_steady
-        )
+        return self.service.is_steady
 
     @property
     def is_limit_dated(self) -> bool:
@@ -570,7 +576,7 @@ class _WindowValues(NamedTuple):
         """
         if self.rating_peak is None or self.rating_peak <= NO_FLOW:
             return None
-        if _choose_limit_multiple(line, self.limit) is not None or self.is_sampled:
+        if choose_limit_multiple(line.properties, self.limit) is not None or self.is_sampled:
             return None
         if self.rating_property in line.banded:
             return None
@@ -765,25 +771,6 @@ def _build_line_extension(mapping: _LineMapping) -> LineExtension:
     )
 
 
-def _choose_limit_multiple(line: StagedLine, limit: ValueSpan | None) -> float | None:
-    """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""
-    enforced = _find_enforcement(line, limit)
-    if enforced is None or enforced != _NEVER_ENFORCED:
-        return None
-    return _UNENFORCED_LIMIT_MULTIPLE
-
-
-def _find_enforcement(line: StagedLine, limit: ValueSpan | None) -> float | None:
-    """Whether PLEXOS enforces the limit when the window opens.
-
-    A data file states the value of the property for each snapshot, and the XML then holds a
-    placeholder alone, so the staged series answers for the line wherever the window holds one.
-    """
-    if limit is not None:
-        return limit.opening
-    return line.properties.get(PlexosProperty.ENFORCE_LIMITS)
-
-
 def _report_zero_rating_limit(
     translated: TranslatedTransmission,
     reporter: SiennaComponentReporter,
@@ -792,7 +779,7 @@ def _report_zero_rating_limit(
     window: _WindowValues,
 ) -> None:
     """Say so where a limit that PLEXOS never enforces stays at zero in PyPSA."""
-    if rating != NO_FLOW or _choose_limit_multiple(line, window.limit) is None:
+    if rating != NO_FLOW or choose_limit_multiple(line.properties, window.limit) is None:
         return
     _report_unenforced_limit(
         translated, reporter, line, _ZERO_RATING, _ZERO_RATING_LIMIT_NOTE, window
@@ -814,7 +801,7 @@ def _report_unenforced_limit(
             PlexosClass.LINE,
             line.name,
             PlexosProperty.ENFORCE_LIMITS,
-            _find_enforcement(line, window.limit),
+            find_enforcement(line.properties, window.limit),
         ),
         note,
     )
@@ -828,7 +815,7 @@ def _report_branch_limit(
     window: _WindowValues,
 ) -> None:
     """Say so where a branch that is no Sienna Line keeps a limit PLEXOS never enforces."""
-    if _choose_limit_multiple(line, window.limit) is None:
+    if choose_limit_multiple(line.properties, window.limit) is None:
         return
     _report_unenforced_limit(translated, reporter, line, _BRANCH_LIMIT, note, window)
 
@@ -1044,14 +1031,14 @@ def _derive_num_parallel(line: StagedLine) -> Decision:
 
 def _derive_limit_multiple(line: StagedLine, window: _WindowValues) -> Decision:
     """The multiple that lifts the limit off a line whose rating PLEXOS never enforces."""
-    multiple = _choose_limit_multiple(line, window.limit)
+    multiple = choose_limit_multiple(line.properties, window.limit)
     if multiple is None:
         return Decision.unreported(None)
     source = SourceValue(
         PlexosClass.LINE,
         line.name,
         PlexosProperty.ENFORCE_LIMITS,
-        _find_enforcement(line, window.limit),
+        find_enforcement(line.properties, window.limit),
     )
     return Decision.derived(multiple, [source], _LIMIT_MULTIPLE_DERIVATION)
 
@@ -1133,42 +1120,17 @@ def _derive_availability(line: StagedLine, window: _WindowValues) -> Decision:
     A line that leaves service for part of the window stays available, because a Sienna
     branch holds no availability series.
     """
-    if not _is_service_stated(line, window):
+    if not window.service.is_stated(line.properties):
         return Decision.default(True, _AVAILABLE_NOTE)
     note = (
         _AVAILABILITY_DERIVATION
         if window.is_availability_steady
         else (_PARTIAL_AVAILABILITY_DERIVATION)
     )
-    in_service = _build_in_service(line, window)
+    in_service = window.service.build_in_service(line.properties)
     return Decision.derived(
         in_service.span.highest > 0.0, _build_availability_sources(line, in_service), note
     )
-
-
-def _is_service_stated(line: StagedLine, window: _WindowValues) -> bool:
-    """Whether the model says anything at all about how many circuits the line has in service."""
-    return (
-        PlexosProperty.UNITS in line.properties
-        or PlexosProperty.UNITS_OUT in line.properties
-        or window.units is not None
-        or window.units_out is not None
-    )
-
-
-def _build_in_service(line: StagedLine, window: _WindowValues) -> DifferenceSpan:
-    """The circuits in service across the window, and the two counts at its best snapshot."""
-    if window.in_service is not None:
-        return window.in_service
-    circuits = _build_circuits(line)
-    outage = line.properties.get(PlexosProperty.UNITS_OUT) or 0.0
-    in_service = circuits - outage
-    return DifferenceSpan(ValueSpan(in_service, in_service, in_service), circuits, outage)
-
-
-def _build_outage_span(line: StagedLine, window: _WindowValues) -> ValueSpan:
-    """How many circuits of the line are out across the window, which Units Out states."""
-    return _build_span(window.units_out, line.properties.get(PlexosProperty.UNITS_OUT))
 
 
 def _build_availability_sources(line: StagedLine, in_service: DifferenceSpan) -> list[SourceValue]:
@@ -1177,34 +1139,6 @@ def _build_availability_sources(line: StagedLine, in_service: DifferenceSpan) ->
         SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, in_service.minuend),
         SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, in_service.subtrahend),
     ]
-
-
-def _build_circuits(line: StagedLine) -> float:
-    """How many circuits the line holds, which is one where the model states no Units."""
-    units = line.properties.get(PlexosProperty.UNITS)
-    return SINGLE_CIRCUIT if units is None else units
-
-
-def _build_circuit_span(line: StagedLine, window: _WindowValues) -> ValueSpan:
-    """How many circuits the line holds across the window, which Units states and can date."""
-    if window.units is not None:
-        return window.units
-    circuits = _build_circuits(line)
-    return ValueSpan(circuits, circuits, circuits)
-
-
-def _build_span(span: ValueSpan | None, stated: float | None) -> ValueSpan:
-    """The span of one property of a line, which is one value where the model dates none."""
-    if span is not None:
-        return span
-    value = stated or 0.0
-    return ValueSpan(value, value, value)
-
-
-def _is_out_for_part_of_window(line: StagedLine, window: _WindowValues) -> bool:
-    """Whether the line leaves service inside the window and comes back inside it."""
-    in_service = _build_in_service(line, window).span
-    return in_service.highest > 0.0 and in_service.lowest <= 0.0
 
 
 def _report_rating_below_zero(
@@ -1420,7 +1354,9 @@ def _report_partial_outage(
     window: _WindowValues,
 ) -> None:
     """Say so where a service change inside the window reaches no Sienna field."""
-    if window.is_availability_steady or not _is_out_for_part_of_window(line, window):
+    if window.is_availability_steady or not window.service.is_out_for_part_of_window(
+        line.properties
+    ):
         return
     translated.warned_lines.append(_WarnedLine(_PARTIAL_OUTAGE, line.name))
     reporter.record_dropped(_build_outage_source(line, window), _PARTIAL_OUTAGE_NOTE)
@@ -1429,9 +1365,9 @@ def _report_partial_outage(
 def _build_outage_source(line: StagedLine, window: _WindowValues) -> SourceValue:
     """The property whose change inside the window takes the line out of service."""
     if window.units_out is not None and not window.units_out.is_steady:
-        outage = _build_outage_span(line, window)
+        outage = window.service.build_outage_span(line.properties)
         return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, outage.highest)
-    circuits = _build_circuit_span(line, window)
+    circuits = window.service.build_circuit_span(line.properties)
     return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, circuits.lowest)
 
 

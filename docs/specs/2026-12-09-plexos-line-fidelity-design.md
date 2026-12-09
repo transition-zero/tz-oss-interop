@@ -75,8 +75,9 @@ The translator reads the `MVA Base` attribute nowhere. A PLEXOS model holds one
 `Transmission` object for each study, this model holds two, and only the chosen `Model`
 says which one applies. Reading one of them would be a guess. The user states the base.
 
-A new schema, `PlexosSiennaNetworkMappings`, holds the section, and the transmission step
-declares it. The existing `PlexosSiennaCarrierMappings` does not grow a section, for one
+A new schema, `PlexosNetworkMappings`, holds the section, and the transmission step of each
+PLEXOS leg declares it. The section describes the PLEXOS model alone, so it names no
+destination framework. The existing `PlexosSiennaCarrierMappings` does not grow a section, for one
 reason: a run that derives the carrier mappings file replaces the user's own file for that
 schema, so a `network` section written beside `carriers` would be dropped without a word.
 Two schemas read the same file, because `--user-mappings-path` gives one path to every

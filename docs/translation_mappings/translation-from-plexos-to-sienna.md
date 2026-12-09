@@ -130,7 +130,8 @@ type, or the run stops and names the word.
 
 The same file holds a `network` section, which states the conventions of your model that
 the translator cannot read. Every field has a default, so a file with no `network` section
-is correct for a model that follows the PLEXOS convention.
+is correct for a model that follows the PLEXOS convention. The section describes the PLEXOS
+model alone, so every PLEXOS route reads it.
 
 ```yaml
 network:
@@ -140,7 +141,7 @@ network:
 
 | Field | Default | What it states |
 | --- | --- | --- |
-| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line` and on a `Transformer`. The translator reads no `Susceptance`, so the setting does not reach `b`. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
+| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line` and on a `Transformer`. This route reads no `Susceptance`, so the setting does not reach `b` here. The direct PLEXOS to PyPSA route converts a `Susceptance` against the same base. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
 | `impedance_base_mva` | `100` | The MVA base of a per unit value, which PLEXOS holds as the `MVA Base` attribute of the `Transmission` class. |
 
 The translator reads the `MVA Base` attribute nowhere. A model holds one `Transmission`
