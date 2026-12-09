@@ -89,6 +89,50 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1000000
 
+  Scenario: a limit the model never enforces takes no series although another line carries one
+    A reader of the companion parquet applies every row it holds, so a line that carries no
+    series must put no row in it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains node "East" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And line "North_South" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains electrical line "North_East" from "North" to "East" resistance 0.5 reactance 4 max rating 0
+    And the model contains property "Enforce Limits" of 0 on line "North_East"
+    And line "North_East" states "Max Rating" of 700 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.0 1.0
+    And the PyPSA network "outputs/network.nc" line "North_East" has no s_max_pu time series
+    And the PyPSA network "outputs/network.nc" line "North_East" attribute "s_max_pu" is 1000000
+
+  Scenario: a line limited by Max Flow takes the series of its own property
+    Each line states its own limit, so a line that states no Max Rating reads its dated Max
+    Flow even where another line of the model dates a Max Rating.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains node "East" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And line "North_South" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains line "North_East" from "North" to "East" with no flow limits
+    And the model contains property "Resistance" of 0.5 on line "North_East"
+    And the model contains property "Reactance" of 4 on line "North_East"
+    And the model contains property "Max Flow" of 0 on line "North_East"
+    And line "North_East" states "Max Flow" of 700 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_East" attribute "s_nom" is 700
+    And the PyPSA network "outputs/network.nc" line "North_East" has a s_max_pu time series 0.0 1.0
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 550
+
   Scenario: a candidate's dated capacity is a share of the capacity it may build
     Given a Plexos model
     And the model contains region "Grid"

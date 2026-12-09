@@ -140,7 +140,7 @@ network:
 
 | Field | Default | What it states |
 | --- | --- | --- |
-| `impedance_unit` | `per_unit` | How your model states `Resistance`, `Reactance` and `Susceptance` on a `Line` and on a `Transformer`. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
+| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line` and on a `Transformer`. The translator reads no `Susceptance`, so the setting does not reach `b`. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
 | `impedance_base_mva` | `100` | The MVA base of a per unit value, which PLEXOS holds as the `MVA Base` attribute of the `Transmission` class. |
 
 The translator reads the `MVA Base` attribute nowhere. A model holds one `Transmission`
@@ -301,8 +301,14 @@ period of the horizon. A Sienna `Line` states one rating and names no series aga
 the rating holds the peak of the horizon and the share of it that the line carries at each
 snapshot rides `lines.parquet` beside the sidecar, in the `s_max_pu` column. The `line`
 record names the file in `rating_series`. A line whose limit the model never enforces names
-no series, because a series would put the limit back. A transformer takes no series, so a
-`Transformer` whose rating the model dates keeps the peak for the whole horizon.
+no series, because a series would put the limit back. Each line reads the peak of the one
+property that limits it, so a line that states no `Max Rating` reads its own dated
+`Max Flow`. A transformer takes no series, so a `Transformer` whose rating the model dates
+keeps the peak for the whole horizon.
+
+A `Line` that steps voltage or that states no impedance becomes a `TransformerCircuit` or a
+`TwoTerminalGenericHVDCLine`, and neither record holds `s_max_pu`. Such a branch keeps its
+rating as its limit, and `decisions.md` names each one with its `Enforce Limits`.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 

@@ -226,12 +226,9 @@ class LineExtension(ExtensionRecord):
     # PyPSA Line.num_parallel; PLEXOS states the same idea as Units. No Sienna field.
     num_parallel: float | None = None
     s_nom_extendable: bool | None = None  # PyPSA only
-    # PyPSA Line.s_max_pu, the flow limit as a multiple of the rating. SiennaSchemas holds a
-    # rating and no flag that turns it off, so a source that never applies its limit states
-    # the multiple here.
+    # PyPSA Line.s_max_pu; a source that never applies its own limit states the multiple here.
     s_max_pu: float | None = None
-    # Ours: the companion parquet holding the share of its rating the line carries at each
-    # snapshot. Sienna states one rating and names no series against it.
+    # Ours: the companion parquet holding the share of its rating the line carries per snapshot.
     rating_series: str | None = None
 
 

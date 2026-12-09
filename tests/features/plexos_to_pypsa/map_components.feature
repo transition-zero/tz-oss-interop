@@ -194,6 +194,33 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1000000
 
+  Scenario: a rating of zero keeps the Line at zero although the model enforces no limit
+    PyPSA states a limit as a multiple of the rating, and every multiple of 0.0 is 0.0, so
+    the one line the multiple cannot free is named.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
+    And the log contains "state a rating of 0.0 and an Enforce Limits of Never"
+
+  Scenario: a limit the model never enforces still binds a branch that is no Sienna Line
+    A Sienna TwoTerminalGenericHVDCLine states a rating that no sidecar field turns off, so
+    the limit stays and the line is named.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 900 min flow -900
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the log contains "state an Enforce Limits of Never and reach no Sienna Line"
+
   Scenario: a limit the model always enforces leaves the Line at its rating
     Given a Plexos model
     And the model contains region "Grid"

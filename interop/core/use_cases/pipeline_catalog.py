@@ -11,7 +11,7 @@ from interop.core.composition.planning import (
     load_legs,
 )
 from interop.core.factories import SchemaCatalog
-from interop.core.runner import NodeSpec, list_results_pipelines_by_framework
+from interop.core.runner import NodeSpec, PipelineSpec, list_results_pipelines_by_framework
 from interop.core.user_mappings import UserMappings
 from interop.core.user_mappings_loader import UserMappingsLoader
 from interop.ports.inbound.pipeline_catalog import (
@@ -66,13 +66,24 @@ class PipelineCatalog(PipelineCatalogUseCase):
     def _needs_user_mappings(self, plan: TranslationPlan) -> bool:
         """Ask the user only for a schema no earlier leg derives. A leg that runs later
         cannot satisfy this one: its file does not exist yet.
+
+        A schema whose every field states a default builds without a file, so it asks for
+        none.
         """
         derived: frozenset[type[UserMappings]] = frozenset()
         for leg in plan.in_run_order:
-            if self._user_mappings_loader.collect_schemas_for_translate(leg.spec) - derived:
+            if self._list_required_schemas(leg.spec) - derived:
                 return True
             derived |= self._user_mappings_loader.collect_produced_mappings(leg.spec).keys()
         return False
+
+    def _list_required_schemas(self, spec: PipelineSpec) -> frozenset[type[UserMappings]]:
+        """The schemas of one leg that the user must state a file for."""
+        return frozenset(
+            schema
+            for schema in self._user_mappings_loader.collect_schemas_for_translate(spec)
+            if not schema.is_optional
+        )
 
     def _node(self, category: str, node: NodeSpec) -> NodeStructure:
         return NodeStructure(

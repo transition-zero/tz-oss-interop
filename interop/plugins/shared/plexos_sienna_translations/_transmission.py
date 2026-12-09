@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 import polars as pl
@@ -51,11 +51,13 @@ from interop.plugins.shared.plexos_pypsa_translations.decisions import (
     Decision,
     MappedColumns,
     PerColumn,
+    SkipGroup,
     SourceValue,
     declares,
     destination_row,
     maps_to,
     report_unstaged_placeholders,
+    warn_about_groups,
 )
 from interop.plugins.shared.plexos_sienna_translations._buses import (
     NODE_NAME,
@@ -95,10 +97,10 @@ NO_FLOW: float = 0.0
 NO_SUSCEPTANCE: float = 0.0
 SINGLE_CIRCUIT: float = 1.0
 # Enforce Limits 0 is Never, and 2 is Always.
-NEVER_ENFORCED: float = 0.0
+_NEVER_ENFORCED: float = 0.0
 # PyPSA states a flow limit as a multiple of the rating, so a limit that PLEXOS never
 # enforces takes a multiple that no flow of a real network reaches.
-UNENFORCED_LIMIT_MULTIPLE: float = 1.0e6
+_UNENFORCED_LIMIT_MULTIPLE: float = 1.0e6
 ZERO_LENGTH: float = 0.0
 NO_REACTIVE_LIMIT: float = 0.0
 NOMINAL_TAP: float = 1.0
@@ -112,6 +114,24 @@ _ZERO_RATING_LIMIT_NOTE = (
     "because PyPSA states a limit as a multiple of the rating"
 )
 _AVAILABILITY_DERIVATION = "Units less Units Out, which is the circuits left in service"
+_CIRCUIT_LIMIT_NOTE = (
+    "Enforce Limits is Never, and a Sienna TransformerCircuit states a rating that no "
+    "sidecar field turns off, so the transformer keeps its rating as its limit"
+)
+_LINK_LIMIT_NOTE = (
+    "Enforce Limits is Never, and a Sienna TwoTerminalGenericHVDCLine states a rating that "
+    "no sidecar field turns off, so the link keeps its rating as its limit"
+)
+_ZERO_RATING = SkipGroup(
+    "Line(s)",
+    "state a rating of 0.0 and an Enforce Limits of Never",
+    "so each one carries no flow, because PyPSA states a limit as a multiple of the rating",
+)
+_BRANCH_LIMIT = SkipGroup(
+    "Line(s)",
+    "state an Enforce Limits of Never and reach no Sienna Line",
+    "so each one keeps its rating as its limit",
+)
 _BASE_POWER_NOTE = "PLEXOS states no network power base; the system base of 100 MVA applies"
 _FLOW_NOTE = "PLEXOS states no starting flow; the flow columns default to 0.0"
 _SUSCEPTANCE_NOTE = "PLEXOS states no shunt susceptance or conductance; both default to 0.0"
@@ -228,6 +248,8 @@ class TranslatedTransmission:
     line_extensions: list[LineExtension]
     link_extensions: list[ControllableLineExtension]
     transformer_extensions: list[TransformerExtension]
+    series_property_by_line: dict[str, str]
+    unenforced_limits: list[_UnenforcedLimit]
     line_series: pl.LazyFrame | None = None
 
     @property
@@ -259,7 +281,7 @@ def map_transmission(
             SourceValue(PlexosClass.LINE, endpointless.name, None, None), _ENDPOINTLESS_NOTE
         )
     series = build_line_series(state)
-    translated = TranslatedTransmission([], [], [], [], [], [], [], series.frame)
+    translated = TranslatedTransmission([], [], [], [], [], [], [], {}, [])
     first_id = build_first_free_id(state)
     mapped: list[StagedLine] = []
     for line in source.lines:
@@ -273,7 +295,11 @@ def map_transmission(
         inputs = _BranchInputs(voltages, stated_voltages, network, series)
         _add_branch(translated, line, inputs, reporters, first_id)
     _report_unstaged(reporters, stated_voltages, mapped)
-    return translated
+    _warn_about_unenforced_limits(translated.unenforced_limits)
+    return replace(
+        translated,
+        line_series=series.build_share_table(translated.series_property_by_line),
+    )
 
 
 def _build_reporters(recorder: ScopedRecorder) -> _Reporters:
@@ -283,6 +309,13 @@ def _build_reporters(recorder: ScopedRecorder) -> _Reporters:
         transformer=SiennaComponentReporter(recorder, SiennaComponent.TWO_WINDING_TRANSFORMER),
         circuit=SiennaComponentReporter(recorder, SiennaComponent.TRANSFORMER_CIRCUIT),
     )
+
+
+class _UnenforcedLimit(NamedTuple):
+    """One branch whose limit the destination keeps although PLEXOS never enforces it."""
+
+    group: SkipGroup
+    name: str
 
 
 class _BranchInputs(NamedTuple):
@@ -378,7 +411,10 @@ def _add_line(
     first_id: int,
 ) -> None:
     voltage = inputs.voltage_by_bus[line.endpoints.node_from]
-    mapping = _derive_line(line, voltage, inputs.impedance, inputs.series.find_peak(line.name))
+    series_property = _choose_series_property(line, inputs.series)
+    if series_property is not None:
+        translated.series_property_by_line[line.name] = series_property
+    mapping = _derive_line(line, voltage, inputs.impedance, _find_rating_peak(line, inputs.series))
     reporter.record_mapping(line.name, mapping)
     row = destination_row(mapping, SiennaLineCol.NAME, line.name)
     row[SiennaLineCol.ID] = first_id + translated.id_count
@@ -393,37 +429,67 @@ def _add_line(
             num_parallel=_property(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
             s_nom_extendable=False,
             s_max_pu=_limit_multiple(line),
-            rating_series=_rating_series(line, inputs.series),
+            rating_series=_rating_series(series_property),
         )
     )
-    _report_zero_rating_limit(reporter, line, row[SiennaLineCol.RATING])
+    _report_zero_rating_limit(translated, reporter, line, row[SiennaLineCol.RATING])
 
 
 def _limit_multiple(line: StagedLine) -> float | None:
     """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""
     enforced = line.properties.get(PlexosProperty.ENFORCE_LIMITS)
-    if enforced is None or enforced != NEVER_ENFORCED:
+    if enforced is None or enforced != _NEVER_ENFORCED:
         return None
-    return UNENFORCED_LIMIT_MULTIPLE
+    return _UNENFORCED_LIMIT_MULTIPLE
 
 
-def _rating_series(line: StagedLine, series: LineSeries) -> str | None:
-    """The parquet the varying rating of the line rides in, where its limit applies.
+def _find_rating_peak(line: StagedLine, series: LineSeries) -> float | None:
+    """The peak of the horizon of the property that limits the line, where the model dates it."""
+    return series.find_peak(line.name, _choose_rating_property(line))
 
-    A line whose limit PLEXOS never enforces names no series, because a series would put
+
+def _choose_series_property(line: StagedLine, series: LineSeries) -> str | None:
+    """The rating property whose series the line carries, or None where it carries none.
+
+    A line whose limit PLEXOS never enforces carries no series, because a series would put
     the limit back.
     """
-    if series.find_peak(line.name) is None or _limit_multiple(line) is not None:
+    plexos_property = _choose_rating_property(line)
+    if series.find_peak(line.name, plexos_property) is None:
+        return None
+    if _limit_multiple(line) is not None:
+        return None
+    return plexos_property
+
+
+def _rating_series(series_property: str | None) -> str | None:
+    """The parquet the varying rating of the line rides in, where the line carries a series."""
+    if series_property is None:
         return None
     return companion_filename(ExtensionKind.LINE)
 
 
 def _report_zero_rating_limit(
-    reporter: SiennaComponentReporter, line: StagedLine, rating: float
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    rating: float,
 ) -> None:
     """Say so where a limit that PLEXOS never enforces stays at zero in PyPSA."""
     if rating != NO_FLOW or _limit_multiple(line) is None:
         return
+    _report_unenforced_limit(translated, reporter, line, _ZERO_RATING, _ZERO_RATING_LIMIT_NOTE)
+
+
+def _report_unenforced_limit(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    group: SkipGroup,
+    note: str,
+) -> None:
+    """Record the limit the destination keeps although PLEXOS never enforces it, and warn."""
+    translated.unenforced_limits.append(_UnenforcedLimit(group, line.name))
     reporter.record_dropped(
         SourceValue(
             PlexosClass.LINE,
@@ -431,8 +497,25 @@ def _report_zero_rating_limit(
             PlexosProperty.ENFORCE_LIMITS,
             line.properties[PlexosProperty.ENFORCE_LIMITS],
         ),
-        _ZERO_RATING_LIMIT_NOTE,
+        note,
     )
+
+
+def _report_branch_limit(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    note: str,
+) -> None:
+    """Say so where a branch that is no Sienna Line keeps a limit PLEXOS never enforces."""
+    if _limit_multiple(line) is None:
+        return
+    _report_unenforced_limit(translated, reporter, line, _BRANCH_LIMIT, note)
+
+
+def _warn_about_unenforced_limits(unenforced: list[_UnenforcedLimit]) -> None:
+    """One warning for each reason a limit PLEXOS never enforces still binds the branch."""
+    warn_about_groups((one.group, one.name) for one in unenforced)
 
 
 def _add_transformer(
@@ -446,6 +529,7 @@ def _add_transformer(
     circuit_id = _add_circuit(translated, line, inputs, reporters.circuit, first_id)
     _add_two_winding_transformer(translated, line, circuit_id, reporters.transformer, first_id)
     _record_dropped(reporters.circuit, line, _DROPPED_LINE_PROPERTIES)
+    _report_branch_limit(translated, reporters.circuit, line, _CIRCUIT_LIMIT_NOTE)
     translated.transformer_extensions.append(
         TransformerExtension(
             name=line.name,
@@ -470,7 +554,7 @@ def _add_circuit(
         inputs.stated_voltage_by_node[line.endpoints.node_from],
         inputs.stated_voltage_by_node[line.endpoints.node_to],
         inputs.impedance,
-        inputs.series.find_peak(line.name),
+        _find_rating_peak(line, inputs.series),
     )
     reporter.record_mapping(line.name, mapping)
     row = destination_row(mapping, _CIRCUIT_NAME_COLUMN, line.name)
@@ -514,6 +598,7 @@ def _add_link(
     reporter.record_id(line.name, SiennaLinkCol.ID, row[SiennaLinkCol.ID])
     translated.links.append(row)
     _record_dropped(reporter, line, _DROPPED_LINK_PROPERTIES)
+    _report_branch_limit(translated, reporter, line, _LINK_LIMIT_NOTE)
     translated.link_extensions.append(
         ControllableLineExtension(
             name=line.name,
@@ -677,13 +762,13 @@ def _impedance(
         PlexosClass.LINE, line.name, plexos_property, stated, _impedance_unit(impedance)
     )
     return Decision.derived(
-        convert_impedance_to_per_unit(stated, voltage, impedance),
+        _convert_impedance_to_per_unit(stated, voltage, impedance),
         [source],
         _impedance_derivation(impedance).format(property=plexos_property),
     )
 
 
-def convert_impedance_to_per_unit(
+def _convert_impedance_to_per_unit(
     stated: float, voltage: float, impedance: PlexosNetworkConvention
 ) -> float:
     """One PLEXOS impedance, in per unit on the Sienna system base.
