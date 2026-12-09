@@ -265,7 +265,8 @@ The properties of the line control which component it becomes:
 | Your line | Becomes |
 | --- | --- |
 | It has flow limits and no impedance | `TwoTerminalGenericHVDCLine` |
-| It has a `Resistance` value or a `Reactance` value | `Line` |
+| It states zero for every impedance it names | `TwoTerminalGenericHVDCLine` |
+| It has a `Resistance` value or a `Reactance` value above zero | `Line` |
 | It has impedance, and its two Nodes state different voltages | A `TwoWindingTransformer` and a `TransformerCircuit` |
 | It has an HVDC mark | `TwoTerminalGenericHVDCLine` |
 
@@ -385,6 +386,22 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 
 A line that flows in two directions has a negative `Min Flow`, so its lower limit is
 negative. A line that flows one way has a lower limit of zero.
+
+A line that names no `Max Flow` is bounded by the `Max Rating` it does name. `Max Rating` is
+a thermal limit, so it holds in both directions, and `from_to_max` and `to_from_max` both
+take it. A stated negative `Min Flow` still sets `to_from_max`. A line that names neither
+`Max Flow` nor `Max Rating` moves no power.
+
+### A line that states zero impedance
+
+A busbar tie states a `Resistance` of 0 and a `Reactance` of 0. A Sienna `Line` of zero
+reactance is a short, and a power flow over it has no solution, so such a line becomes a
+`TwoTerminalGenericHVDCLine` and moves power on its rating alone. `decisions.md` records
+each stated zero as `NOT_MAPPED` against the HVDC line, and one warning counts the lines
+that moved.
+
+A line that names one impedance above zero stays a `Line`, whatever its other impedance
+says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0.
 
 ### A line value in a data file that did not stage
 

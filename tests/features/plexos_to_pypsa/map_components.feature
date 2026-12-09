@@ -455,3 +455,31 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model is saved as "inputs/unpriced_voll.xml"
     When I run translate against "inputs/unpriced_voll.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the file "decisions.md" contains "Sienna has no home for a region VoLL"
+
+  Scenario: a Line that states zero impedance becomes a Link, not a short circuit
+    # A PyPSA Line of zero reactance is a short, and a power flow over it has no solution.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Coupler" from "North" to "South" resistance 0 reactance 0 max rating 500
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "Coupler" has bus0 "North"
+    And the PyPSA network "outputs/network.nc" link "Coupler" has bus1 "South"
+    And the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_nom" is 500
+    And the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_min_pu" is -1
+    And the PyPSA network "outputs/network.nc" has no lines
+    And the log contains "state zero for every impedance they name"
+    And the file "decisions.md" contains "so it moves power on its rating alone"
+
+  Scenario: a Line that states one impedance above zero stays an electrical Line
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Tie" from "North" to "South" resistance 0 reactance 0.02 max rating 500
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "Tie" attribute "s_nom" is 500
+    And the PyPSA network "outputs/network.nc" has no links

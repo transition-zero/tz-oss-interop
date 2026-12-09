@@ -8,6 +8,7 @@ and it becomes a Link. Impedance is passed through as physical Ohms.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import NamedTuple
 
 from interop.core.pipeline import State
@@ -39,10 +40,12 @@ from interop.plugins.shared.plexos_pypsa_translations.decisions import (
     Decision,
     DroppedValueRecorder,
     PerColumn,
+    SkipGroup,
     SourceValue,
     destination_row,
     maps_to,
     report_unstaged_placeholders,
+    warn_about_groups,
 )
 from interop.plugins.shared.pypsa_constants import (
     DEFAULT_COMPONENT_ACTIVE,
@@ -62,6 +65,7 @@ _NO_IMPEDANCE = 0.0
 _UNRATED = 0.0
 _ZERO_LENGTH = 0.0
 _NO_REVERSE_FLOW = 0.0
+_FULL_REVERSE_FLOW = -1.0
 _FULL_FORWARD_CAPACITY = 1.0
 _LOSSLESS = 1.0
 _FREE_TO_MOVE = 0.0
@@ -88,6 +92,38 @@ _IMPEDANCE_UNITS: dict[str, str] = {
     PyPSALineCol.B: UNIT_SIEMENS,
 }
 
+# The two properties that can make a PLEXOS Line electrical.
+IMPEDANCE_PROPERTIES: tuple[str, ...] = (PlexosProperty.RESISTANCE, PlexosProperty.REACTANCE)
+
+
+class ImpedanceReading(Enum):
+    """What the impedance a PLEXOS Line states makes it.
+
+    One reading answers both of the questions a Line's impedance settles, so the branch it
+    becomes and the event the translation records can never disagree.
+    """
+
+    ELECTRICAL = auto()
+    """The Line states an impedance above zero, or one its data file did not stage."""
+
+    ZERO = auto()
+    """The Line names an impedance and states zero for every one it names."""
+
+    ABSENT = auto()
+    """The Line names no impedance at all, which is a PLEXOS transport line."""
+
+
+ZERO_IMPEDANCE_NOTE = (
+    "the Line states zero for every impedance it names, so it moves power on its rating alone "
+    "and becomes a transport branch"
+)
+
+ZERO_IMPEDANCE_SKIP = SkipGroup(
+    counted="Line(s)",
+    reason="state zero for every impedance they name",
+    outcome="so each moves power on its rating alone",
+)
+
 # A PyPSA Line prices its flow nowhere, so both wheeling charges are recorded as dropped.
 _DROPPED_LINE_PROPERTIES: tuple[str, ...] = (
     PlexosProperty.WHEELING_CHARGE,
@@ -112,8 +148,10 @@ _LINE_CARRIER_NOTE = "electrical line carrier defaults to AC"
 _LINE_EXTENDABLE_NOTE = "v1 is dispatch-only; s_nom_extendable defaults to False"
 _VOLTAGE_ANGLE_NOTE = "PLEXOS has no voltage-angle limits; v_ang_min and v_ang_max are left unset"
 _P_NOM_DERIVATION = "the line Max Flow"
-_P_NOM_NOTE = "Line carries no Max Flow; p_nom defaults to 0.0"
+_RATED_P_NOM_DERIVATION = "the line Max Rating, which bounds a line stating no Max Flow"
+_P_NOM_NOTE = "Line carries neither Max Flow nor Max Rating; p_nom defaults to 0.0"
 _P_MIN_PU_DERIVATION = "Min Flow / Max Flow"
+_RATED_P_MIN_PU_DERIVATION = "the line Max Rating, which is a thermal limit holding either way"
 _P_MIN_PU_NOTE = "Line carries no Min Flow, so it moves power one way only"
 _P_MAX_PU_NOTE = "full forward capacity available; p_max_pu defaults to 1.0"
 _EFFICIENCY_NOTE = "transport link is lossless; efficiency defaults to 1.0"
@@ -142,6 +180,8 @@ class StagedLine:
     is_electrical: bool
     # The properties whose value is in a data file that did not stage, so absent above.
     unstaged: tuple[str, ...] = ()
+    # True where the model named an impedance and stated zero for every one it named.
+    is_zero_impedance: bool = False
 
 
 class EndpointlessLine(NamedTuple):
@@ -210,6 +250,7 @@ def map_transmission(state: State, recorder: ScopedRecorder) -> None:
     )
     mappable = _record_skipped(reporters, source, built_bus_names(state))
     report_unstaged_lines(reporters.line, reporters.link, mappable)
+    report_zero_impedance(reporters.link, mappable)
     _write_lines(state, reporters.line, [line for line in mappable if line.is_electrical])
     _write_links(state, reporters.link, [line for line in mappable if not line.is_electrical])
 
@@ -292,7 +333,9 @@ def read_transmission(state: State) -> TransmissionSource:
         ),
         endpointless=tuple(
             EndpointlessLine(
-                name, _has_impedance(properties.get(name, {}), tuple(unstaged.get(name, [])))
+                name,
+                _read_impedance(properties.get(name, {}), tuple(unstaged.get(name, [])))
+                is ImpedanceReading.ELECTRICAL,
             )
             for name in names
             if name not in endpoints_by_line
@@ -304,19 +347,32 @@ def _build_staged_line(
     name: str, endpoints: Endpoints, properties: dict[str, float], unstaged: tuple[str, ...]
 ) -> StagedLine:
     readable = {key: value for key, value in properties.items() if key not in unstaged}
+    impedance = _read_impedance(properties, unstaged)
     return StagedLine(
         name=name,
         endpoints=endpoints,
         properties=readable,
-        is_electrical=_has_impedance(properties, unstaged),
+        is_electrical=impedance is ImpedanceReading.ELECTRICAL,
         unstaged=unstaged,
+        is_zero_impedance=impedance is ImpedanceReading.ZERO,
     )
 
 
-def _has_impedance(properties: dict[str, float], unstaged: tuple[str, ...]) -> bool:
-    """A line that states impedance is electrical, even where the value did not stage."""
-    stated = set(properties) | set(unstaged)
-    return PlexosProperty.RESISTANCE in stated or PlexosProperty.REACTANCE in stated
+def _read_impedance(properties: dict[str, float], unstaged: tuple[str, ...]) -> ImpedanceReading:
+    """What the impedance a Line states makes it.
+
+    A value in a data file that did not stage is unknown, and never read as zero. A PyPSA
+    Line of zero reactance is a short that no power flow can solve, so a Line stating zero
+    for every impedance it names takes the transport path instead.
+    """
+    if set(IMPEDANCE_PROPERTIES) & set(unstaged):
+        return ImpedanceReading.ELECTRICAL
+    stated = [properties[name] for name in IMPEDANCE_PROPERTIES if name in properties]
+    if not stated:
+        return ImpedanceReading.ABSENT
+    if all(value == 0.0 for value in stated):
+        return ImpedanceReading.ZERO
+    return ImpedanceReading.ELECTRICAL
 
 
 def _endpoints_by_line(state: State) -> dict[str, Endpoints]:
@@ -360,6 +416,29 @@ def _record_skipped(
                 f"endpoint {missing!r} was not translated to a bus",
             )
     return mappable
+
+
+def report_zero_impedance(reporter: DroppedValueRecorder, lines: list[StagedLine]) -> None:
+    """Record each zero impedance that sent a Line down the transport path, and warn once."""
+    zero = [line for line in lines if line.is_zero_impedance]
+    for line in zero:
+        _record_zero_impedance(reporter, line)
+    warn_about_groups((ZERO_IMPEDANCE_SKIP, line.name) for line in zero)
+
+
+def _record_zero_impedance(reporter: DroppedValueRecorder, line: StagedLine) -> None:
+    for plexos_property in IMPEDANCE_PROPERTIES:
+        if plexos_property in line.properties:
+            reporter.record_dropped(
+                SourceValue(
+                    PlexosClass.LINE,
+                    line.name,
+                    plexos_property,
+                    line.properties[plexos_property],
+                    UNIT_OHM,
+                ),
+                ZERO_IMPEDANCE_NOTE,
+            )
 
 
 def _record_dropped(
@@ -492,8 +571,18 @@ def _marginal_cost(line: StagedLine) -> Decision:
     return Decision.derived(charge, [source], _MARGINAL_COST_DERIVATION)
 
 
+def _is_rated_by_thermal_limit(line: StagedLine) -> bool:
+    """Whether the line names no Max Flow and takes its bound from a stated Max Rating."""
+    return (
+        PlexosProperty.MAX_FLOW not in line.properties
+        and PlexosProperty.MAX_RATING in line.properties
+    )
+
+
 def _p_nom(line: StagedLine) -> Decision:
-    """``Max Flow``; a Line carrying none is unrated and can move nothing."""
+    """``Max Flow``, else the thermal ``Max Rating``; a Line carrying neither moves nothing."""
+    if _is_rated_by_thermal_limit(line):
+        return _p_nom_from_rating(line)
     max_flow = line.properties.get(PlexosProperty.MAX_FLOW)
     if max_flow is None:
         return Decision.default(_UNRATED, _P_NOM_NOTE)
@@ -501,11 +590,18 @@ def _p_nom(line: StagedLine) -> Decision:
     return Decision.derived(max_flow, [source], _P_NOM_DERIVATION)
 
 
+def _p_nom_from_rating(line: StagedLine) -> Decision:
+    """A Line that names no Max Flow is bounded by the thermal rating it does name."""
+    max_rating = line.properties[PlexosProperty.MAX_RATING]
+    source = _line_source(line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW)
+    return Decision.derived(max_rating, [source], _RATED_P_NOM_DERIVATION)
+
+
 def _p_min_pu(line: StagedLine, p_nom: float) -> Decision:
     """``Min Flow`` as a fraction of ``p_nom``; without both, the link is one-way."""
     min_flow = line.properties.get(PlexosProperty.MIN_FLOW)
     if min_flow is None:
-        return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)
+        return _p_min_pu_from_rating(line)
     if not p_nom:
         return Decision.default(_NO_REVERSE_FLOW, _unrated_min_flow_note(min_flow))
     return Decision.derived(
@@ -516,6 +612,15 @@ def _p_min_pu(line: StagedLine, p_nom: float) -> Decision:
         ],
         _P_MIN_PU_DERIVATION,
     )
+
+
+def _p_min_pu_from_rating(line: StagedLine) -> Decision:
+    """A Max Rating is a thermal limit, so a line bounded by one moves it either way."""
+    if not _is_rated_by_thermal_limit(line):
+        return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)
+    max_rating = line.properties[PlexosProperty.MAX_RATING]
+    source = _line_source(line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW)
+    return Decision.derived(_FULL_REVERSE_FLOW, [source], _RATED_P_MIN_PU_DERIVATION)
 
 
 def _unrated_min_flow_note(min_flow: float) -> str:

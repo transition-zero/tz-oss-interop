@@ -44,6 +44,9 @@ from interop.plugins.shared.constants import (
 )
 from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
 from interop.plugins.shared.plexos_pypsa_translations._transmission import (
+    IMPEDANCE_PROPERTIES,
+    ZERO_IMPEDANCE_NOTE,
+    ZERO_IMPEDANCE_SKIP,
     EndpointlessLine,
     StagedLine,
     read_transmission,
@@ -206,7 +209,10 @@ _LIMITS_DERIVATION = (
     "Max Flow bounds the forward flow and a negative Min Flow bounds the reverse flow; "
     "the rating is the larger of the two"
 )
-_LIMITS_NOTE = "Line carries no Max Flow, so it moves no power"
+_LIMITS_NOTE = "Line carries neither Max Flow nor Max Rating, so it moves no power"
+_THERMAL_LIMITS_DERIVATION = (
+    "the line Max Rating, which bounds the flow of a line stating no Max Flow, either way"
+)
 
 _MARGINAL_COST_COLUMN = MappedColumns(("extensions.marginal_cost",), UNIT_DOLLARS_PER_MWH)
 _RATINGS_COLUMN = MappedColumns(
@@ -333,6 +339,7 @@ def map_transmission(
     translated = _build_translated_transmission()
     mapped = _add_branches(translated, source.lines, inputs, reporters, state)
     _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
+    _report_zero_impedance(reporters.link, mapped)
     _warn_about_unenforced_limits(translated.unenforced_limits)
     return replace(
         translated,
@@ -692,23 +699,31 @@ def _add_circuit(
     first_id: int,
 ) -> int:
     """Add the TransformerCircuit of one line, and give back the id it takes."""
-    window = inputs.build_window(line)
-    mapping = _derive_circuit(
+    mapping = _build_circuit_mapping(line, inputs)
+    reporter.record_mapping(line.name, mapping)
+    circuit_id = first_id + translated.id_count
+    reporter.record_id(line.name, SiennaTransformerCircuitCol.ID, circuit_id)
+    translated.circuits.append(_build_circuit_row(mapping, line.name, circuit_id))
+    return circuit_id
+
+
+def _build_circuit_mapping(line: StagedLine, inputs: _BranchInputs) -> _CircuitMapping:
+    """The circuit mapping of one line, against the stated voltage of each of its endpoints."""
+    return _derive_circuit(
         line,
         inputs.stated_voltage_by_node[line.endpoints.node_from],
         inputs.stated_voltage_by_node[line.endpoints.node_to],
         inputs.network,
-        window,
+        inputs.build_window(line),
     )
-    reporter.record_mapping(line.name, mapping)
-    row = destination_row(mapping, _CIRCUIT_NAME_COLUMN, line.name)
+
+
+def _build_circuit_row(mapping: _CircuitMapping, name: str, circuit_id: int) -> dict[str, Any]:
+    """The circuit row, which carries an id of its own and takes the name of no component."""
+    row = destination_row(mapping, _CIRCUIT_NAME_COLUMN, name)
     del row[_CIRCUIT_NAME_COLUMN]
-    row[SiennaTransformerCircuitCol.ID] = first_id + translated.id_count
-    reporter.record_id(
-        line.name, SiennaTransformerCircuitCol.ID, row[SiennaTransformerCircuitCol.ID]
-    )
-    translated.circuits.append(row)
-    return int(row[SiennaTransformerCircuitCol.ID])
+    row[SiennaTransformerCircuitCol.ID] = circuit_id
+    return row
 
 
 def _add_two_winding_transformer(
@@ -764,6 +779,29 @@ _DROPPED_LINE_PROPERTIES: tuple[str, ...] = (
 # A branch with a set point prices its forward flow in the sidecar, so only the reverse
 # charge drops.
 _DROPPED_LINK_PROPERTIES: tuple[str, ...] = (PlexosProperty.WHEELING_CHARGE_BACK,)
+
+
+def _report_zero_impedance(reporter: SiennaComponentReporter, lines: Sequence[StagedLine]) -> None:
+    """Record each zero impedance that sent a Line down the transport path, and warn once."""
+    zero = [line for line in lines if line.is_zero_impedance]
+    for line in zero:
+        _record_zero_impedance(reporter, line)
+    warn_about_groups((ZERO_IMPEDANCE_SKIP, line.name) for line in zero)
+
+
+def _record_zero_impedance(reporter: SiennaComponentReporter, line: StagedLine) -> None:
+    for plexos_property in IMPEDANCE_PROPERTIES:
+        if plexos_property in line.properties:
+            reporter.record_dropped(
+                SourceValue(
+                    PlexosClass.LINE,
+                    line.name,
+                    plexos_property,
+                    line.properties[plexos_property],
+                    UNIT_OHM,
+                ),
+                ZERO_IMPEDANCE_NOTE,
+            )
 
 
 def _record_dropped(
@@ -1158,14 +1196,28 @@ def _ratings(line: StagedLine) -> Decision:
     max_flow = line.properties.get(PlexosProperty.MAX_FLOW) or 0.0
     min_flow = line.properties.get(PlexosProperty.MIN_FLOW, 0.0)
     if not max_flow:
-        note = _unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
-        return Decision.default(_build_ratings(0.0, 0.0), _build_unrated_note(line, note))
+        return _ratings_from_thermal_limit(line, min_flow)
     reverse_max = -min_flow if min_flow < 0.0 else 0.0
     sources = [
         SourceValue(PlexosClass.LINE, line.name, PlexosProperty.MAX_FLOW, max_flow, UNIT_MW),
         SourceValue(PlexosClass.LINE, line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW),
     ]
     return Decision.derived(_build_ratings(max_flow, reverse_max), sources, _LIMITS_DERIVATION)
+
+
+def _ratings_from_thermal_limit(line: StagedLine, min_flow: float) -> Decision:
+    """A line stating no Max Flow is bounded by its Max Rating, which holds either way."""
+    max_rating = line.properties.get(PlexosProperty.MAX_RATING) or 0.0
+    if not max_rating:
+        note = _unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
+        return Decision.default(_build_ratings(0.0, 0.0), _build_unrated_note(line, note))
+    reverse_max = -min_flow if min_flow < 0.0 else max_rating
+    source = SourceValue(
+        PlexosClass.LINE, line.name, PlexosProperty.MAX_RATING, max_rating, UNIT_MW
+    )
+    return Decision.derived(
+        _build_ratings(max_rating, reverse_max), [source], _THERMAL_LIMITS_DERIVATION
+    )
 
 
 def _build_unrated_note(line: StagedLine, stated_nothing_note: str) -> str:

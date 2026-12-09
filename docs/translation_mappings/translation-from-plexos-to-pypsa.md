@@ -146,7 +146,8 @@ The properties of the line control which component it becomes:
 | Your line | Becomes |
 | --- | --- |
 | It has flow limits and no impedance | `Link` |
-| It has a `Resistance` value or a `Reactance` value | `Line` |
+| It states zero for every impedance it names | `Link` |
+| It has a `Resistance` value or a `Reactance` value above zero | `Line` |
 | It has an HVDC mark | `Link`. Also, the buses at its two ends become `DC`. |
 
 This rule is the rule of PLEXOS. The PLEXOS documentation says: "Modelling DC lines in
@@ -172,8 +173,8 @@ have both, it connects nothing. The translator does not write it, and it records
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `p_nom` | MW | `Max Flow` | `direct` |
-| `p_min_pu` | | `Min Flow / Max Flow` | `derived` |
+| `p_nom` | MW | `Max Flow`, else the `Max Rating` | `derived` |
+| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` for a line bounded by its `Max Rating` | `derived` |
 | `p_max_pu` | | `1.0` | `default` |
 | `efficiency` | | `1.0`. The link has no losses. | `default` |
 | `marginal_cost` | $/MWh | `Wheeling Charge`. If there is none, `0.0`. | `direct` |
@@ -182,6 +183,23 @@ have both, it connects nothing. The translator does not write it, and it records
 
 A line that operates in two directions has a negative `Min Flow`. Such a line gets
 `p_min_pu = -1`. A line that operates in one direction gets `0`.
+
+A line that names no `Max Flow` takes the `Max Rating` it does name as its `p_nom`. A
+`Max Rating` is a thermal limit, so it holds in both directions and such a line gets
+`p_min_pu = -1`. A line that names neither moves no power.
+
+### A line that states zero impedance
+
+A busbar tie states a `Resistance` of 0 and a `Reactance` of 0. A PyPSA `Line` of zero
+reactance is a short, and PyPSA builds its admittance from one over that reactance, so a
+power flow over it has no solution. Such a line becomes a `Link` and moves power on its
+rating alone. `decisions.md` records each stated zero as `NOT_MAPPED` against the link, and
+one warning counts the lines that moved.
+
+A line that names one impedance above zero stays a `Line`, whatever its other impedance
+says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0. A
+reactance of a millionth of an ohm is above zero, so a near-zero coupler stays a `Line`
+too.
 
 `Wheeling Charge` becomes the `marginal_cost` of the link. Thus one MWh of flow across the
 link costs the value that PLEXOS gives. A line that has impedance becomes a PyPSA `Line`. A
