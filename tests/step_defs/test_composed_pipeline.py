@@ -294,6 +294,35 @@ class _ReportCarriers(TranslationStep):
 """
 
 
+_REPORT_SETTING_STEP_PY = """\
+from typing import ClassVar
+
+import polars as pl
+from pydantic import BaseModel
+
+from interop.core.pipeline import State, TranslationStep
+from interop.core.user_mappings import UserMappings
+
+
+class _Setting(UserMappings):
+    is_optional: ClassVar[bool] = True
+
+    setting: str = "the default"
+
+
+class _ReportSetting(TranslationStep):
+    name: ClassVar[str] = "report_setting"
+    params_schema: ClassVar[type[BaseModel] | None] = None
+
+    def __init__(self, setting: _Setting) -> None:
+        self._setting = setting
+
+    def run(self, state: State, params: BaseModel | None) -> State:
+        state.destination_tables["setting"] = pl.DataFrame({"setting": [self._setting.setting]})
+        return state
+"""
+
+
 _NEEDS_CARRIERS_SOURCE_PY = """\
 import json
 from pathlib import Path
@@ -458,6 +487,11 @@ def given_report_carriers_step() -> None:
     write_project_plugin("steps", "report_carriers", _REPORT_CARRIERS_STEP_PY)
 
 
+@given('a step plugin "report_setting" reading a mappings schema of defaults')
+def given_report_setting_step() -> None:
+    write_project_plugin("steps", "report_setting", _REPORT_SETTING_STEP_PY)
+
+
 @given(parsers.parse('a mapping pipeline "{name}" turning object mappings into carrier mappings'))
 def given_mapping_pipeline(name: str) -> None:
     write_project_plugin("sources", "stage_object_mappings", _OBJECT_MAPPINGS_SOURCE_PY)
@@ -472,6 +506,13 @@ def given_http_object_mappings(
     http_store: dict[str, bytes], url: str, plexos_object: str, carrier: str
 ) -> None:
     http_store[url] = f"objects:\n  - name: {plexos_object}\n    carrier: {carrier}\n".encode()
+
+
+@given(parsers.parse('a setting mappings file "{path}" stating "{setting}"'))
+def given_setting_mappings_file(path: str, setting: str) -> None:
+    document = Path(path)
+    document.parent.mkdir(parents=True, exist_ok=True)
+    document.write_text(yaml.safe_dump({"setting": setting}), encoding="utf-8")
 
 
 @given(parsers.parse('a carrier mappings file "{path}" naming "{carrier}"'))
@@ -521,6 +562,11 @@ def given_leg_reading_a_reference(name: str, output: str) -> None:
 @given(parsers.parse('a pipeline "{name}" reporting carriers and writing to "{output}"'))
 def given_leg_reporting_carriers(name: str, output: str) -> None:
     _write_leg(name, output, steps=("report_carriers",))
+
+
+@given(parsers.parse('a pipeline "{name}" reporting its setting and writing to "{output}"'))
+def given_leg_reporting_setting(name: str, output: str) -> None:
+    _write_leg(name, output, steps=("report_setting",))
 
 
 @given(parsers.parse('a pipeline "{name}" reading "{input_path}" and also writing a note'))

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from interop.core.composition.document import (
     list_pipelines_by_framework_pair,
     load_leg_spec,
@@ -11,7 +13,7 @@ from interop.core.composition.planning import (
     load_legs,
 )
 from interop.core.factories import SchemaCatalog
-from interop.core.runner import NodeSpec, PipelineSpec, list_results_pipelines_by_framework
+from interop.core.runner import NodeSpec, list_results_pipelines_by_framework
 from interop.core.user_mappings import UserMappings
 from interop.core.user_mappings_loader import UserMappingsLoader
 from interop.ports.inbound.pipeline_catalog import (
@@ -20,6 +22,7 @@ from interop.ports.inbound.pipeline_catalog import (
     PipelineCatalogUseCase,
     PipelineName,
     PipelineStructure,
+    UserMappingsNeed,
 )
 
 
@@ -54,36 +57,35 @@ class PipelineCatalog(PipelineCatalogUseCase):
             source=self._node("sources", first.spec.source),
             steps=tuple(self._node("steps", step) for step in _promptable_steps(plan)),
             sinks=tuple(self._node("sinks", sink) for sink in last.spec.sinks),
-            needs_user_mappings=self._needs_user_mappings(plan),
-            validation_needs_user_mappings=self._validation_needs_user_mappings(plan),
+            needs_user_mappings=self._choose_user_mappings_need(plan),
+            validation_needs_user_mappings=self._choose_validation_need(plan),
         )
 
-    def _validation_needs_user_mappings(self, plan: TranslationPlan) -> bool:
-        return self._user_mappings_loader.choose_validation_input(
+    def _choose_validation_need(self, plan: TranslationPlan) -> UserMappingsNeed:
+        """What `validate` needs, which is the schemas of the one leg that it runs."""
+        validation = self._user_mappings_loader.choose_validation_input(
             plan.legs[0].spec, [leg.spec for leg in plan.mappings]
-        ).should_ask_the_user
+        )
+        if not validation.should_ask_the_user:
+            return UserMappingsNeed.NONE
+        return _choose_need(validation.needed)
 
-    def _needs_user_mappings(self, plan: TranslationPlan) -> bool:
+    def _choose_user_mappings_need(self, plan: TranslationPlan) -> UserMappingsNeed:
         """Ask the user only for a schema no earlier leg derives. A leg that runs later
         cannot satisfy this one: its file does not exist yet.
-
-        A schema whose every field states a default builds without a file, so it asks for
-        none.
         """
+        return _choose_need(self._build_unsatisfied_schemas(plan))
+
+    def _build_unsatisfied_schemas(self, plan: TranslationPlan) -> set[type[UserMappings]]:
+        """Every schema the run reads that no leg before its reader derives."""
+        unsatisfied: set[type[UserMappings]] = set()
         derived: frozenset[type[UserMappings]] = frozenset()
         for leg in plan.in_run_order:
-            if self._list_required_schemas(leg.spec) - derived:
-                return True
+            unsatisfied |= (
+                self._user_mappings_loader.collect_schemas_for_translate(leg.spec) - derived
+            )
             derived |= self._user_mappings_loader.collect_produced_mappings(leg.spec).keys()
-        return False
-
-    def _list_required_schemas(self, spec: PipelineSpec) -> frozenset[type[UserMappings]]:
-        """The schemas of one leg that the user must state a file for."""
-        return frozenset(
-            schema
-            for schema in self._user_mappings_loader.collect_schemas_for_translate(spec)
-            if not schema.is_optional
-        )
+        return unsatisfied
 
     def _node(self, category: str, node: NodeSpec) -> NodeStructure:
         return NodeStructure(
@@ -91,6 +93,16 @@ class PipelineCatalog(PipelineCatalogUseCase):
             yaml_params=dict(node.params),
             params_schema=self._schema_catalog(category, node.name),
         )
+
+
+def _choose_need(schemas: Iterable[type[UserMappings]]) -> UserMappingsNeed:
+    """A run that reads a schema with no default of its own must have a file."""
+    needed = list(schemas)
+    if not needed:
+        return UserMappingsNeed.NONE
+    if any(not schema.is_optional for schema in needed):
+        return UserMappingsNeed.REQUIRED
+    return UserMappingsNeed.OPTIONAL
 
 
 def _promptable_steps(plan: TranslationPlan) -> list[NodeSpec]:

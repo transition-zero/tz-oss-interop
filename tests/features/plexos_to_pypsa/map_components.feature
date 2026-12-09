@@ -208,6 +208,19 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
     And the log contains "state a rating of 0.0 and an Enforce Limits of Never"
 
+  Scenario: a limit the model never enforces still binds a line that steps voltage
+    A line between two nodes of different voltage becomes a transformer, and a Sienna
+    TransformerCircuit states a rating that no sidecar field turns off.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "High" in region "Grid" with voltage 230
+    And the model contains node "Low" in region "Grid" with voltage 110
+    And the model contains electrical line "High_Low" from "High" to "Low" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Enforce Limits" of 0 on line "High_Low"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the log contains "state an Enforce Limits of Never and reach no Sienna Line"
+
   Scenario: a limit the model never enforces still binds a branch that is no Sienna Line
     A Sienna TwoTerminalGenericHVDCLine states a rating that no sidecar field turns off, so
     the limit stays and the line is named.

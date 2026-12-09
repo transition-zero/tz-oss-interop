@@ -256,6 +256,11 @@ def assert_line_attribute(path: str, name: str, attr: str, value: float) -> None
     WrittenComponent(path, LINE, name).assert_close(attr, value)
 
 
+@then(parsers.parse('the PyPSA network "{path}" line "{name}" is active'))
+def assert_line_active(path: str, name: str) -> None:
+    WrittenComponent(path, LINE, name).assert_flag_set("active")
+
+
 @then(parsers.parse('the PyPSA network "{path}" line "{name}" is not active'))
 def assert_line_not_active(path: str, name: str) -> None:
     WrittenComponent(path, LINE, name).assert_flag_clear("active")

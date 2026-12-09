@@ -2,8 +2,8 @@
 
 A PLEXOS model dates a Max Rating or a Max Flow, so one line carries a different limit in
 each period of the horizon. A Sienna Line states one rating and names no series against it,
-so the rating holds the peak of the horizon and the share the line carries at each snapshot
-rides the line companion parquet beside the extensions sidecar.
+so the rating holds the peak of the horizon, and the line companion parquet beside the
+extensions sidecar holds the share the line carries at each snapshot.
 
 Each line states its own limit, so the peak of a line comes from the property that limits
 that line and from no other. A line that carries no share series puts no row in the
@@ -27,6 +27,10 @@ from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
 # Max Rating is the limit of a line, and Max Flow is the limit of one that states no rating.
 _RATING_PROPERTIES: tuple[str, ...] = (PlexosProperty.MAX_RATING, PlexosProperty.MAX_FLOW)
 _PEAK = "peak"
+_LOWEST = "lowest"
+# A rating below zero states no flow the line can carry, and PyPSA reads a negative
+# multiple as a bound that contradicts itself.
+_NO_RATING: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,11 @@ class LineSeries:
 
     table_by_property: dict[str, pl.LazyFrame]
     peak_by_line: dict[tuple[str, str], float]
+    lines_below_zero: frozenset[str]
+
+    def is_below_zero(self, name: str) -> bool:
+        """Whether the dated rating of the line falls below zero at some snapshot."""
+        return name in self.lines_below_zero
 
     def find_peak(self, name: str, plexos_property: str) -> float | None:
         """The peak of one line in one property, or None where the model dates neither."""
@@ -46,12 +55,12 @@ class LineSeries:
         Each line names the one rating property its series comes from, so a line that
         states a Max Rating never takes the series of its own Max Flow.
         """
-        grouped = _group_by_property(series_property_by_line)
-        if not grouped:
+        names_by_property = _build_names_by_property(series_property_by_line)
+        if not names_by_property:
             return None
         return pl.concat(
             self._build_property_shares(plexos_property, names)
-            for plexos_property, names in grouped.items()
+            for plexos_property, names in names_by_property.items()
         )
 
     def _build_property_shares(self, plexos_property: str, names: list[str]) -> pl.LazyFrame:
@@ -69,14 +78,14 @@ class LineSeries:
             .select(
                 pl.col(CompanionSeriesCol.SNAPSHOT),
                 pl.col(StagedTimeSeriesCol.COMPONENT).alias(CompanionSeriesCol.NAME),
-                (pl.col(StagedTimeSeriesCol.VALUE) / pl.col(_PEAK)).alias(
-                    LineCompanionCol.S_MAX_PU
-                ),
+                (
+                    pl.col(StagedTimeSeriesCol.VALUE).clip(lower_bound=_NO_RATING) / pl.col(_PEAK)
+                ).alias(LineCompanionCol.S_MAX_PU),
             )
         )
 
 
-NO_LINE_SERIES = LineSeries(table_by_property={}, peak_by_line={})
+NO_LINE_SERIES = LineSeries(table_by_property={}, peak_by_line={}, lines_below_zero=frozenset())
 
 
 def build_line_series(state: State) -> LineSeries:
@@ -85,9 +94,15 @@ def build_line_series(state: State) -> LineSeries:
     if not table_by_property:
         return NO_LINE_SERIES
     peak_by_line: dict[tuple[str, str], float] = {}
+    below_zero: set[str] = set()
     for plexos_property, staged in table_by_property.items():
         peak_by_line |= _build_peaks(staged, plexos_property)
-    return LineSeries(table_by_property=table_by_property, peak_by_line=peak_by_line)
+        below_zero |= _build_lines_below_zero(staged)
+    return LineSeries(
+        table_by_property=table_by_property,
+        peak_by_line=peak_by_line,
+        lines_below_zero=frozenset(below_zero),
+    )
 
 
 def _build_staged_tables(state: State) -> dict[str, pl.LazyFrame]:
@@ -104,7 +119,11 @@ def _build_staged_tables(state: State) -> dict[str, pl.LazyFrame]:
 
 
 def _build_peaks(staged: pl.LazyFrame, plexos_property: str) -> dict[tuple[str, str], float]:
-    """The highest value each line reaches in one property, which is one row per line."""
+    """The highest value each line reaches in one property, which is one row per line.
+
+    A peak of zero stays, because the model states that the line carries nothing, and a
+    static value of its own would otherwise give the line back a rating.
+    """
     peaks = (
         staged.group_by(StagedTimeSeriesCol.COMPONENT)
         .agg(pl.col(StagedTimeSeriesCol.VALUE).max().alias(_PEAK))
@@ -115,13 +134,23 @@ def _build_peaks(staged: pl.LazyFrame, plexos_property: str) -> dict[tuple[str, 
         for name, peak in zip(
             peaks[StagedTimeSeriesCol.COMPONENT].to_list(), peaks[_PEAK].to_list(), strict=True
         )
-        if peak and peak > 0.0
+        if peak is not None
     }
 
 
-def _group_by_property(series_property_by_line: dict[str, str]) -> dict[str, list[str]]:
-    """The lines that carry a series, grouped by the property each one's series comes from."""
-    grouped: dict[str, list[str]] = {}
+def _build_lines_below_zero(staged: pl.LazyFrame) -> set[str]:
+    """The lines whose staged rating falls below zero, which is no rating a line can hold."""
+    below = (
+        staged.filter(pl.col(StagedTimeSeriesCol.VALUE) < _NO_RATING)
+        .select(pl.col(StagedTimeSeriesCol.COMPONENT).unique())
+        .collect()
+    )
+    return set(below[StagedTimeSeriesCol.COMPONENT].to_list())
+
+
+def _build_names_by_property(series_property_by_line: dict[str, str]) -> dict[str, list[str]]:
+    """The lines that carry a series, under the property that each one's series comes from."""
+    names_by_property: dict[str, list[str]] = {}
     for name, plexos_property in series_property_by_line.items():
-        grouped.setdefault(plexos_property, []).append(name)
-    return grouped
+        names_by_property.setdefault(plexos_property, []).append(name)
+    return names_by_property

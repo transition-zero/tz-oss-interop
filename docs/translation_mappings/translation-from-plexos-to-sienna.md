@@ -283,7 +283,7 @@ connects nothing, so the translator leaves it out and records it.
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | `Units` less `Units Out`, which is the circuits left in service, else `True` | `derived` or `default` |
+| `available` | | `Units` less the lowest `Units Out` of the window, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
 
 The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
@@ -310,6 +310,15 @@ A `Line` that steps voltage or that states no impedance becomes a `TransformerCi
 `TwoTerminalGenericHVDCLine`, and neither record holds `s_max_pu`. Such a branch keeps its
 rating as its limit, and `decisions.md` names each one with its `Enforce Limits`.
 
+A rating that the model dates takes the peak of the window even where that peak is 0.0, so a
+data file of zeros holds the line at no rating rather than at the value the XML states. A
+dated rating below 0.0 is no rating a line can hold, so the share of it takes 0.0 at that
+snapshot and `decisions.md` names the line.
+
+`Units Out` takes a line out of service. A line that it takes out for the whole window is
+unavailable. A line that it takes out for part of the window stays available, because a
+Sienna branch holds no availability series, and `decisions.md` names the line.
+
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 
 PowerSystems.jl refuses a `Line` whose two endpoint buses hold different base voltages, and
@@ -335,7 +344,7 @@ tolerance.
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | `Units` less `Units Out`, which is the circuits left in service, else `True` | `derived` or `default` |
+| `available` | | `Units` less the lowest `Units Out` of the window, which is the circuits the line keeps for some part of it, else `True` | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
