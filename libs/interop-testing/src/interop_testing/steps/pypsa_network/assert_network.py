@@ -261,6 +261,16 @@ def assert_line_not_active(path: str, name: str) -> None:
     WrittenComponent(path, LINE, name).assert_flag_clear("active")
 
 
+@then(parsers.parse('the PyPSA network "{path}" line "{name}" has a s_max_pu time series {series}'))
+def assert_line_s_max_pu_series(path: str, name: str, series: str) -> None:
+    WrittenComponent(path, LINE, name).assert_series("s_max_pu", series)
+
+
+@then(parsers.parse('the PyPSA network "{path}" line "{name}" has no s_max_pu time series'))
+def assert_line_has_no_s_max_pu_series(path: str, name: str) -> None:
+    WrittenComponent(path, LINE, name).assert_no_series("s_max_pu")
+
+
 @then(parsers.parse('the PyPSA network "{path}" line "{name}" is extendable'))
 def assert_line_extendable(path: str, name: str) -> None:
     WrittenComponent(path, LINE, name).assert_flag_set("s_nom_extendable")

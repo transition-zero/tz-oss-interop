@@ -413,7 +413,7 @@ run.
 | `num_parallel` | | `extensions.num_parallel` of the `line` record. If absent, `1.0`. | `sidecar` or `default` |
 | `s_nom_extendable` | | `extensions.s_nom_extendable` of the `line` record | `sidecar` |
 | `s_nom_min` | MVA | `rating` × `base_power`, for an extendable line only. | `derived` |
-| `s_max_pu` | | `extensions.s_max_pu` of the `line` record. If absent, PyPSA's default of 1.0. | `sidecar` or `default` |
+| `s_max_pu` | | `extensions.s_max_pu` of the `line` record, or the `s_max_pu` column of the companion parquet that `extensions.rating_series` names. If absent, PyPSA's default of 1.0. | `sidecar` or `default` |
 
 Sienna splits the shunt susceptance and the shunt conductance between the two ends of the
 line. PyPSA holds one total for each. The translator adds the two ends together.
@@ -808,7 +808,7 @@ also states a `discount_rate` and a `lifetime_years`:
 | `generator`, for both | `e_sum_min` and `e_sum_max` apply as [Annual energy bounds](#annual-energy-bounds) gives, and also travel on |
 | `load` | `carrier`, `type`, `sign`; `bus`, `p_set` and `p_set_series` too, for a load of a fuel |
 | `generator`, for a generator of a fuel | `bus`, `carrier`, `p_nom`, `p_nom_extendable`, `p_nom_max`, `marginal_cost`, `p_max_pu` |
-| `line` | `carrier`, `length`, `num_parallel`, `s_nom_extendable`, `s_max_pu` |
+| `line` | `carrier`, `length`, `num_parallel`, `s_nom_extendable`, `s_max_pu`, `rating_series` |
 | `controllable_line` | `carrier`, `marginal_cost`, `p_nom_extendable`, `p_max_pu`, `p_min_pu`, `p_max_pu_series` |
 | `storage`, for an `EnergyReservoirStorage` | `carrier`, `p_nom_extendable`, `p_nom_min`, `p_nom_max`, `overnight_cost_per_mw`, `discount_rate`, `lifetime_years`, `build_year`, `inflow_mw`, `inflow_series`, `rating_series`, `cyclic_state_of_charge_per_period` |
 | `storage`, for a `HydroDispatch` | `max_hours`, `state_of_charge_initial`, `inflow_mw`, `inflow_series`, `rating_series` |

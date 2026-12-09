@@ -447,6 +447,7 @@ def _attach_time_series(
         PyPSADestinationTable.STORAGE_UNITS: network.storage_units_t,
         PyPSADestinationTable.LOADS: network.loads_t,
         PyPSADestinationTable.LINKS: network.links_t,
+        PyPSADestinationTable.LINES: network.lines_t,
     }
     for (table, attribute), by_component in _columns_by_attribute(
         metadata, state, sample, series_cache

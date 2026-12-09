@@ -107,15 +107,25 @@ SiennaSchemas states a `rating` on a `Line` and no flag that turns it off, so
 `Enforce Limits` 0 becomes `s_max_pu` on the line's `extensions.json` record, which is a
 new field of `LineExtension`. The sienna to pypsa leg writes it onto the PyPSA line. The
 rating itself stays as the model states it, so a report still shows the real rating and a
-second forward run reads the same number.
+second forward run reads the same number. The multiple is 1e6, which no flow of a real
+network reaches.
+
+The `pypsa_lines` validator refuses an `s_max_pu` above 1 today, and that bound is wrong:
+PyPSA reads `s_max_pu` as a multiple of the rating and states no upper bound. The check
+refuses a negative value alone.
 
 ### A rating that changes becomes a series
 
 A line whose `Max Rating` or `Max Flow` changes inside the horizon writes a companion
 parquet file and names it in `rating_series` on its `LineExtension` record. This is the
-pattern that `StorageExtension.rating_series` already uses. The static `rating` stays the
-value in force at the first snapshot, so a consumer that reads no series still gets a
-number.
+pattern that `StorageExtension.rating_series` already uses. The static `rating` holds the
+peak of the horizon and the series holds the share of it, which is what a dated
+`Max Capacity` on a generator already does. The value in force at the first snapshot would
+not serve, because a line that starts the horizon at 0 would carry no flow whatever the
+series said: the share of a rating of 0.0 is still 0.0.
+
+A line whose limit the model never enforces names no series, because a series would put
+the limit back.
 
 ## What this design leaves undone
 

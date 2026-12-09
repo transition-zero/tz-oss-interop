@@ -22,10 +22,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+import polars as pl
+
 from interop.core.extensions import (
     ControllableLineExtension,
+    ExtensionKind,
     LineExtension,
     TransformerExtension,
+    companion_filename,
 )
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
@@ -57,6 +61,10 @@ from interop.plugins.shared.plexos_sienna_translations._buses import (
     NODE_NAME,
     NODE_VOLTAGE,
     build_buses_source_table,
+)
+from interop.plugins.shared.plexos_sienna_translations._line_series import (
+    LineSeries,
+    build_line_series,
 )
 from interop.plugins.shared.plexos_sienna_translations._shared import SiennaComponentReporter
 from interop.plugins.shared.plexos_sienna_user_mappings import (
@@ -115,6 +123,9 @@ _ENDPOINTS_DERIVATION = "Node From / Node To memberships -> the Arc endpoints"
 _OHM_DERIVATION = "{property} x the system base / the from-Node voltage squared"
 _PER_UNIT_DERIVATION = "{property} x the system base / the stated impedance base"
 _RATING_DERIVATION = "Max Rating, else Max Flow, over the system base"
+_PEAK_RATING_DERIVATION = (
+    "the highest dated Max Rating, else Max Flow, of the horizon, over the system base"
+)
 _RATING_NOTE = "Line carries neither Max Rating nor Max Flow; rating defaults to 0.0"
 _LIMITS_DERIVATION = (
     "Max Flow bounds the forward flow and a negative Min Flow bounds the reverse flow; "
@@ -217,6 +228,7 @@ class TranslatedTransmission:
     line_extensions: list[LineExtension]
     link_extensions: list[ControllableLineExtension]
     transformer_extensions: list[TransformerExtension]
+    line_series: pl.LazyFrame | None = None
 
     @property
     def id_count(self) -> int:
@@ -246,7 +258,8 @@ def map_transmission(
         reporter.record_skipped(
             SourceValue(PlexosClass.LINE, endpointless.name, None, None), _ENDPOINTLESS_NOTE
         )
-    translated = TranslatedTransmission([], [], [], [], [], [], [])
+    series = build_line_series(state)
+    translated = TranslatedTransmission([], [], [], [], [], [], [], series.frame)
     first_id = build_first_free_id(state)
     mapped: list[StagedLine] = []
     for line in source.lines:
@@ -257,7 +270,7 @@ def map_transmission(
             )
             continue
         mapped.append(line)
-        inputs = _BranchInputs(voltages, stated_voltages, network)
+        inputs = _BranchInputs(voltages, stated_voltages, network, series)
         _add_branch(translated, line, inputs, reporters, first_id)
     _report_unstaged(reporters, stated_voltages, mapped)
     return translated
@@ -278,6 +291,7 @@ class _BranchInputs(NamedTuple):
     voltage_by_bus: dict[str, float]
     stated_voltage_by_node: dict[str, float]
     impedance: PlexosNetworkConvention
+    series: LineSeries
 
 
 def _add_branch(
@@ -364,7 +378,7 @@ def _add_line(
     first_id: int,
 ) -> None:
     voltage = inputs.voltage_by_bus[line.endpoints.node_from]
-    mapping = _derive_line(line, voltage, inputs.impedance)
+    mapping = _derive_line(line, voltage, inputs.impedance, inputs.series.find_peak(line.name))
     reporter.record_mapping(line.name, mapping)
     row = destination_row(mapping, SiennaLineCol.NAME, line.name)
     row[SiennaLineCol.ID] = first_id + translated.id_count
@@ -379,6 +393,7 @@ def _add_line(
             num_parallel=_property(line, PlexosProperty.CIRCUITS, SINGLE_CIRCUIT),
             s_nom_extendable=False,
             s_max_pu=_limit_multiple(line),
+            rating_series=_rating_series(line, inputs.series),
         )
     )
     _report_zero_rating_limit(reporter, line, row[SiennaLineCol.RATING])
@@ -390,6 +405,17 @@ def _limit_multiple(line: StagedLine) -> float | None:
     if enforced is None or enforced != NEVER_ENFORCED:
         return None
     return UNENFORCED_LIMIT_MULTIPLE
+
+
+def _rating_series(line: StagedLine, series: LineSeries) -> str | None:
+    """The parquet the varying rating of the line rides in, where its limit applies.
+
+    A line whose limit PLEXOS never enforces names no series, because a series would put
+    the limit back.
+    """
+    if series.find_peak(line.name) is None or _limit_multiple(line) is not None:
+        return None
+    return companion_filename(ExtensionKind.LINE)
 
 
 def _report_zero_rating_limit(
@@ -444,6 +470,7 @@ def _add_circuit(
         inputs.stated_voltage_by_node[line.endpoints.node_from],
         inputs.stated_voltage_by_node[line.endpoints.node_to],
         inputs.impedance,
+        inputs.series.find_peak(line.name),
     )
     reporter.record_mapping(line.name, mapping)
     row = destination_row(mapping, _CIRCUIT_NAME_COLUMN, line.name)
@@ -524,7 +551,7 @@ def _record_dropped(
 
 
 def _derive_line(
-    line: StagedLine, voltage: float, impedance: PlexosNetworkConvention
+    line: StagedLine, voltage: float, impedance: PlexosNetworkConvention, peak: float | None
 ) -> _LineMapping:
     return _LineMapping(
         name=line.name,
@@ -536,7 +563,7 @@ def _derive_line(
         x=_impedance(line, PlexosProperty.REACTANCE, voltage, impedance),
         b=Decision.default({"from": NO_SUSCEPTANCE, "to": NO_SUSCEPTANCE}, _SUSCEPTANCE_NOTE),
         g=Decision.default({"from": NO_SUSCEPTANCE, "to": NO_SUSCEPTANCE}, _SUSCEPTANCE_NOTE),
-        rating=_rating(line),
+        rating=_rating(line, peak),
         power_units=Decision.default(SiennaUnitSystem.COMPONENT_BASE, LINE_UNITS_NOTE),
         base_power=Decision.default(SYSTEM_BASE_MVA, _BASE_POWER_NOTE),
         rating_b=Decision.default(
@@ -557,6 +584,7 @@ def _derive_circuit(
     primary: float,
     secondary: float,
     impedance: PlexosNetworkConvention,
+    peak: float | None,
 ) -> _CircuitMapping:
     return _CircuitMapping(
         name=line.name,
@@ -565,7 +593,7 @@ def _derive_circuit(
         r=_impedance(line, PlexosProperty.RESISTANCE, primary, impedance),
         x=_impedance(line, PlexosProperty.REACTANCE, primary, impedance),
         tap=Decision.default(NOMINAL_TAP, _TAP_NOTE),
-        rating=_rating(line),
+        rating=_rating(line, peak),
         base_voltages=_derive_base_voltages(line, primary, secondary),
         power_units=Decision.default(SiennaUnitSystem.COMPONENT_BASE, LINE_UNITS_NOTE),
         base_power=Decision.default(SYSTEM_BASE_MVA, _BASE_POWER_NOTE),
@@ -680,16 +708,24 @@ def _impedance_derivation(impedance: PlexosNetworkConvention) -> str:
     return _OHM_DERIVATION
 
 
-def _rating(line: StagedLine) -> Decision:
-    stated = line.properties.get(PlexosProperty.MAX_RATING)
-    plexos_property = PlexosProperty.MAX_RATING
-    if stated is None:
-        stated = line.properties.get(PlexosProperty.MAX_FLOW)
-        plexos_property = PlexosProperty.MAX_FLOW
+def _rating(line: StagedLine, peak: float | None) -> Decision:
+    """The rating of the line, which is the peak of the horizon where the model dates one."""
+    plexos_property = _choose_rating_property(line)
+    if peak is not None:
+        source = SourceValue(PlexosClass.LINE, line.name, plexos_property, peak, UNIT_MVA)
+        return Decision.derived(peak / SYSTEM_BASE_MVA, [source], _PEAK_RATING_DERIVATION)
+    stated = line.properties.get(plexos_property)
     if stated is None:
         return Decision.default(0.0, _build_unrated_note(line, _RATING_NOTE))
     source = SourceValue(PlexosClass.LINE, line.name, plexos_property, stated, UNIT_MVA)
     return Decision.derived(stated / SYSTEM_BASE_MVA, [source], _RATING_DERIVATION)
+
+
+def _choose_rating_property(line: StagedLine) -> str:
+    """Max Rating is the limit of a line, and Max Flow the limit of one stating no rating."""
+    if PlexosProperty.MAX_RATING in line.properties:
+        return PlexosProperty.MAX_RATING
+    return PlexosProperty.MAX_FLOW
 
 
 def _marginal_cost(line: StagedLine) -> Decision:

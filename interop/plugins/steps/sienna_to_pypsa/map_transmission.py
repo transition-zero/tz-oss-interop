@@ -14,12 +14,13 @@ from interop.core.extensions import (
     ControllableLineExtension,
     ExtensionKind,
     ExtensionReader,
+    LineCompanionCol,
     LineExtension,
     TransformerExtension,
 )
 from interop.core.pipeline import State, TranslationStep
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import Framework
+from interop.plugins.shared.constants import UNSCALED, Framework
 from interop.plugins.shared.pypsa_constants import (
     LINES_DESTINATION_SCHEMA,
     LINKS_DESTINATION_SCHEMA,
@@ -87,11 +88,21 @@ log = logging.getLogger(__name__)
 
 # The OSeMOSYS CapacityFactor of a line multiplies its static p_max_pu, which PyPSA's own
 # series replaces, so the sink scales the series by the static value.
-_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
+_LINK_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
     CompanionColumn(
         ControllableLineCompanionCol.P_MAX_PU,
         PyPSADestinationTable.LINKS,
         PyPSALinkCol.P_MAX_PU,
+    ),
+)
+
+# A Sienna Line states one rating, so a line whose rating changes through the horizon carries
+# the share of it at each snapshot beside the sidecar.
+_LINE_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
+    CompanionColumn(
+        LineCompanionCol.S_MAX_PU,
+        PyPSADestinationTable.LINES,
+        PyPSALineCol.S_MAX_PU,
     ),
 )
 
@@ -686,6 +697,12 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             state.destination_tables[PyPSADestinationTable.LINES] = pl.DataFrame(
                 rows, schema=LINES_DESTINATION_SCHEMA
             )
+            stage_companion_columns(
+                state,
+                ExtensionKind.LINE,
+                _LINE_COMPANION_COLUMNS,
+                dict.fromkeys((row[PyPSALineCol.NAME] for row in rows), UNSCALED),
+            )
         relay_records(state, extensions, [row[PyPSALineCol.NAME] for row in rows], self._recorder)
 
     def _map_links(self, state: State, bus_names: dict[int, str]) -> None:
@@ -715,7 +732,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
         stage_companion_columns(
             state,
             ExtensionKind.CONTROLLABLE_LINE,
-            _COMPANION_COLUMNS,
+            _LINK_COMPANION_COLUMNS,
             _build_series_scaling(split.rows),
         )
         add_reverse_series(state, split.splits)

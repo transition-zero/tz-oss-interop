@@ -180,7 +180,7 @@ LINE_CARRIED: tuple[MappedField, ...] = (
     MappedField("s_nom_extendable", PyPSALineCol.S_NOM_EXTENDABLE),
     MappedField("s_max_pu", PyPSALineCol.S_MAX_PU),
 )
-LINE_MAPPED_FIELDS = build_field_names(LineExtension, *LINE_CARRIED)
+LINE_MAPPED_FIELDS = build_field_names(LineExtension, *LINE_CARRIED, "rating_series")
 
 # PyPSA states neither a carrier nor a length on a transformer, so each relays into the
 # sidecar alone.

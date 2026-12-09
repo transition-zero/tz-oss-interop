@@ -61,4 +61,6 @@ class PlexosToSiennaMapTransmission(TranslationStep):
             ExtensionKind.TRANSFORMER,
             translated.transformer_extensions,
         )
+        if translated.line_series is not None:
+            state.destination_extension_series[ExtensionKind.LINE] = translated.line_series
         return state

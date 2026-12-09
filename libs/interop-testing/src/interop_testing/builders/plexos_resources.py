@@ -499,6 +499,15 @@ class ResourceBuilder(PlexosTables):
             dates=dates,
         )
 
+    def date_line_property(
+        self, name: str, property_name: str, value: float, dates: DateBand
+    ) -> None:
+        """State a Line property for one span of dates rather than for all of time."""
+        self._check_not_saved(f"dated property {property_name!r} of line {name!r}")
+        self._add_system_property(
+            LINE_CLASS, name, LINES_COLLECTION, property_name, value, dates=dates
+        )
+
     def _add_line_property(
         self, name: str, property_name: str, value: float, band: int | None = None
     ) -> None:

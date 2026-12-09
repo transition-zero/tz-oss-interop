@@ -281,7 +281,7 @@ connects nothing, so the translator leaves it out and records it.
 | `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
-| `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
+| `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
 | `available` | | `Units` less `Units Out`, which is the circuits left in service, else `True` | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
@@ -295,6 +295,14 @@ limit the model never enforces keeps its rating and states `s_max_pu` of 1e6 on 
 `extensions.json` record. PyPSA reads `s_max_pu` as a multiple of the rating, so no flow of
 a real network reaches the limit. A line whose rating is 0.0 keeps a limit of 0.0, because
 the multiple of a rating of 0.0 is still 0.0, and `decisions.md` names each such line.
+
+A model dates a `Max Rating` or a `Max Flow`, so one line carries a different limit in each
+period of the horizon. A Sienna `Line` states one rating and names no series against it, so
+the rating holds the peak of the horizon and the share of it that the line carries at each
+snapshot rides `lines.parquet` beside the sidecar, in the `s_max_pu` column. The `line`
+record names the file in `rating_series`. A line whose limit the model never enforces names
+no series, because a series would put the limit back. A transformer takes no series, so a
+`Transformer` whose rating the model dates keeps the peak for the whole horizon.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 

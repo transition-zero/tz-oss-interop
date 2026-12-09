@@ -57,6 +57,38 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" generator "Farm" attribute "p_nom" is 100
     And the PyPSA network "outputs/network.nc" generator "Farm" has a p_max_pu time series 0.5 1.0
 
+  Scenario: a rating that rises during the year holds the line down until it does
+    A Sienna Line states one rating, so the rating holds the peak of the horizon and the
+    share the line carries at each snapshot rides the companion parquet beside the sidecar.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And line "North_South" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 550
+    And the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.0 1.0
+
+  Scenario: a rating the model never enforces takes no series to put the limit back
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And line "North_South" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 550
+    And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1000000
+
   Scenario: a candidate's dated capacity is a share of the capacity it may build
     Given a Plexos model
     And the model contains region "Grid"

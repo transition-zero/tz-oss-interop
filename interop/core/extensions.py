@@ -230,6 +230,9 @@ class LineExtension(ExtensionRecord):
     # rating and no flag that turns it off, so a source that never applies its limit states
     # the multiple here.
     s_max_pu: float | None = None
+    # Ours: the companion parquet holding the share of its rating the line carries at each
+    # snapshot. Sienna states one rating and names no series against it.
+    rating_series: str | None = None
 
 
 class TransformerExtension(ExtensionRecord):
@@ -556,6 +559,12 @@ class StorageCompanionCol(StrEnum):
     RATING_PU = "rating_pu"
 
 
+class LineCompanionCol(StrEnum):
+    """Value columns of the line companion parquet."""
+
+    S_MAX_PU = "s_max_pu"
+
+
 class ControllableLineCompanionCol(StrEnum):
     """Value columns of the controllable line companion parquet."""
 
@@ -596,6 +605,7 @@ _COMPANIONS: dict[ExtensionKind, Companion] = {
             "rating_series": StorageCompanionCol.RATING_PU,
         },
     ),
+    ExtensionKind.LINE: Companion("lines.parquet", {"rating_series": LineCompanionCol.S_MAX_PU}),
     ExtensionKind.CONTROLLABLE_LINE: Companion(
         "controllable_lines.parquet", {"p_max_pu_series": ControllableLineCompanionCol.P_MAX_PU}
     ),
