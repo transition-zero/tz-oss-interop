@@ -7,6 +7,7 @@ the per-object lookups a mapping reads while it walks its class.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from enum import Enum, auto
 from typing import Any, NamedTuple, TypeVar
@@ -15,6 +16,7 @@ import polars as pl
 
 from interop.core.pipeline import State
 from interop.plugins.shared.plexos_constants import (
+    PlexosAttributeCol,
     PlexosClass,
     PlexosCollection,
     PlexosMembershipCol,
@@ -36,6 +38,9 @@ from interop.plugins.shared.pypsa_time_series import (
     series_components,
     series_timing,
 )
+from interop.plugins.shared.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
 
 # One object's property values, keyed by property name. A file-backed property carries
 # no scalar value, so it is absent here and ``read_file_backed_properties`` finds it.
@@ -74,6 +79,58 @@ class MultiValueRule(Enum):
     LAST = auto()
     LOWEST = auto()
     HIGHEST = auto()
+
+
+# One object's attribute values, keyed by attribute name. Only the values that read as a
+# number are here, so a mapping reading a position reads a float.
+ObjectAttributeNumbers = dict[str, dict[str, float]]
+
+
+def read_attribute_numbers(state: State, plexos_class: PlexosClass) -> ObjectAttributeNumbers:
+    """The numbers one class's objects state as attributes, by object then by attribute.
+
+    The staged table holds the raw text that the file states, because a PLEXOS attribute
+    holds text as well as a number. A value that does not read as a number is left out and
+    warned about once, so a mapping that wants a number reads one or nothing.
+    """
+    attributes = state.source_topology.get(PlexosResolvedTable.ATTRIBUTES)
+    if attributes is None:
+        return {}
+    numbers: ObjectAttributeNumbers = {}
+    unreadable: list[str] = []
+    rows = attributes.filter(pl.col(PlexosAttributeCol.OBJECT_CLASS) == plexos_class).collect()
+    for row in rows.iter_rows(named=True):
+        number = _to_attribute_number(row[PlexosAttributeCol.VALUE])
+        if number is None:
+            unreadable.append(
+                f"{row[PlexosAttributeCol.OBJECT_NAME]}.{row[PlexosAttributeCol.ATTRIBUTE]}"
+            )
+            continue
+        numbers.setdefault(row[PlexosAttributeCol.OBJECT_NAME], {})[
+            row[PlexosAttributeCol.ATTRIBUTE]
+        ] = number
+    _warn_unreadable_attributes(plexos_class, unreadable)
+    return numbers
+
+
+def _to_attribute_number(value: str | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _warn_unreadable_attributes(plexos_class: PlexosClass, unreadable: list[str]) -> None:
+    if not unreadable:
+        return
+    log.warning(
+        "plexos: %d %s attribute value(s) do not read as a number, so each is left out: %s",
+        len(unreadable),
+        plexos_class,
+        name_a_few(sorted(unreadable)),
+    )
 
 
 def _has_property_columns(properties: pl.LazyFrame) -> bool:

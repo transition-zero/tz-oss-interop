@@ -486,6 +486,8 @@ PYPSA_LINK_DEFAULTS: dict[str, PyPSADefault] = {
 PYPSA_BUS_DEFAULTS: dict[str, PyPSADefault] = {
     PyPSABusCol.V_NOM: 1.0,
     PyPSABusCol.CONTROL: PyPSABusControl.PQ,
+    PyPSABusCol.LONGITUDE: 0.0,
+    PyPSABusCol.LATITUDE: 0.0,
 }
 PYPSA_LINE_DEFAULTS: dict[str, PyPSADefault] = {
     PyPSALineCol.LENGTH: 0.0,
@@ -568,6 +570,9 @@ BUSES_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     PyPSABusCol.CARRIER: pl.Utf8,
     PyPSABusCol.CONTROL: pl.Utf8,
     PyPSABusCol.LOCATION: pl.Utf8,
+    # Null where the source states no position; the sink then leaves PyPSA's own default.
+    PyPSABusCol.LONGITUDE: pl.Float64,
+    PyPSABusCol.LATITUDE: pl.Float64,
 }
 
 GENERATORS_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {

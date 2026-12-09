@@ -139,6 +139,15 @@ type, or the run stops and names the word.
 | `angle` / `magnitude` | | `0.0` / `1.0` | `default` |
 | `voltage_limits` | | PLEXOS states no voltage limit. | `default` |
 | `load_zone` | | The `LoadZone` of the Zone that contains the node. A node in no Zone keeps a null `load_zone`. | `derived` |
+| `extensions.longitude` | deg | `Node.Longitude` | `direct` |
+| `extensions.latitude` | deg | `Node.Latitude` | `direct` |
+
+PLEXOS states a node position in `t_attribute_data`, which is a different table from the
+properties in `t_data`. `Latitude` and `Longitude` are object attributes, and the source
+stages every attribute as the `attributes` table. The Sienna `ACBus` has no position field,
+and `GeographicInfo` is a SupplementalAttribute that sits outside the component document, so
+the pair travels in the `bus` record of `extensions.json`. A node that states no position
+gets no field, and `decisions.md` says that the node states none.
 
 Each `Node` becomes one `ACBus`. PLEXOS marks no node AC or DC, so every bus is AC. A node
 that a branch touches also gives an `Arc`, which is the Sienna object holding the two ends of

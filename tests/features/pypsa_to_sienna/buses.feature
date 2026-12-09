@@ -30,6 +30,28 @@ Feature: pypsa_to_sienna_map_components and sienna_relate_components translate P
     And every "ACBus" component in the written Sienna system is valid SiennaSchemas 0.2
     And the written Sienna system has a valid SiennaSchemas 0.2 envelope
 
+  Scenario: a bus position travels in the sidecar, which the ACBus has no field for
+    PyPSA writes the x and the y columns as soon as one bus states a position, and every
+    other bus then holds its own default of 0.0. The sidecar keeps what the network holds,
+    so the hop back gives the same network.
+    Given a PyPSA network
+    And the network contains bus "bus_1" carrier "AC" v_nom 380.0 x -70.691174 y -33.714834
+    And the network contains bus "bus_2" carrier "AC" v_nom 380.0
+    And the network is saved as "inputs/sited.nc"
+    When I run translate against "inputs/sited.nc" pipeline "pypsa-to-sienna" sink output "outputs/system.json"
+    Then the file "outputs/extensions.json" parses as JSON bus extension record for "bus_1" having "longitude" close to -70.691174
+    And the file "outputs/extensions.json" parses as JSON bus extension record for "bus_1" having "latitude" close to -33.714834
+    And the file "outputs/extensions.json" parses as JSON bus extension record for "bus_2" having "longitude" set to 0.0
+    And the file "decisions.md" contains "| `pypsa.Bus.bus_1.x` = -70.691174 deg | `sienna.ACBus.bus_1.extensions.longitude` = -70.691174 deg | direct |"
+
+  Scenario: a network where no bus states a position carries none, and the report says so
+    Given a PyPSA network
+    And the network contains bus "bus_1" carrier "AC" v_nom 380.0
+    And the network is saved as "inputs/unsited.nc"
+    When I run translate against "inputs/unsited.nc" pipeline "pypsa-to-sienna" sink output "outputs/system.json"
+    Then the file "outputs/extensions.json" parses as JSON bus extension record for "bus_1" without field "longitude"
+    And the file "decisions.md" contains "|  | `sienna.ACBus.bus_1.extensions.longitude` |  | the network states no x and no y for the bus, so the bus carries no position |"
+
   Scenario: a classic NETCDF3 network reads back through the filesystem port
     Given a PyPSA network
     And the network contains bus "bus_AL" carrier "AC" v_nom 380.0 location "AL"

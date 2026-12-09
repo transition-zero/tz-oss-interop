@@ -46,9 +46,11 @@ from interop_testing.builders.plexos_vocabulary import (
     HORIZONS_COLLECTION,
     INCLUDE_PROPERTY,
     IS_SLACK_BUS_PROPERTY,
+    LATITUDE_ATTRIBUTE,
     LOAD_CLASS,
     LOAD_PROPERTY,
     LOADS_COLLECTION,
+    LONGITUDE_ATTRIBUTE,
     MARKET_CLASS,
     MARKETS_COLLECTION,
     MODEL_CLASS,
@@ -92,13 +94,24 @@ class PlexosModelBuilder(ResourceBuilder):
         self._check_not_saved(f"region {name!r}")
         self._add_system_object(REGION_CLASS, name, REGIONS_COLLECTION)
 
-    def add_node(self, name: str, region: str | None = None, voltage: float | None = None) -> None:
+    def add_node(
+        self,
+        name: str,
+        region: str | None = None,
+        voltage: float | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
+    ) -> None:
         self._check_not_saved(f"node {name!r}")
         self._add_system_object(NODE_CLASS, name, NODES_COLLECTION)
         if region is not None:
             self._membership_id(NODE_CLASS, name, REGION_CLASS, region, REGION_COLLECTION)
         if voltage is not None:
             self._add_node_property(name, VOLTAGE_PROPERTY, voltage)
+        if latitude is not None:
+            self._set_attribute(NODE_CLASS, name, LATITUDE_ATTRIBUTE, latitude)
+        if longitude is not None:
+            self._set_attribute(NODE_CLASS, name, LONGITUDE_ATTRIBUTE, longitude)
 
     def add_zone(self, name: str, nodes: list[str]) -> None:
         """A Zone, and the Nodes that name it as the Zone they sit in."""

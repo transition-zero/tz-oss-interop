@@ -28,6 +28,41 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" bus "Plain_Node" attribute "v_nom" is 1
 
+  Scenario: a Node that states a position gives a bus at that position
+    PLEXOS states a node position in t_attribute_data, which is a different table from the
+    properties. The Sienna ACBus has no position field, so the pair travels in the bus
+    record of extensions.json and the hop back writes it to the bus x and y.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Sited_Node" in region "Grid" at latitude -33.714834 longitude -70.691174
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" bus "Sited_Node" attribute "x" is -70.691174
+    And the PyPSA network "outputs/network.nc" bus "Sited_Node" attribute "y" is -33.714834
+    And the file "decisions.md" contains "`plexos.Node.Sited_Node.Latitude` = -33.714834 deg | `sienna.ACBus.Sited_Node.extensions.latitude` = -33.714834 deg | direct |"
+    And the file "decisions.md" contains "`sienna.bus.Sited_Node.extensions.longitude` = -70.691174 deg | `pypsa.Bus.Sited_Node.x` = -70.691174 deg | extensions.longitude (PyPSA round-trip) |"
+
+  Scenario: the pipeline that maps PLEXOS straight to PyPSA gives the same position
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Sited_Node" in region "Grid" at latitude -33.714834 longitude -70.691174
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" bus "Sited_Node" attribute "x" is -70.691174
+    And the PyPSA network "outputs/network.nc" bus "Sited_Node" attribute "y" is -33.714834
+
+  Scenario: a Node that states no position gives a bus at PyPSA's own default
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Plain_Node" in region "Grid"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" bus "Plain_Node" attribute "x" is 0
+    And the PyPSA network "outputs/network.nc" bus "Plain_Node" attribute "y" is 0
+    And the file "decisions.md" contains "the Node states no Latitude and no Longitude, so the bus carries no position"
+    And the file "decisions.md" contains "the bus record states no position, so x and y take PyPSA's own default"
+
   Scenario: a Region Load property becomes a static Load on that region's node
     Given a Plexos model
     And the model contains region "Grid"

@@ -66,6 +66,8 @@ class PyPSANetworkBuilder:
         v_mag_pu_set: float | None = None,
         v_mag_pu_min: float | None = None,
         v_mag_pu_max: float | None = None,
+        x: float | None = None,
+        y: float | None = None,
     ) -> None:
         self._check_not_saved(f"bus {name!r}")
         extra: dict[str, Any] = {}
@@ -79,6 +81,10 @@ class PyPSANetworkBuilder:
             extra["v_mag_pu_min"] = v_mag_pu_min
         if v_mag_pu_max is not None:
             extra["v_mag_pu_max"] = v_mag_pu_max
+        if x is not None:
+            extra["x"] = x
+        if y is not None:
+            extra["y"] = y
         self._network.add("Bus", name, v_nom=v_nom, carrier=carrier, **extra)
 
     def add_carrier(self, name: str, co2_emissions: float | None = None) -> None:

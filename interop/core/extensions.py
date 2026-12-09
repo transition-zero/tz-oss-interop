@@ -154,6 +154,11 @@ class BusExtension(ExtensionRecord):
     # PyPSA Bus.location; the OSeMOSYS location of a fuel that is not electricity, whose bus
     # Sienna does not hold.
     location: str | None = None
+    # Degrees east; PyPSA Bus.x, PLEXOS Node Longitude. Sienna states a position in the
+    # GeographicInfo SupplementalAttribute, which sits outside the component document.
+    longitude: float | None = None
+    # Degrees north; PyPSA Bus.y, PLEXOS Node Latitude. Sienna states it as longitude does.
+    latitude: float | None = None
 
 
 class GeneratorExtension(ActivityExtension):

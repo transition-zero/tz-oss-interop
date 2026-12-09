@@ -105,6 +105,7 @@ gives each difference from the published results, and its cause.
 | `AccumulatedAnnualDemand` (`accumulated_annual_demand`) and `SpecifiedAnnualDemand` of a fuel that is not electricity | A `load` record of `extensions.json` on the bus of the fuel. An accumulated demand is flat over the year. | translation: Sienna holds electricity only. | None on the Sienna dispatch. A PyPSA network meets the demand in each hour, where OSeMOSYS meets an accumulated demand over the year. |
 | A technology with no kind | Its records of `extensions.json`, where a fuel of its flows is not electricity. | translation: no kind fits it, often because it moves a fuel between two locations. | Its energy is not in the Sienna system. |
 | A storage of a fuel that is not electricity, and a trade route of a fuel that is not electricity | Not translated. The storage step and the report of the parameters that no step applies name them. | translation: no record kind of this translation holds them. | The fuel cannot shift in time or move between regions. |
+| The position of a region | OSeMOSYS states none. A `REGION` is a name and nothing else, and the model file holds no latitude and no longitude. | source: the format has no geography. | A PyPSA network of this translation gives every bus PyPSA's own position of `x = 0.0, y = 0.0`, so a tool that draws the network on a map puts every bus at one point. A model that comes from PLEXOS or from PyPSA carries the position of each bus in the `bus` record of `extensions.json`, and an OSeMOSYS model carries none. |
 
 ## Operating modes
 

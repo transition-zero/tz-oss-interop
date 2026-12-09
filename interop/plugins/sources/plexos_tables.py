@@ -9,7 +9,7 @@ concern reads it through.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from interop.ports.outbound.validation import EnergyModelValidationError, ValidationSeverity
 
@@ -23,6 +23,8 @@ CLASS_TABLE = "t_class"
 MEMBERSHIP_TABLE = "t_membership"
 DATA_TABLE = "t_data"
 PROPERTY_TABLE = "t_property"
+ATTRIBUTE_TABLE = "t_attribute"
+ATTRIBUTE_DATA_TABLE = "t_attribute_data"
 TAG_TABLE = "t_tag"
 TEXT_TABLE = "t_text"
 CLASS_ID = "class_id"
@@ -30,6 +32,7 @@ OBJECT_ID = "object_id"
 MEMBERSHIP_ID = "membership_id"
 DATA_ID = "data_id"
 PROPERTY_ID = "property_id"
+ATTRIBUTE_ID = "attribute_id"
 CHILD_OBJECT_ID = "child_object_id"
 NAME = "name"
 # The raw payload column that t_data, t_text and t_attribute_data each carry.
@@ -48,6 +51,29 @@ def class_id_of(tables: RowsByTable, class_name: str) -> str | None:
         if row[NAME] == class_name:
             return str(row[CLASS_ID])
     return None
+
+
+class ObjectIdentity(NamedTuple):
+    """What one object id stands for: the name of its class, and its own name."""
+
+    object_class: str
+    name: str
+
+
+def build_object_identity_lookup(objects_by_class: RowsByClass) -> Lookup:
+    """The class name and the object name of each object, by the object's id.
+
+    ``t_attribute_data`` names an object by id alone, so a row of it needs both to say
+    which object states the value.
+    """
+    return Lookup(
+        OBJECT_TABLE,
+        {
+            row[OBJECT_ID]: ObjectIdentity(class_name, row[NAME])
+            for class_name, rows in objects_by_class.items()
+            for row in rows
+        },
+    )
 
 
 def build_child_by_membership(tables: RowsByTable) -> dict[Any, Any]:

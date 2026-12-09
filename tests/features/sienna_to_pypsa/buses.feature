@@ -18,6 +18,23 @@ Feature: Sienna to PyPSA Pipeline translates ACBus rows to PyPSA Bus
     And the file "decisions.md" contains "| `sienna.ACBus.bus_AL.bustype` = PQ | `pypsa.Bus.bus_AL.control` = PQ | ACBusType -> n.buses.control |  | sienna-to-pypsa | sienna_to_pypsa_map_components |"
     And the file "decisions.md" contains "| `sienna.ACBus.bus_AL.area` = AL | `pypsa.Bus.bus_AL.location` = AL | area name -> location |  | sienna-to-pypsa | sienna_to_pypsa_relate_components |"
 
+  Scenario: a bus record that states a position gives a bus at that position
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system has a bus extension record "node_a" with "longitude" set to -70.691174
+    And the system has a bus extension record "node_a" with "latitude" set to -33.714834
+    And the system is saved as "inputs/sited.json"
+    When I run translate against Sienna system "inputs/sited.json" pipeline "sienna-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" bus "node_a" attribute "x" is -70.691174
+    And the PyPSA network "outputs/network.nc" bus "node_a" attribute "y" is -33.714834
+
+  Scenario: a system with no sidecar gives a bus at PyPSA's own position
+    Given a Sienna system file "inputs/no_sidecar.json" with ACBus "bus_1" base_voltage 380.0 bustype "PQ" and no area
+    When I run translate against Sienna system "inputs/no_sidecar.json" pipeline "sienna-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" bus "bus_1" attribute "x" is 0
+    And the PyPSA network "outputs/network.nc" bus "bus_1" attribute "y" is 0
+    And the file "decisions.md" contains "the bus record states no position, so x and y take PyPSA's own default"
+
   Scenario: ACBus bustype REF maps back to PyPSA control Slack
     Given a Sienna system file "inputs/ref_bus.json" with ACBus "bus_1" base_voltage 220.0 bustype "REF" in area "Z1"
     When I run translate against Sienna system "inputs/ref_bus.json" pipeline "sienna-to-pypsa" sink output "outputs/network.nc"

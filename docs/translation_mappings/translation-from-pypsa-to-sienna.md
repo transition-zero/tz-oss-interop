@@ -710,6 +710,8 @@ PyPSA electricity buses (`carrier = "AC"`) map to Sienna `ACBus`. This covers th
 | `base_voltage` | `Union{Nothing, Float64}` (kV) | `n.buses.v_nom` | direct | direct | Both in kV. PyPSA default is `1.0 kV` — this is the fallback for buses where voltage level was never specified; flag these for user review since 1 kV is atypical for transmission networks. |
 | `area` | `Union{Nothing, Area}` | `n.buses.location` | create `Area(name=location)` if non-empty | derived | No native area concept in PyPSA. Use `location` string as a proxy Area name if populated. If `location` is empty, `area = nothing`. See area/zone notes. |
 | `load_zone` | `Union{Nothing, LoadZone}` | `n.buses.location` | create `LoadZone(name=location, ...)` if non-empty | derived | Same proxy as `area`. Use the same `location` string for both `Area` and `LoadZone` name. If empty, `load_zone = nothing`. |
+| `extensions.longitude` | `Float64` (deg) | `n.buses.x` | direct | direct | The `ACBus` has no position field, so the value travels in the sidecar. See the extensions note below. |
+| `extensions.latitude` | `Float64` (deg) | `n.buses.y` | direct | direct | As `extensions.longitude`. |
 
 **Minimal valid JSON example (`ACBus`):**
 
@@ -725,10 +727,20 @@ PyPSA electricity buses (`carrier = "AC"`) map to Sienna `ACBus`. This covers th
 **Extensions sidecar.** Bus attributes with no SiennaSchemas field go in the `extensions.json` companion (see Component extensions), as a `bus` record identified by `name`:
 
 ```json
-{ "bus": [ { "name": "bus_1", "carrier": "AC" } ] }
+{ "bus": [ { "name": "bus_1", "carrier": "AC", "longitude": -70.691174, "latitude": -33.714834 } ] }
 ```
 
-`carrier` is the only unmapped PyPSA `Bus` field. It is always `"AC"` for translated buses (DC buses are filtered out), but preserved for round-trip completeness.
+`carrier` is always `"AC"` for translated buses (DC buses are filtered out), but preserved for round-trip completeness.
+
+`longitude` and `latitude` are the bus position, in degrees. PyPSA spells it `n.buses.x` for
+longitude and `n.buses.y` for latitude, under the SRID in `n.srid`. Sienna states a position
+in the `GeographicInfo` SupplementalAttribute, which sits outside the component document
+that this translator reads and writes, so the pair travels in the sidecar.
+
+PyPSA writes the `x` and the `y` columns as soon as one bus states a position, and every
+other bus then holds PyPSA's own default of `0.0`. The record keeps what the network holds,
+so a network where no bus states a position gives a record with neither field, and a network
+where one bus does gives every record both.
 
 ---
 

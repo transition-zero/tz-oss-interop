@@ -25,6 +25,7 @@ from interop.core.extensions import (
     TransformerExtension,
 )
 from interop.plugins.shared.constants import (
+    UNIT_DEGREES,
     UNIT_DOLLARS_PER_MWH,
     UNIT_HOURS,
     UNIT_KM,
@@ -33,6 +34,7 @@ from interop.plugins.shared.constants import (
     UNIT_YEARS,
 )
 from interop.plugins.shared.pypsa_constants import (
+    PyPSABusCol,
     PyPSAGeneratorCol,
     PyPSALineCol,
     PyPSALinkCol,
@@ -100,9 +102,14 @@ def record_carried_value(
     reporter.record_carried(sienna_type, name, mapped.field_name, mapped.column, value, mapped.unit)
 
 
-BUS_MAPPED_FIELDS = build_field_names(BusExtension, "carrier")
+# The position of a bus, which Sienna holds nowhere in the component document.
+BUS_POSITION: tuple[MappedField, ...] = (
+    MappedField("longitude", PyPSABusCol.LONGITUDE, UNIT_DEGREES),
+    MappedField("latitude", PyPSABusCol.LATITUDE, UNIT_DEGREES),
+)
+BUS_MAPPED_FIELDS = build_field_names(BusExtension, "carrier", *BUS_POSITION)
 # A bus of a fuel that is not electricity has no Sienna bus, so its record states the bus.
-FUEL_BUS_MAPPED_FIELDS = build_field_names(BusExtension, "carrier", "location")
+FUEL_BUS_MAPPED_FIELDS = build_field_names(BusExtension, "carrier", "location", *BUS_POSITION)
 
 # The fields of a generator record whose value goes into its PyPSA column as it is.
 RENEWABLE_CARRIED: tuple[MappedField, ...] = (
