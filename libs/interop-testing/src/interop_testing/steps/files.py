@@ -16,6 +16,7 @@ from interop_testing.builders.faulty_files import (
     FileFault,
     truncate_file_inside,
     write_blank_first_line,
+    write_carriage_return_line_ends,
     write_empty_file,
     write_fault_into_file,
 )
@@ -50,6 +51,11 @@ def given_file_holds_fault(path: str, fault: str, inside: str) -> None:
 @given(parsers.parse('the file "{path}" stops inside "{inside}"'))
 def given_file_stops_inside(path: str, inside: str) -> None:
     truncate_file_inside(Path(path), inside)
+
+
+@given(parsers.parse('the file "{path}" ends its lines with a carriage return alone'))
+def given_file_ends_lines_with_a_carriage_return(path: str) -> None:
+    write_carriage_return_line_ends(Path(path))
 
 
 @given(parsers.parse('the file "{path}" holds no row'))

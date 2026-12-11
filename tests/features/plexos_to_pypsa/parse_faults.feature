@@ -179,6 +179,53 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 3 |"
     And the log contains "Gen_MaxCapacity.csv has no row for 1 object(s) that read it"
 
+  Scenario: a data file whose lines end with a carriage return alone gives every row
+    Polars reads no line end in such a byte, so the whole file would state one row and the
+    translation would lose every value in it, with nothing in the report to say so.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" ends its lines with a carriage return alone
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the file "validation-report.md" contains "the row ends with a carriage return alone" 1 times
+    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 1 |"
+
+  Scenario: a field that holds a line end inside its quotes is one row, and no fault
+    The rules of the format allow such a field, so a reader that read the quote as a fault
+    of its line would report a fault the file does not hold.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind2 | 2026 | 1     | 1   | 90    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a line end inside its quotes inside "Wind2"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" does not contain "a quote opens a field"
+    And the file "validation-report.md" does not contain "allow none"
+
   Scenario: a data file that states no row leaves out that one profile
     A download that gave nothing leaves the file empty, and Polars refuses a file of no row
     from inside the step that collects it.

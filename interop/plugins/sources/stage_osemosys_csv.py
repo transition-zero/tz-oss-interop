@@ -10,7 +10,7 @@ from interop.core.pipeline import StagedSource
 from interop.plugins.shared.csv_input import (
     CSV_RECORD,
     record_ragged_rows_of_bytes,
-    repair_quotes_of_bytes,
+    repair_lines_of_bytes,
 )
 from interop.plugins.shared.osemosys_canonical.canonical_source import OsemosysCanonicalSource
 from interop.plugins.shared.osemosys_canonical.csv_tables import CsvFiles, build_csv_raw_tables
@@ -93,7 +93,7 @@ class StageOsemosysCsv(OsemosysCanonicalSource[StageOsemosysCsvParams], StagedSo
         """
         faults = self._faults.build_faults(str(csv_path))
         text = repair_text_bytes(self._fs.read_bytes(csv_path), faults, CSV_RECORD).data
-        repaired = repair_quotes_of_bytes(text, faults)
+        repaired = repair_lines_of_bytes(text, faults)
         record_ragged_rows_of_bytes(repaired, faults)
         faults.warn()
         return repaired

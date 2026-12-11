@@ -161,6 +161,29 @@ def given_source_importing_everything(name: str) -> None:
     )
 
 
+@given(parsers.parse('a project-local source "{name}" that imports polars from inside the library'))
+def given_source_importing_from_inside_polars(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="parse").replace(
+            "import polars as pl", "from polars.io import read_csv as parse"
+        ),
+    )
+
+
+@given(parsers.parse('a project-local source "{name}" that assigns a name to itself'))
+def given_source_assigning_a_name_to_itself(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="read_csv_tolerantly").replace(
+            "import polars as pl",
+            "import polars as pl\n\nfolder = Path('.')\nfolder = folder.parent",
+        ),
+    )
+
+
 @given(parsers.parse('a project-local source "{name}" that reads through the tolerant reader'))
 def given_source_reading_tolerantly(name: str) -> None:
     write_project_plugin(

@@ -15,7 +15,6 @@ import bisect
 import json
 import re
 import sys
-from collections.abc import Iterator
 from typing import IO, Any, NoReturn
 
 from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaults
@@ -95,11 +94,11 @@ def _record_control_characters(repaired: RepairedText, faults: ParseFaults) -> N
     The standard library names the first one alone, and a model tool that writes one writes
     one for each name a user pasted, so the report would name a place and leave out the rest.
     """
-    for at in _find_string_control_bytes(repaired.data):
+    for at in _list_string_control_bytes(repaired.data):
         faults.record(_build_control_fault(repaired, at))
 
 
-def _find_string_control_bytes(data: bytes) -> Iterator[int]:
+def _list_string_control_bytes(data: bytes) -> list[int]:
     """Each offset of a control character that sits inside a string and not between two.
 
     A document states a newline between two values and the rules allow it there, so what
@@ -107,9 +106,11 @@ def _find_string_control_bytes(data: bytes) -> Iterator[int]:
     is what states that.
     """
     quotes = [match.end() for match in _UNESCAPED_QUOTE.finditer(data)]
-    for at in list_byte_offsets(data, _STRING_CONTROL_BYTES):
-        if bisect.bisect_right(quotes, at) % 2 == 1:
-            yield at
+    return [
+        at
+        for at in list_byte_offsets(data, _STRING_CONTROL_BYTES)
+        if bisect.bisect_right(quotes, at) % 2 == 1
+    ]
 
 
 def _build_fault_message(

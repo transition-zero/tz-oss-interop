@@ -75,6 +75,7 @@ class StagePypsaCsv(StagedSource):
             staging_dir=staging_dir,
             source_topology=topology,
             source_time_series=time_series,
+            validation_errors=self._faults.errors,
         )
 
     def _stage(self, frame: pl.DataFrame, out: Path) -> pl.LazyFrame:
