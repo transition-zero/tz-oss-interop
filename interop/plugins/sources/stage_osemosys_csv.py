@@ -7,7 +7,11 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 from interop.core.pipeline import StagedSource
-from interop.plugins.shared.csv_input import CSV_RECORD, record_ragged_rows_of_bytes
+from interop.plugins.shared.csv_input import (
+    CSV_RECORD,
+    record_ragged_rows_of_bytes,
+    repair_quotes_of_bytes,
+)
 from interop.plugins.shared.osemosys_canonical.canonical_source import OsemosysCanonicalSource
 from interop.plugins.shared.osemosys_canonical.csv_tables import CsvFiles, build_csv_raw_tables
 from interop.plugins.shared.osemosys_canonical.otoole_config import (
@@ -83,11 +87,13 @@ class StageOsemosysCsv(OsemosysCanonicalSource[StageOsemosysCsvParams], StagedSo
     def _read_repaired_csv(self, csv_path: Path) -> bytes:
         """One file, with each fault in its bytes corrected and recorded.
 
-        Polars refuses the whole file over one byte that no UTF-8 reader accepts, which
-        would cost a parameter of the model.
+        Polars refuses the whole file over one byte that no UTF-8 reader accepts, and over
+        one quote that the rules of the format forbid, and either would cost a parameter of
+        the model.
         """
         faults = self._faults.build_faults(str(csv_path))
-        repaired = repair_text_bytes(self._fs.read_bytes(csv_path), faults, CSV_RECORD).data
+        text = repair_text_bytes(self._fs.read_bytes(csv_path), faults, CSV_RECORD).data
+        repaired = repair_quotes_of_bytes(text, faults)
         record_ragged_rows_of_bytes(repaired, faults)
         faults.warn()
         return repaired

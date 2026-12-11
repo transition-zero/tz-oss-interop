@@ -14,8 +14,9 @@ from __future__ import annotations
 import bisect
 import json
 import re
+import sys
 from collections.abc import Iterator
-from typing import IO, Any
+from typing import IO, Any, NoReturn
 
 from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaults
 from interop.plugins.shared.text_repair import (
@@ -29,24 +30,27 @@ from interop.ports.errors import UserInputError
 JSON_DOCUMENT = "document"
 
 # What the standard library says where a string holds a character that JSON states with an
-# escape. The tab, the newline and the carriage return are the ones a model tool writes,
-# and an XML may hold all three, so the repair of the bytes leaves them alone.
+# escape.
 _CONTROL_CHARACTER_FAULT = "Invalid control character"
 
-# The three control characters a model tool writes inside a string. The repair of the bytes
-# leaves all three, because an XML states them as they are.
+# The three control characters a model tool writes inside a string, which an XML states as
+# they are, so the repair of the bytes leaves all three.
 _STRING_CONTROL_BYTES = b"\t\n\r"
 
 # A quote that opens or closes a string, which is one that no backslash escapes.
 _UNESCAPED_QUOTE = re.compile(rb'(?<!\\)(?:\\\\)*"')
 
+# A run of digits, which names the number that the standard library refuses to read.
+_DIGITS = re.compile(rb"[0-9]+")
+
 
 def read_json_object(stream: IO[bytes], faults: ParseFaults) -> Any:
     """The value a JSON document states, with every byte-level fault repaired and recorded."""
     repaired = repair_text_bytes(stream.read(), faults, JSON_DOCUMENT)
-    value = _parse_json(repaired, faults)
-    faults.warn()
-    return value
+    try:
+        return _parse_json(repaired, faults)
+    finally:
+        faults.warn()
 
 
 def _parse_json(repaired: RepairedText, faults: ParseFaults) -> Any:
@@ -55,13 +59,10 @@ def _parse_json(repaired: RepairedText, faults: ParseFaults) -> Any:
     except json.JSONDecodeError as error:
         return _parse_json_leniently(repaired, faults, error)
     except RecursionError as error:
-        raise UserInputError(
-            f"{faults.file_name} states JSON that nests deeper than this reader reads"
-        ) from error
+        _reject_deep_nesting(faults.file_name, error)
     except ValueError as error:
-        # A number of thousands of digits, which the standard library refuses to read.
         raise UserInputError(
-            f"{faults.file_name} states no JSON that this reader can read: {error}"
+            _build_value_fault_message(repaired, faults.file_name, error)
         ) from error
 
 
@@ -80,9 +81,11 @@ def _parse_json_leniently(
         return json.loads(repaired.data, strict=False)
     except json.JSONDecodeError as second:
         raise UserInputError(_build_fault_message(repaired, faults.file_name, second)) from second
+    except RecursionError as second:
+        _reject_deep_nesting(faults.file_name, second)
     except ValueError as second:
         raise UserInputError(
-            f"{faults.file_name} states no JSON that this reader can read: {second}"
+            _build_value_fault_message(repaired, faults.file_name, second)
         ) from second
 
 
@@ -117,6 +120,33 @@ def _build_fault_message(
         f"{file_name} states no JSON at {place}: {error.msg}. "
         f"The character there is {_build_character(error)}."
     )
+
+
+def _reject_deep_nesting(file_name: str, error: RecursionError) -> NoReturn:
+    raise UserInputError(
+        f"{file_name} states JSON that nests deeper than this reader reads"
+    ) from error
+
+
+def _build_value_fault_message(repaired: RepairedText, file_name: str, error: ValueError) -> str:
+    """What the user reads where the document states a value the standard library refuses.
+
+    A number of thousands of digits is the one such value a model tool writes, and the
+    standard library names no place for it, so this reader finds the number itself.
+    """
+    place = _find_long_number(repaired)
+    if place is None:
+        return f"{file_name} states no JSON that this reader can read: {error}"
+    return f"{file_name} states no JSON at {place}: {error}"
+
+
+def _find_long_number(repaired: RepairedText) -> str | None:
+    """The place of the first number of more digits than the reader reads, or None."""
+    limit = sys.get_int_max_str_digits()
+    for match in _DIGITS.finditer(repaired.data):
+        if match.end() - match.start() > limit:
+            return repaired.origin.build_place(match.start()).stated
+    return None
 
 
 def _build_control_fault(repaired: RepairedText, at: int) -> ParseFault:

@@ -74,6 +74,16 @@ def assert_network_has_no_bus(path: str, name: str) -> None:
     WrittenComponent(path, BUS, name).assert_absent()
 
 
+@then(parsers.parse('the PyPSA network "{path}" has a bus whose name holds the byte 0x{code}'))
+def assert_bus_name_holds_byte(path: str, code: str) -> None:
+    """A bus whose name a scenario cannot write itself, such as one holding a raw tab."""
+    character = chr(int(code, 16))
+    names = list(read_network(path).buses.index)
+    assert any(character in name for name in names), (
+        f"expected a bus of {path} to hold U+{int(code, 16):04X}, got {names!r}"
+    )
+
+
 @then(parsers.parse('the PyPSA network "{path}" bus "{name}" attribute "{attr}" is {value:g}'))
 def assert_bus_attribute(path: str, name: str, attr: str, value: float) -> None:
     WrittenComponent(path, BUS, name).assert_close(attr, value)

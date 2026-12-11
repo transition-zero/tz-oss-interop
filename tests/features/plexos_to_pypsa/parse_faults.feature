@@ -47,14 +47,17 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
 
   Scenario: validate alone reports every fault, so a user who cannot share the model can act
     A user asked to send the model sends the report instead, and validate writes it
-    without translating anything.
+    without translating anything. The model holds two faults, so the report proves that it
+    names each one and not the first alone.
     Given a Plexos model
     And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
     And the model is saved as "inputs/model.xml"
     And the file "inputs/model.xml" holds a control character inside "Grid"
+    And the file "inputs/model.xml" holds a byte of cp1252 inside "Turbine"
     When I run validate against "inputs/model.xml" pipeline "plexos-to-pypsa"
-    Then the file "validation-report.md" contains "| WARNING | record | inputs/model.xml | line "
+    Then the file "validation-report.md" contains "| WARNING | record | inputs/model.xml | line " 2 times
     And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid"
+    And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence"
 
   Scenario: a byte of cp1252 under a UTF-8 declaration reads as the character its author typed
     Given a Plexos model
@@ -149,26 +152,32 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
 
   Scenario: a field of a data file holding a quote the rules forbid costs that field alone
     Polars refuses a whole file over one such field, and it refuses it from inside a later
-    step, so the row of the other generator would be lost with it.
+    step, so the rows of the other generators would be lost with it. The quote sits in the
+    middle row, so the row before it and the row after it both prove that they survive.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "GridNode" in region "Grid"
     And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
     And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
     And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
       | NAME  | YEAR | MONTH | DAY | VALUE |
       | Wind1 | 2026 | 1     | 1   | 80    |
       | Wind2 | 2026 | 1     | 1   | 90    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
     And generator "Wind1" has property "Max Capacity" from data file "Capacities"
     And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
     And the model contains model "Plan"
     And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
     And the model is saved as "inputs/model.xml"
-    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a bare quote inside "Wind1"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a bare quote inside "Wind2"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" generator "Wind2" attribute "p_nom" is 90
-    And the file "validation-report.md" contains "a quote opens a field that no quote of the file closes"
-    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 2 |"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" contains "a field holds a quote where the rules of the format allow none"
+    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 3 |"
+    And the log contains "Gen_MaxCapacity.csv has no row for 1 object(s) that read it"
 
   Scenario: a data file that states no row leaves out that one profile
     A download that gave nothing leaves the file empty, and Polars refuses a file of no row

@@ -90,6 +90,16 @@ def assert_file_contains(path: str, expected: str) -> None:
     assert expected in actual, f"expected {path} to contain {expected!r}, got {actual!r}"
 
 
+@then(parsers.parse('the file "{path}" contains "{expected}" {count:d} times'))
+def assert_file_contains_count(path: str, expected: str, count: int) -> None:
+    """How many times the text sits in the file, which one fault for each fault needs."""
+    actual = Path(path).read_text(encoding="utf-8")
+    found = actual.count(expected)
+    assert found == count, (
+        f"expected {path} to contain {expected!r} {count} time(s), got {found}: {actual!r}"
+    )
+
+
 @then(parsers.parse('the file "{report}" names the place of the byte 0x{code} in "{path}"'))
 def assert_report_names_place_of_byte(report: str, code: str, path: str) -> None:
     """The report states the line and the column that the file itself holds the byte at."""
