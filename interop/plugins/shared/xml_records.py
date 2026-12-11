@@ -42,8 +42,8 @@ from interop.plugins.shared.text_repair import RepairedText, repair_text_bytes
 _BARE_AMPERSAND = re.compile(rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_][A-Za-z0-9_.:-]*);)")
 
 # An & that starts no character reference and none of the five entity references that the
-# rules of XML predefine, such as the & of "&nbsp;". A parser loses the whole record over
-# one, and only a DOCTYPE can declare it.
+# rules of XML predefine, such as the & of "&nbsp;", which costs a parser the whole record
+# unless a DOCTYPE declares it.
 _UNDECLARED_ENTITY = re.compile(rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|lt|gt|amp|apos|quot);)")
 _ESCAPED_AMPERSAND = b"&amp;"
 
@@ -81,9 +81,9 @@ _NAMESPACE_PREFIXES = ("}", ":")
 # "</a<a>" still names the record that it meant to close.
 _NAME_ENDS = b" \t\r\n/><"
 
-# A comment and a CDATA section hold content, so an & in either is no fault and a tag in
-# either opens nothing.
-_LITERAL_MARKUP = ((b"<!--", b"-->"), (b"<![CDATA[", b"]]>"))
+# A comment, a CDATA section and a processing instruction hold content, so an & in one is
+# no fault and a tag in one opens nothing.
+_LITERAL_MARKUP = ((b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>"))
 
 # The bytes that quote an attribute value, which can hold a > and even a whole tag.
 _QUOTE_BYTES = b"\"'"
@@ -218,6 +218,42 @@ class _RecordEnd(NamedTuple):
     is_closed: bool
 
 
+class _RecordWalk:
+    """Reads the tags after one record's start tag, and says where that record ends.
+
+    A flat document writes its records as siblings and the fields of a record one level
+    inside it, so two tags prove that a record never closed: a start tag of the record's
+    own name, and a tag one level deeper than a field. The tag that follows is the next
+    record, so one record that never closes costs one record.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._depth = 0
+        self._field_at: int | None = None
+
+    def find_end(self, tag: _Tag) -> _RecordEnd | None:
+        """Where the record ends, or None where this tag does not end it."""
+        if tag.kind is _TagKind.START:
+            return self._find_unclosed_end(tag)
+        if tag.kind is _TagKind.END:
+            self._depth -= 1
+            if self._depth <= 0:
+                return _RecordEnd(at=tag.end, is_closed=True)
+        return None
+
+    def _find_unclosed_end(self, tag: _Tag) -> _RecordEnd | None:
+        """Where the record that never closed ends, or None where this tag proves nothing."""
+        self._depth += 1
+        if self._depth > _RECORD_LEVEL and tag.name == self._name:
+            return _RecordEnd(at=tag.at, is_closed=False)
+        if self._depth > _FIELD_LEVEL and self._field_at is not None:
+            return _RecordEnd(at=self._field_at, is_closed=False)
+        if self._depth == _FIELD_LEVEL:
+            self._field_at = tag.at
+        return None
+
+
 class _Recovery(NamedTuple):
     """Where the reader starts again after a fault, and what it leaves out to get there.
 
@@ -238,7 +274,9 @@ class _Recovery(NamedTuple):
 def find_root_name(data: bytes) -> str | None:
     """The name of the root element, or None where the document states no root.
 
-    A new parser needs it, so that the records after a fault sit under a root again.
+    A new parser needs it, so that the records after a fault sit under a root again. The
+    name keeps the namespace prefix that the document writes, because the document's own
+    end tag closes that name and not the local part of it.
     """
     for tag in _list_tags(data, 0):
         if tag.kind in (_TagKind.START, _TagKind.EMPTY):
@@ -316,8 +354,8 @@ def _find_quote_end(data: bytes, at: int) -> int:
 def _build_tag(data: bytes, at: int, end: int) -> _Tag:
     """What the markup at ``at`` is, and the element that it names.
 
-    A < that sits in the text of a field names no element. A walker that counted it as a
-    start tag would read the record holding it as a record that never closed, so markup
+    A < that sits in the text of a field names no element, and a walker that counted it as
+    a start tag would read the record holding it as a record that never closed, so markup
     that names nothing opens and closes nothing here.
     """
     if data[at + 1 : at + 2] in (b"?", b"!"):
@@ -336,10 +374,17 @@ def _build_tag_kind(data: bytes, end: int, *, is_end: bool) -> _TagKind:
 
 
 def _build_tag_name(data: bytes, at: int) -> str:
+    """The name the tag at ``at`` states, or "" where those bytes stand for no name.
+
+    The name keeps the namespace prefix that the document writes, because a new parser
+    must close the element that the document's own end tag closes. A token such as
+    ``bad=Secret`` names no element, and a finding that carried it would quote the input.
+    """
     end = at
     while end < len(data) and data[end : end + 1] not in _NAME_ENDS:
         end += 1
-    return _build_local_name(data[at:end].decode("utf-8", errors="replace"))
+    name = data[at:end]
+    return name.decode() if _ELEMENT_NAME.fullmatch(name) else ""
 
 
 def _build_local_name(tag: str) -> str:
@@ -390,6 +435,7 @@ class _RecordReader:
         cursor: int | None = 0
         while cursor is not None and cursor < len(self._data):
             self._resumed_at = cursor
+            self._safe_at = max(self._safe_at, cursor)
             cursor = yield from self._read_from(cursor, is_first=cursor == 0)
 
     def _read_from(self, cursor: int, *, is_first: bool) -> Generator[XmlRecord, None, int | None]:
@@ -402,19 +448,19 @@ class _RecordReader:
                 parser.Parse(self._data[at:end], end == len(self._data))
             except expat.ExpatError as fault:
                 yield from self._read_new_records()
-                return self._build_next_start(parser, cursor, fault)
+                return self._record_fault(parser, cursor, fault).next_at
             yield from self._read_new_records()
             at = end
         return None
 
-    def _build_next_start(
+    def _record_fault(
         self, parser: expat.XMLParserType, cursor: int, fault: expat.ExpatError
-    ) -> int | None:
-        """Record the fault, and give where the next parser starts, or None where none does."""
+    ) -> _Recovery:
+        """Record the fault the parser stopped at, and give the recovery it states."""
         self._fault_at = self._build_fault_offset(parser, cursor)
         recovery = self._build_recovery()
         self._faults.record(self._build_fault(fault, recovery))
-        return recovery.next_at
+        return recovery
 
     def _build_fault_offset(self, parser: expat.XMLParserType, cursor: int) -> int:
         """Where in the whole document the parser stopped.
@@ -442,14 +488,18 @@ class _RecordReader:
             return self._build_nothing_left()
         broken = self._find_broken_record()
         if broken is None:
-            return _Recovery(
-                next_at=self._find_record_start(max(self._root_end, self._fault_at)),
-                lost_from=self._fault_at,
-                unit=_UNKNOWN_RECORD,
-                is_unclosed=False,
-                is_record_lost=False,
-            )
+            return self._build_prologue_recovery()
         return self._build_record_recovery(broken)
+
+    def _build_prologue_recovery(self) -> _Recovery:
+        """The recovery for a fault that sits between two records, which costs no record."""
+        return _Recovery(
+            next_at=self._find_record_start(max(self._root_end, self._fault_at)),
+            lost_from=self._fault_at,
+            unit=_UNKNOWN_RECORD,
+            is_unclosed=False,
+            is_record_lost=False,
+        )
 
     def _build_nothing_left(self) -> _Recovery:
         """The recovery for a fault after the root element closed, which costs no record."""
@@ -489,38 +539,36 @@ class _RecordReader:
         return self._find_tag_holding_fault()
 
     def _find_tag_holding_fault(self) -> _Tag | None:
-        """The start tag the fault sits inside, where that tag starts after the root tag."""
+        """The start tag the fault sits inside, where that tag starts after the root tag.
+
+        A fault at the first byte of a whole tag belongs to the bytes before that tag, and
+        the tag itself still reads, so only a tag that the bytes cut short counts there.
+        """
         for tag in _list_tags(self._data, self._safe_at):
             if tag.at > self._fault_at:
                 return None
-            if tag.end <= self._fault_at or tag.at < self._root_end:
+            if tag.kind is not _TagKind.START or tag.at < self._root_end:
                 continue
-            if tag.kind is _TagKind.START:
+            if self._is_holding_fault(tag):
                 return tag
         return None
 
-    def _find_record_end(self, record_at: int, name: str) -> _RecordEnd | None:
-        """Where the record that starts at ``record_at`` ends, or None where it never does.
+    def _is_holding_fault(self, tag: _Tag) -> bool:
+        if tag.at < self._fault_at < tag.end:
+            return True
+        return tag.at == self._fault_at and not self._is_whole(tag)
 
-        Two things prove that a record never closed, because a flat document writes its
-        records as siblings and the fields of a record one level inside it: a start tag of
-        the record's own name, and a tag one level deeper than a field. The tag that follows
-        is the next record, so one record that never closes costs one record.
-        """
-        depth = 0
-        field_at: int | None = None
+    def _is_whole(self, tag: _Tag) -> bool:
+        """Whether the bytes of the tag state its own end, which a cut-short tag does not."""
+        return self._data[tag.end - 1 : tag.end] == b">"
+
+    def _find_record_end(self, record_at: int, name: str) -> _RecordEnd | None:
+        """Where the record that starts at ``record_at`` ends, or None where it never does."""
+        walk = _RecordWalk(name)
         for tag in _list_tags(self._data, record_at):
-            if tag.kind is _TagKind.START:
-                depth += 1
-                if depth > _RECORD_LEVEL and tag.name == name:
-                    return _RecordEnd(at=tag.at, is_closed=False)
-                if depth > _FIELD_LEVEL and field_at is not None:
-                    return _RecordEnd(at=field_at, is_closed=False)
-                field_at = tag.at if depth == _FIELD_LEVEL else field_at
-            elif tag.kind is _TagKind.END:
-                depth -= 1
-                if depth <= 0:
-                    return _RecordEnd(at=tag.end, is_closed=True)
+            end = walk.find_end(tag)
+            if end is not None:
+                return end
         return None
 
     def _find_record_start(self, at: int) -> int | None:
@@ -559,15 +607,35 @@ class _RecordReader:
         """What the reader left out, in the record's own terms."""
         if self._is_root_closed:
             return "the root element closed before this, and the bytes after it are left out"
-        if recovery.next_at is None and recovery.is_record_lost:
-            unit = recovery.unit
-            return f"the document stops here, and this {unit} with everything after it is left out"
         if recovery.next_at is None:
+            return self._build_stopped_outcome(recovery)
+        return self._build_lost_outcome(recovery)
+
+    def _build_stopped_outcome(self, recovery: _Recovery) -> str:
+        """What the reader left out where the document states nothing to start again on."""
+        if not recovery.is_record_lost:
             return "the document stops here, and everything after this is left out"
-        lost = recovery.next_at - recovery.lost_from
+        unit = recovery.unit
+        return f"the document stops here, and this {unit} with everything after it is left out"
+
+    def _build_lost_outcome(self, recovery: _Recovery) -> str:
+        """What the reader left out where it starts again later in the document."""
+        lost = self._build_lost_bytes(recovery)
         if recovery.is_record_lost:
             return f"one {recovery.unit} is left out, which is {lost} byte(s)"
         return f"the bytes up to the next record are left out, which is {lost} byte(s)"
+
+    def _build_lost_bytes(self, recovery: _Recovery) -> int:
+        """How many bytes of the file the reader left out, which is not how many it read.
+
+        A repair of the bytes wrote more bytes than it read, so a count of the repaired
+        bytes would state more than the file itself holds.
+        """
+        if recovery.next_at is None:
+            return 0
+        return self._origin.build_origin(recovery.next_at) - self._origin.build_origin(
+            recovery.lost_from
+        )
 
     def _build_character(self, at: int) -> str:
         """The character the parser refused, or its absence where the document ran out."""
@@ -636,7 +704,8 @@ class _RecordReader:
     def _start(self, name: str, attributes: dict[str, str]) -> None:
         self._depth += 1
         if self._depth == _RECORD_DEPTH:
-            self._open_record = _build_local_name(name)
+            # The name keeps its namespace prefix, so it matches the tag that the walk reads.
+            self._open_record = name
             self._record_at = self._find_open_record_offset()
             self._fields = {}
             self._safe_at = self._record_at if self._record_at is not None else self._safe_at

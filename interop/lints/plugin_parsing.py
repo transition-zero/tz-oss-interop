@@ -41,6 +41,8 @@ _BINARY_READER = "read_binary_container from interop.plugins.shared.binary_input
 FORBIDDEN_CALLS: dict[str, str] = {
     "json.load": _JSON_READER,
     "json.loads": _JSON_READER,
+    "json.JSONDecoder": _JSON_READER,
+    "json.decoder.JSONDecoder": _JSON_READER,
     "polars.read_csv": _CSV_READER,
     "polars.read_csv_batched": _CSV_READER,
     "polars.scan_csv": _CSV_READER,
@@ -58,6 +60,7 @@ FORBIDDEN_CALLS: dict[str, str] = {
 # A method of an object, whose receiver the check cannot name.
 FORBIDDEN_METHODS: dict[str, str] = {
     "model_validate_json": _JSON_READER,
+    "validate_json": _JSON_READER,
 }
 
 # A module that parses XML its own way, whatever name the import gives it.
@@ -107,9 +110,11 @@ def _build_import_origins(tree: ast.Module) -> dict[str, set[str]]:
     """What each name of a module stands for, so an alias names the same call.
 
     ``import polars as pl`` makes ``pl`` stand for ``polars`` and ``from json import loads``
-    makes ``loads`` stand for ``json.loads``. A name takes every origin that the module
-    gives it anywhere, because one function can import a name that another one already
-    holds, and a check that kept the last of them would read past the first.
+    makes ``loads`` stand for ``json.loads``. An assignment binds a name too, so
+    ``parse = json.loads`` makes ``parse`` stand for the same call. A name takes every
+    origin that the module gives it anywhere, because one function can import a name
+    that another one already holds, and a check that kept the last of them would read
+    past the first.
     """
     origins: dict[str, set[str]] = {}
     for node in ast.walk(tree):
@@ -129,7 +134,7 @@ def _list_bindings(node: ast.AST) -> list[tuple[str, str]]:
 
 
 def _add_assigned_names(tree: ast.Module, origins: dict[str, set[str]]) -> None:
-    """Follow a plain assignment of one name to another, such as ``parse = loads``.
+    """Follow an assignment that names an import, such as ``parse = json.loads``.
 
     The pass runs until it adds nothing, so a chain of two assignments resolves too.
     """
@@ -141,15 +146,22 @@ def _add_one_round_of_names(tree: ast.Module, origins: dict[str, set[str]]) -> b
     """Add the origins of each assigned name, and say whether that added anything."""
     added = False
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Name):
+        if not isinstance(node, ast.Assign):
             continue
-        found = origins.get(node.value.id, set())
+        found = _list_assigned_origins(node.value, origins)
         for target in node.targets:
             if isinstance(target, ast.Name):
                 known = origins.setdefault(target.id, set())
                 added = added or not found <= known
                 known.update(found)
     return added
+
+
+def _list_assigned_origins(value: ast.expr, origins: dict[str, set[str]]) -> set[str]:
+    """What the right side of an assignment stands for, where it names an import."""
+    if isinstance(value, ast.Name | ast.Attribute):
+        return set(_list_origins(ast.unparse(value), origins))
+    return set()
 
 
 def _list_reasons(node: _Checked, origins: dict[str, set[str]]) -> list[str]:
@@ -208,9 +220,33 @@ def _list_import_reasons(node: ast.Import | ast.ImportFrom) -> list[str]:
     """
     forbidden = [module for module in _list_imported_modules(node) if module in FORBIDDEN_MODULES]
     if not forbidden:
-        return []
+        return _list_star_reasons(node)
     module = max(forbidden, key=len)
     return [f"a source must not import {module}; read the file with {FORBIDDEN_MODULES[module]}"]
+
+
+def _list_star_reasons(node: ast.Import | ast.ImportFrom) -> list[str]:
+    """One message for a star import of a module that holds a parser call.
+
+    Such an import binds names that no import statement lists, so a ``loads`` after it
+    stands for nothing the check can name.
+    """
+    if not isinstance(node, ast.ImportFrom) or not node.module:
+        return []
+    if all(alias.name != "*" for alias in node.names):
+        return []
+    reader = _find_call_reader(node.module)
+    if reader is None:
+        return []
+    return [f"a source must not import * from {node.module}; read the file with {reader}"]
+
+
+def _find_call_reader(module: str) -> str | None:
+    """The reader that stands for the parser calls of one module, or None where it has none."""
+    for called, reader in FORBIDDEN_CALLS.items():
+        if called.startswith(f"{module}."):
+            return reader
+    return None
 
 
 def _list_imported_modules(node: ast.Import | ast.ImportFrom) -> list[str]:

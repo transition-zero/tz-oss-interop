@@ -34,9 +34,6 @@ FAULTS_NAMED = 3
 # would otherwise state every fault of it on line 1.
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 
-# A byte of UTF-8 that continues the character before it, and so is no character of its own.
-_CONTINUATION_BYTES = bytes(range(0x80, 0xC0))
-
 
 class FaultKind(StrEnum):
     """What a reader did about one fault, which is what a user needs to know first."""
@@ -248,7 +245,8 @@ class LineIndex:
         """The characters between two offsets, counted on from the last count of this line.
 
         A file of a thousand faults on one long line would otherwise count the line again
-        for each one of them.
+        for each one of them. Each offset a reader states is the start of a character, so
+        no count starts in the middle of a sequence.
         """
         if self._counted_start != start or self._counted_at > at:
             self._counted_start, self._counted_at, self._counted = start, start, 0
@@ -258,5 +256,9 @@ class LineIndex:
 
 
 def _count_characters(data: bytes) -> int:
-    """How many characters the bytes state, counting one UTF-8 sequence as one character."""
-    return len(data.translate(None, delete=_CONTINUATION_BYTES))
+    """How many characters the bytes state, counting one UTF-8 sequence as one character.
+
+    A byte that starts no sequence counts as one character too, because a reader repairs
+    such a byte into the character that cp1252 states for it.
+    """
+    return len(data.decode("utf-8", errors="replace"))

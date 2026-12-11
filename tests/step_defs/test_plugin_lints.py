@@ -137,6 +137,30 @@ def given_source_calling_polars_by_alias(name: str) -> None:
     )
 
 
+@given(parsers.parse('a project-local source "{name}" that keeps a parser in a name of its own'))
+def given_source_keeping_a_parser(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="parse").replace(
+            "import polars as pl", "import json\n\nparse = json.loads"
+        ),
+    )
+
+
+@given(
+    parsers.parse('a project-local source "{name}" that imports everything from a parser module')
+)
+def given_source_importing_everything(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="loads").replace(
+            "import polars as pl", "from json import *"
+        ),
+    )
+
+
 @given(parsers.parse('a project-local source "{name}" that reads through the tolerant reader'))
 def given_source_reading_tolerantly(name: str) -> None:
     write_project_plugin(

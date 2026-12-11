@@ -36,11 +36,14 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     And the file "inputs/system.json" holds a raw tab inside "node"
     When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 bus
+    And the PyPSA network "outputs/network.nc" has a bus whose name holds the byte 0x09
     And the PyPSA network "outputs/network.nc" has no bus "node_a"
     And the file "validation-report.md" contains "a control character sits inside a string, which the rules of JSON forbid, so it is read as the character itself"
     And the file "validation-report.md" names the place of the byte 0x09 in "inputs/system.json"
 
-  Scenario: a document that stops part way names the place that it stops at
+  Scenario: a document that stops part way names where the value it cannot read starts
+    The standard library names the quote that opens the string, which is the last place in
+    the document that still read, and not the end of the file.
     Given a Sienna system
     And the system contains a bus "node_a"
     And the system is saved as "inputs/system.json"

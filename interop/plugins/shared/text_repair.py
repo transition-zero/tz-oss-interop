@@ -20,8 +20,9 @@ of the repaired bytes still names the place that the file itself states.
 from __future__ import annotations
 
 import codecs
-from collections.abc import Iterator
+import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from interop.plugins.shared.parse_faults import (
     FaultKind,
@@ -81,14 +82,59 @@ def repair_text_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedTe
     ``unit`` is the format's own word for the record a fault sits in, which the finding
     names, such as ``t_object`` for a PLEXOS XML.
     """
-    text = _build_utf8_bytes(data, faults, unit)
+    narrow = _build_utf8_bytes(data)
+    text = narrow.data
     index = LineIndex(text)
+    _record_replaced_units(narrow, index, faults, unit)
     repair = _EncodingRepair(_repair_control_bytes(text, index, faults, unit), index, faults, unit)
     repaired = repair.build_bytes()
     return RepairedText(repaired, TextOrigin(text, repair.shifts))
 
 
-def _build_utf8_bytes(data: bytes, faults: ParseFaults, unit: str) -> bytes:
+class _NarrowText(NamedTuple):
+    """The file as UTF-8, and the wide encoding whose unit the reader could not read.
+
+    ``replaced_encoding`` is None where every unit of the file read, which is every file
+    that states one byte for each character.
+    """
+
+    data: bytes
+    replaced_encoding: str | None
+
+
+def _record_replaced_units(
+    narrow: _NarrowText, index: LineIndex, faults: ParseFaults, unit: str
+) -> None:
+    """One fault for each place where a unit of a wide encoding did not read."""
+    encoding = narrow.replaced_encoding
+    if encoding is None:
+        return
+    for at in _list_replacements(narrow.data):
+        faults.record(_build_replaced_fault(encoding, index.build_place(at), unit))
+
+
+def _list_replacements(data: bytes) -> list[int]:
+    """Every offset of the replacement character, in the order the data states them."""
+    offsets: list[int] = []
+    at = data.find(_REPLACEMENT_CHARACTER)
+    while at != -1:
+        offsets.append(at)
+        at = data.find(_REPLACEMENT_CHARACTER, at + 1)
+    return offsets
+
+
+def _build_replaced_fault(encoding: str, place: Place, unit: str) -> ParseFault:
+    return ParseFault(
+        place=place.stated,
+        character="U+FFFD",
+        reason=f"the file states {encoding}, and the unit here is one that {encoding} forbids",
+        outcome="the replacement character U+FFFD stands in its place",
+        kind=FaultKind.REPAIRED,
+        unit=unit,
+    )
+
+
+def _build_utf8_bytes(data: bytes) -> _NarrowText:
     """The file as UTF-8, where a mark or a first element says that it states another encoding.
 
     A UTF-16 file is valid XML and valid JSON, so this is no fault and nothing records it.
@@ -96,15 +142,15 @@ def _build_utf8_bytes(data: bytes, faults: ParseFaults, unit: str) -> bytes:
     where one byte is one unit of the encoding.
     """
     if data.startswith(codecs.BOM_UTF8):
-        return data[len(codecs.BOM_UTF8) :]
+        return _NarrowText(data[len(codecs.BOM_UTF8) :], None)
     encoding = _find_wide_encoding(data)
     if encoding is None:
-        return data
-    return _build_narrow_bytes(data, encoding, faults, unit)
+        return _NarrowText(data, None)
+    return _build_narrow_bytes(data, encoding)
 
 
-def _build_narrow_bytes(data: bytes, encoding: str, faults: ParseFaults, unit: str) -> bytes:
-    """A wide file as UTF-8, with the mark it opens with dropped and each bad unit named.
+def _build_narrow_bytes(data: bytes, encoding: str) -> _NarrowText:
+    """A wide file as UTF-8, with the mark that it opens with dropped.
 
     A file of a wide encoding that holds a unit the encoding does not allow, such as one
     half of a surrogate pair, reads with the replacement character in that one place. The
@@ -112,27 +158,15 @@ def _build_narrow_bytes(data: bytes, encoding: str, faults: ParseFaults, unit: s
     fault and the markup between them as text.
     """
     try:
-        return _build_encoded(data.decode(encoding))
+        return _NarrowText(_build_encoded(data.decode(encoding)), None)
     except (UnicodeDecodeError, LookupError):
         pass
-    faults.record(_build_encoding_fault(encoding, unit))
-    return _build_encoded(data.decode(encoding, errors="replace"))
+    return _NarrowText(_build_encoded(data.decode(encoding, errors="replace")), encoding)
 
 
 def _build_encoded(text: str) -> bytes:
     """The text as UTF-8, with the mark that states a wide encoding dropped."""
     return text.removeprefix("\ufeff").encode("utf-8", errors="replace")
-
-
-def _build_encoding_fault(encoding: str, unit: str) -> ParseFault:
-    return ParseFault(
-        place="line 1, column 0",
-        character=encoding,
-        reason=f"the file states {encoding} and holds a unit that {encoding} does not allow",
-        outcome="the replacement character U+FFFD stands in each place the file states wrong",
-        kind=FaultKind.REPAIRED,
-        unit=unit,
-    )
 
 
 def _find_wide_encoding(data: bytes) -> str | None:
@@ -166,16 +200,8 @@ def _repair_control_bytes(data: bytes, index: LineIndex, faults: ParseFaults, un
 
 def list_byte_offsets(data: bytes, wanted: bytes) -> list[int]:
     """Every offset of the bytes in ``wanted``, in the order the data states them."""
-    return sorted(_find_byte_offsets(data, wanted))
-
-
-def _find_byte_offsets(data: bytes, wanted: bytes) -> Iterator[int]:
-    """Every offset of one of the wanted bytes, searching one value at a time."""
-    for byte in wanted:
-        at = data.find(bytes([byte]))
-        while at != -1:
-            yield at
-            at = data.find(bytes([byte]), at + 1)
+    pattern = re.compile(b"[" + re.escape(wanted) + b"]")
+    return [match.start() for match in pattern.finditer(data)]
 
 
 def _build_control_fault(byte: int, place: Place, unit: str) -> ParseFault:
