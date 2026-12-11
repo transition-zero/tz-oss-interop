@@ -126,6 +126,41 @@ type, or the run stops and names the word.
 
 ---
 
+## The `network` section of the mappings file
+
+The same file holds a `network` section, which states the conventions of your model that
+the translator cannot read. Every field has a default, so a file with no `network` section
+is correct for a model that follows the PLEXOS convention. The section describes the PLEXOS
+model alone, so every PLEXOS route reads it.
+
+```yaml
+network:
+  impedance_unit: per_unit   # per_unit or ohm
+  impedance_base_mva: 100
+```
+
+| Field | Default | What it states |
+| --- | --- | --- |
+| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line` and on a `Transformer`. This route reads no `Susceptance`, so the setting does not reach `b` here. The direct PLEXOS to PyPSA route converts a `Susceptance` against the same base. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
+| `impedance_base_mva` | `100` | The MVA base of a per unit value, which PLEXOS holds as the `MVA Base` attribute of the `Transmission` class. |
+
+The translator reads the `MVA Base` attribute nowhere. A model holds one `Transmission`
+object for each study, and only the chosen `Model` says which one applies, so reading one
+of them would be a guess.
+
+A per unit value rebases to the Sienna 100 MVA system base, which is the value times 100
+divided by `impedance_base_mva`. An ohm value divides by the base impedance of the
+`Node From` voltage, which is that voltage squared divided by 100. A voltage that squares
+to zero, or past the largest number a computer holds, states no base impedance, so the
+impedance takes 0.0, `decisions.md` names the line, and the console counts it.
+
+A dated rating that states no number at some snapshot holds no peak, so the line keeps the
+rating that it states for the whole horizon and carries no share series. The audit trail
+names each count of circuits that the model states nowhere with no value, because the
+translator default of one circuit stands in for it.
+
+---
+
 ## `Node` → `ACBus`
 
 | Sienna field | Unit | From | Mapping |
@@ -238,12 +273,23 @@ The properties of the line control which component it becomes:
 | Your line | Becomes |
 | --- | --- |
 | It has flow limits and no impedance | `TwoTerminalGenericHVDCLine` |
-| It has a `Resistance` value or a `Reactance` value | `Line` |
+| It states zero for every impedance it names | `TwoTerminalGenericHVDCLine` |
+| It states a `Resistance` and a `Reactance` of zero, or no `Reactance` at all | `TwoTerminalGenericHVDCLine` |
+| It has a `Reactance` value that is not zero | `Line` |
 | It has impedance, and its two Nodes state different voltages | A `TwoWindingTransformer` and a `TransformerCircuit` |
 | It has an HVDC mark | `TwoTerminalGenericHVDCLine` |
 
 A line must have a `Node From` membership and a `Node To` membership. A line without both
 connects nothing, so the translator leaves it out and records it.
+
+A `Min Flow` of several bands keeps the band that governs, as a banded rating does, because
+a staged series names no band.
+
+A power flow builds the admittance of a line from one over its reactance, so a line of no
+reactance is a short that no power flow can solve. A line that states a `Resistance` and a
+`Reactance` of zero, or no `Reactance` at all, moves power on its rating alone. The
+`Resistance` it states reaches no field, and `decisions.md` names it. A `Reactance` in a
+data file that did not stage is unknown, so such a line stays a `Line`.
 
 ### Lines with impedance → `Line`
 
@@ -251,13 +297,63 @@ connects nothing, so the translator leaves it out and records it.
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `r` | pu | `Resistance` ÷ the base impedance of the bus voltage | `derived` |
-| `x` | pu | `Reactance` ÷ the base impedance of the bus voltage | `derived` |
+| `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
-| `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
+| `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | `True` | `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
+
+The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
+because a Sienna `Line` holds neither.
+
+`Enforce Limits` states when the flow limit of the line applies. 0 is Never and 2 is
+Always. SiennaSchemas states a `rating` and no flag that turns it off, so a line whose
+limit the model never enforces keeps its rating and states `s_max_pu` of 1e6 on its
+`extensions.json` record. PyPSA reads `s_max_pu` as a multiple of the rating, so no flow of
+a real network reaches the limit. A line whose rating is 0.0 keeps a limit of 0.0, because
+the multiple of a rating of 0.0 is still 0.0, and `decisions.md` names each such line.
+
+A model dates a `Max Rating` or a `Max Flow`, so one line carries a different limit in each
+period of the horizon. A Sienna `Line` states one rating and names no series against it, so
+the rating holds the peak of the horizon and the share of it that the line carries at each
+snapshot rides `lines.parquet` beside the sidecar, in the `s_max_pu` column. The `line`
+record names the file in `rating_series`. A line whose limit the model never enforces names
+no series, because a series would put the limit back. Each line reads the peak of the one
+property that limits it, so a line that states no `Max Rating` reads its own dated
+`Max Flow`. A transformer takes no series, so a `Transformer` whose rating the model dates
+keeps the peak for the whole horizon.
+
+A `Line` that steps voltage or that states no impedance becomes a `TransformerCircuit` or a
+`TwoTerminalGenericHVDCLine`, and neither record holds `s_max_pu`. Such a branch keeps its
+rating as its limit, and `decisions.md` names each one with its `Enforce Limits`.
+
+A rating that the model dates takes the peak of the window even where that peak is 0.0, so a
+data file of zeros holds the line at no rating rather than at the value the XML states. A
+rating below 0.0 is no rating a line can hold, so the peak takes 0.0 and the share of it
+takes 0.0 at that snapshot, and `decisions.md` names the line.
+
+`Enforce Limits` that the model dates keeps the value the window opens on, because
+SiennaSchemas holds no series against a rating, and `decisions.md` names the line. A branch
+that is no Sienna `Line` carries no rating series either, so a dated rating on one keeps the
+peak for the whole window and `decisions.md` names it.
+
+`Units Out` takes a line out of service. The two counts meet on the snapshot, so a line is
+unavailable where every snapshot of the window takes its last circuit out. A line that leaves
+service for part of the window stays available, because a Sienna branch holds no availability
+series, and `decisions.md` names the property that changed.
+
+A line that loses some of its circuits and keeps one in service keeps the rating of all of
+them, because a Sienna branch states one rating that no availability series derates. This
+holds whether the model dates `Units Out` or states it for the whole run, and
+`decisions.md` names the count that is out.
+
+A flow limit that the model states below zero for the whole window is no limit a line can
+hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it.
+
+An impedance that the model dates keeps the value of the window that sits furthest from
+zero, because no Sienna field holds an impedance series, and `decisions.md` names the line.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 
@@ -278,13 +374,13 @@ tolerance.
 | `name` | | `Line.name`, on the `TwoWindingTransformer` | `direct` |
 | `circuit` | | The id of the `TransformerCircuit` | `derived` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `r` | pu | `Resistance` × 100 ÷ the `Node From` voltage squared | `derived` |
-| `x` | pu | `Reactance` × 100 ÷ the `Node From` voltage squared | `derived` |
+| `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | `True` | `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
@@ -308,8 +404,8 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `operational_flow_limit.from_to_max` | MW | `Max Flow` | `derived` |
-| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `0.0` | `derived` |
+| `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
+| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way, else `0.0` | `derived` |
 | `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
@@ -319,7 +415,51 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `Wheeling Charge` | | The HVDC type prices no flow. | `dropped` |
 
 A line that flows in two directions has a negative `Min Flow`, so its lower limit is
-negative. A line that flows one way has a lower limit of zero.
+negative. A line that flows one way has a lower limit of zero. Where the window dates the
+`Min Flow`, the deepest reverse flow of the window applies, and `decisions.md` records that
+the shape of the reverse limit did not travel.
+
+`Max Flow` is the limit of a line that moves power between its limits, so it answers first.
+A line that names no `Max Flow` is bounded by the `Max Rating` it does name. A stated zero is
+a limit the model states, and never a limit it left out, so a line of `Max Flow` 0 moves no
+power whatever its `Max Rating` says. A line that names neither moves no power either. Where
+the window dates the limit, the peak of the window applies, and `decisions.md` records that
+the shape of the limit did not travel.
+
+Two bounds hold either way. A `Max Rating` is a thermal limit, and a line that states zero
+impedance was an electrical line whose rating holds in both directions. A line that either
+one bounds keeps that symmetry where it names no `Min Flow`. Every other transport line moves
+power one way unless a negative `Min Flow` opens the other. The `plexos-to-pypsa` leg reads
+the same rule into `p_min_pu`.
+
+### A line that states zero impedance
+
+A busbar tie states a `Resistance` of 0 and a `Reactance` of 0. A Sienna `Line` of zero
+reactance is a short, and a power flow over it has no solution, so such a line becomes a
+`TwoTerminalGenericHVDCLine` and moves power on its rating alone. `decisions.md` records
+each stated zero as `NOT_MAPPED` against the HVDC line, and one warning counts the lines
+that moved.
+
+A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
+says, because a power flow builds the admittance of a line from one over the reactance. So
+a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A model that states a
+negative reactance for a line that compensates its own impedance keeps a `Line` as well. A
+line whose impedance the model dates reads the value furthest from zero, so a tie that
+steps from 0 to 0.02 is a `Line` for the whole window.
+
+### A dated rating of several bands
+
+The tightest band governs a banded rating, and a staged series names no band, so the series
+cannot say which band it carries. Such a line keeps its tightest band for the whole window,
+and `decisions.md` records that the shape of the rating did not travel.
+
+### How Enforce Limits is read
+
+A data file states the value of a property for each snapshot, and the XML then holds a
+placeholder alone. So the value in force when the window opens comes from the staged series
+wherever the window holds one, and from the XML otherwise. An `Enforce Limits` that changes
+inside the window keeps the value it opens on, which `decisions.md` records.
 
 ### A line value in a data file that did not stage
 

@@ -226,6 +226,10 @@ class LineExtension(ExtensionRecord):
     # PyPSA Line.num_parallel; PLEXOS states the same idea as Units. No Sienna field.
     num_parallel: float | None = None
     s_nom_extendable: bool | None = None  # PyPSA only
+    # PyPSA Line.s_max_pu; a source that never applies its own limit states the multiple here.
+    s_max_pu: float | None = None
+    # Ours: the companion parquet holding the share of its rating the line carries per snapshot.
+    rating_series: str | None = None
 
 
 class TransformerExtension(ExtensionRecord):
@@ -552,6 +556,12 @@ class StorageCompanionCol(StrEnum):
     RATING_PU = "rating_pu"
 
 
+class LineCompanionCol(StrEnum):
+    """Value columns of the line companion parquet."""
+
+    S_MAX_PU = "s_max_pu"
+
+
 class ControllableLineCompanionCol(StrEnum):
     """Value columns of the controllable line companion parquet."""
 
@@ -562,6 +572,13 @@ class ReserveCompanionCol(StrEnum):
     """Value columns of the reserve companion parquet, named for the field each holds."""
 
     REQUIREMENT_MW = "requirement_mw"
+
+
+# The sidecar field that names the companion parquet a component carries.
+RATING_SERIES_FIELD = "rating_series"
+
+# The sidecar field that states the flow limit of a branch, as a multiple of its rating.
+LIMIT_MULTIPLE_FIELD = "s_max_pu"
 
 
 class Companion(NamedTuple):
@@ -589,8 +606,11 @@ _COMPANIONS: dict[ExtensionKind, Companion] = {
         "storage.parquet",
         {
             "inflow_series": StorageCompanionCol.INFLOW_MW,
-            "rating_series": StorageCompanionCol.RATING_PU,
+            RATING_SERIES_FIELD: StorageCompanionCol.RATING_PU,
         },
+    ),
+    ExtensionKind.LINE: Companion(
+        "lines.parquet", {RATING_SERIES_FIELD: LineCompanionCol.S_MAX_PU}
     ),
     ExtensionKind.CONTROLLABLE_LINE: Companion(
         "controllable_lines.parquet", {"p_max_pu_series": ControllableLineCompanionCol.P_MAX_PU}

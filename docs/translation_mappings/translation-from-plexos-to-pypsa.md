@@ -13,8 +13,9 @@ It gives the source of each field.
 > Refer to
 > [The carrier mappings file](translation-from-plexos-to-sienna.md#the-carrier-mappings-file).
 > A generator whose `Fuel` or category has no row in that file does not reach the network,
-> and `decisions.md` names it. The two Monte Carlo pipelines translate straight into PyPSA
-> and read no mappings file.
+> and `decisions.md` names it. The archived `plexos-to-pypsa-direct` pipeline writes the
+> network with no Sienna hop in between. It reads no carrier mappings, and every field of
+> a line in this document reaches it by the same rule.
 
 ---
 
@@ -146,7 +147,9 @@ The properties of the line control which component it becomes:
 | Your line | Becomes |
 | --- | --- |
 | It has flow limits and no impedance | `Link` |
-| It has a `Resistance` value or a `Reactance` value | `Line` |
+| It states zero for every impedance it names | `Link` |
+| It states a `Resistance` and a `Reactance` of zero, or no `Reactance` at all | `Link` |
+| It has a `Reactance` value that is not zero | `Line` |
 | It has an HVDC mark | `Link`. Also, the buses at its two ends become `DC`. |
 
 This rule is the rule of PLEXOS. The PLEXOS documentation says: "Modelling DC lines in
@@ -172,16 +175,46 @@ have both, it connects nothing. The translator does not write it, and it records
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `p_nom` | MW | `Max Flow` | `direct` |
-| `p_min_pu` | | `Min Flow / Max Flow` | `derived` |
-| `p_max_pu` | | `1.0` | `default` |
+| `p_nom` | MW | `Max Flow`, else the `Max Rating`, at its peak of the window | `derived` |
+| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` where the bound holds either way. `-1e6` where `Enforce Limits` is Never. | `derived` |
+| `p_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `efficiency` | | `1.0`. The link has no losses. | `default` |
 | `marginal_cost` | $/MWh | `Wheeling Charge`. If there is none, `0.0`. | `direct` |
-| `active` | | `True` | `default` |
+| `active` | | `Units` less `Units Out`. If the line states neither, `True`. | `derived` |
 | `carrier` | | `AC` | `default` |
 
-A line that operates in two directions has a negative `Min Flow`. Such a line gets
-`p_min_pu = -1`. A line that operates in one direction gets `0`.
+A line that states a `Min Flow` takes it as a fraction of its `p_nom`, so a `Min Flow` of
+-200 MW on a `p_nom` of 400 MW gives `p_min_pu` -0.5. A line that states no `Min Flow` moves
+power one way, unless the limit that bounds it holds either way.
+
+A line that names no `Max Flow` takes the `Max Rating` it does name as its `p_nom`. A
+`Max Rating` is a thermal limit, and a line that states zero impedance was an electrical line
+whose rating holds either way, so a line that either one bounds gets `p_min_pu = -1`. A
+stated zero is a limit the model states, so a line of `Max Flow` 0 moves no power whatever
+its `Max Rating` says. A line that names neither moves no power either.
+
+### A line that states zero impedance
+
+A busbar tie states a `Resistance` of 0 and a `Reactance` of 0. A PyPSA `Line` of zero
+reactance is a short, and PyPSA builds its admittance from one over that reactance, so a
+power flow over it has no solution. Such a line becomes a `Link` and moves power on its
+rating alone. `decisions.md` records each stated zero as `NOT_MAPPED` against the link, and
+one warning counts the lines that moved.
+
+An impedance that the model dates keeps the value of the window that sits furthest from
+zero, because PyPSA holds no impedance series on a line, and `decisions.md` names the line.
+The shunt `Susceptance` reads the same way. The branch the line becomes reads that same
+number, so a line that the window makes electrical never writes the zero reactance that
+would send it down the transport path.
+
+A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
+says, because PyPSA builds the admittance of a line from one over the reactance. So a line
+of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A reactance of a millionth of
+an ohm is not zero, so a near-zero coupler stays a `Line` too, and a model that states a
+negative reactance for a line that compensates its own impedance keeps a `Line` as well. A
+line whose impedance the model dates reads the value furthest from zero, so a tie that
+steps from 0 to 0.02 is a `Line` for the whole window.
 
 `Wheeling Charge` becomes the `marginal_cost` of the link. Thus one MWh of flow across the
 link costs the value that PLEXOS gives. A line that has impedance becomes a PyPSA `Line`. A
@@ -193,14 +226,15 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `r` | Ω | `Resistance` | `direct` |
-| `x` | Ω | `Reactance` | `direct` |
-| `b` | S | `Susceptance` | `direct` |
+| `r` | Ω | `Resistance` x the from-bus voltage squared, over the stated base | `derived` |
+| `x` | Ω | `Reactance` x the from-bus voltage squared, over the stated base | `derived` |
+| `b` | S | `Susceptance` x the stated base, over the from-bus voltage squared | `derived` |
 | `g` | S | `0.0` | `default` |
-| `s_nom` | MVA | `Max Rating`. If there is none, `Max Flow`. | `direct` |
+| `s_nom` | MVA | `Max Rating`, else `Max Flow`, at its peak of the window | `derived` |
+| `s_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `num_parallel` | | `Circuits` | `direct` |
 | `length` | km | `Length` | `direct` |
-| `active` | | `True` | `default` |
+| `active` | | `Units` less `Units Out`. If the line states neither, `True`. | `derived` |
 | `carrier` | | `AC` | `default` |
 | `s_nom_extendable` | | `False`. The translator writes no expandable line. | `default` |
 | `v_ang_min` / `v_ang_max` | | PLEXOS states no voltage-angle limit. | `not mapped` |
@@ -208,6 +242,81 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 `s_nom` is one rating for the two directions. Thus if the forward limit and the reverse
 limit of a line are different, the translator keeps the forward limit only. A
 [`Rating`](#availability-and-outages) on a line decreases its capacity across time.
+
+### The impedance unit, the service and the dated limit of a line
+
+PLEXOS states `Resistance`, `Reactance` and `Susceptance` in per unit by its own
+convention, on the `MVA Base` of the `Transmission` class, which defaults to 100. A PyPSA
+line states an impedance in ohms, so each value converts against the voltage of the bus
+the line runs from. A model that holds ohms instead says so in the `network` section of
+the mappings file, and its values then pass through. Refer to
+[The network section](translation-from-plexos-to-sienna.md#the-network-section-of-the-mappings-file).
+
+A line whose `Units` less `Units Out` leaves no circuit at any snapshot of the window
+arrives inactive, because an active line with no rating still joins the voltage law loops
+and adds a limit the PLEXOS model does not have. A line that loses every circuit for part
+of the window stays active, and the share of its rating that each snapshot leaves rides in
+its `s_max_pu` series.
+
+A derate rides on a staged series, so a `Units Out` that the model states for the whole run
+reaches no column. Such a line carries the flow of all its circuits, and `decisions.md`
+names the count that is out.
+
+PyPSA builds the admittance of a line from one over its reactance, so a line of no
+reactance is a short that no power flow can solve. A line that states a `Resistance` and a
+`Reactance` of zero, or no `Reactance` at all, becomes a `Link` and moves power on its
+rating alone. The `Resistance` it states reaches no field, and `decisions.md` names it. A
+`Reactance` in a data file that did not stage is unknown, so such a line stays a `Line` and
+keeps the translator default, as every unstaged value does.
+
+`Enforce Limits` of 0 is Never, and 2 is Always. PyPSA reads `s_max_pu` as a multiple of
+the rating and states no upper bound on it, so a limit the model never enforces takes a
+multiple of a million, which no flow of a real network reaches. A `Link` lifts the same
+multiple off its reverse flow, because PyPSA reads both bounds of a link as a multiple of
+its rating. The rating itself travels
+unchanged, so a report still shows the number the model states. Such a line carries no
+rating series and no outage derate, because either one would put the limit back, and
+`decisions.md` names each line whose outage reaches no column that way.
+
+A flow limit that changes inside the window arrives as the peak of the window, with the
+share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
+force at the first snapshot would not serve, because the share of a rating of 0.0 is still
+0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so the peak
+clamps at zero and the line carries no series: a share of a value below zero is no limit
+either. A dated limit of several bands carries no series, because a staged series names no
+band and the tightest band governs. `decisions.md` names each line that loses the shape of
+its limit this way, and one warning counts them.
+
+A derate divides the circuits out of a line by the circuits it runs, and a PyPSA column
+holds one circuit count for the whole run. So a line whose model dates its `Units` to more
+than one count, and a line that loses more circuits than it runs, carry no derate at all,
+and `decisions.md` names each one.
+
+A `Link` that moves power either way carries its derate on both bounds, so a snapshot that
+takes every circuit out stops the flow in both directions. A dated rating narrows the
+reverse bound only where the rating is the bound, because PyPSA reads `p_min_pu` as a
+multiple of `p_nom` and a `Min Flow` that the model states holds its own megawatts at every
+snapshot. A `Min Flow` that changes inside the window keeps the deepest
+reverse flow of the window, and a `Min Flow` of several bands keeps the band that governs,
+as a banded rating does. `decisions.md` names each line that loses that shape.
+
+The `network` section refuses an `impedance_base_mva` that is not a finite number above
+zero, because every per unit impedance divides by it. A per unit impedance converts against
+the base impedance of the from-bus voltage. A voltage that squares to zero, or past the
+largest number a computer holds, states no base impedance, so the value reaches no field,
+the line keeps the translator default, and `decisions.md` names the line.
+
+A dated flow limit that states no number at some snapshot holds no peak either, so the
+line carries no share series and keeps the limit that it states for the whole run.
+
+A `Min Flow` above the flow limit that one snapshot of the window leaves holds a lower
+bound above an upper bound, so `decisions.md` names the line and both values travel as the
+model states them.
+
+A flow limit that the model states below zero for the whole run is no limit a line can
+hold, so it clamps at zero and the line carries no flow. A rating of zero that
+`Enforce Limits` never applies also carries no flow, because PyPSA states a limit as a
+multiple of the rating. `decisions.md` names each line in both cases.
 
 ## `Generator` → `Generator`
 
@@ -1056,6 +1165,6 @@ convention, the translator will give wrong values.
 
 | Value | Assumed as |
 | --- | --- |
-| `Resistance`, `Reactance`, `Susceptance` | Physical units, that is, ohms and siemens |
+| `Resistance`, `Reactance`, `Susceptance` | Per unit on a base of 100 MVA, unless the `network` section of the mappings file says otherwise |
 | `Node.Voltage` | kV |
 | `Region.Load` | MW. But if the values of the regions have the total 1.0, the translator reads them as fractions. |

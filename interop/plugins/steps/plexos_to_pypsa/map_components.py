@@ -13,6 +13,7 @@ from interop.plugins.shared.plexos_pypsa_translations.decisions import (
     SourceReporter,
     SourceValue,
 )
+from interop.plugins.shared.plexos_user_mappings import PlexosNetworkMappings
 from interop.plugins.shared.pypsa_time_series import drop_profiles_off_the_window
 from interop.plugins.steps.plexos_to_pypsa.map_buses import PlexosToPypsaMapBuses
 from interop.plugins.steps.plexos_to_pypsa.map_constraints import PlexosToPypsaMapConstraints
@@ -53,12 +54,19 @@ class PlexosToPypsaMapComponents(TranslationStep):
     name: ClassVar[str] = "plexos_to_pypsa_map_components"
     params_schema: ClassVar[type[BaseModel] | None] = None
 
-    def __init__(self, recorder: ScopedRecorder, pipeline_steps: PipelineSteps) -> None:
+    def __init__(
+        self,
+        recorder: ScopedRecorder,
+        pipeline_steps: PipelineSteps,
+        plexos_network: PlexosNetworkMappings,
+    ) -> None:
         self._sub_steps: tuple[TranslationStep, ...] = (
             PlexosToPypsaMapBuses(_scoped(recorder, PlexosToPypsaMapBuses.name)),
             PlexosToPypsaMapLoads(_scoped(recorder, PlexosToPypsaMapLoads.name), pipeline_steps),
             PlexosToPypsaMapGenerators(_scoped(recorder, PlexosToPypsaMapGenerators.name)),
-            PlexosToPypsaMapTransmission(_scoped(recorder, PlexosToPypsaMapTransmission.name)),
+            PlexosToPypsaMapTransmission(
+                _scoped(recorder, PlexosToPypsaMapTransmission.name), plexos_network
+            ),
             PlexosToPypsaMapReserves(_scoped(recorder, PlexosToPypsaMapReserves.name)),
             PlexosToPypsaMapStorageUnits(_scoped(recorder, PlexosToPypsaMapStorageUnits.name)),
             PlexosToPypsaMapConstraints(_scoped(recorder, PlexosToPypsaMapConstraints.name)),

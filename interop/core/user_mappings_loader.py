@@ -187,12 +187,19 @@ class UserMappingsLoader:
         for schema in schemas:
             file = files.get(schema)
             if file is None:
-                raise UserInputError(
-                    f"This pipeline requires a {schema.__name__} user mappings file, "
-                    f"but {when_missing}."
-                )
+                result[schema] = self._require_defaults(schema, when_missing)
+                continue
             result[schema] = self._validate_as(schema, file)
         return result
+
+    @staticmethod
+    def _require_defaults(schema: type[UserMappings], when_missing: str) -> UserMappings:
+        """An optional schema takes its defaults; any other one stops the run."""
+        if schema.is_optional:
+            return schema()
+        raise UserInputError(
+            f"This pipeline requires a {schema.__name__} user mappings file, but {when_missing}."
+        )
 
     def _validate_as(self, schema: type[UserMappings], file: MappingsFile) -> UserMappings:
         try:

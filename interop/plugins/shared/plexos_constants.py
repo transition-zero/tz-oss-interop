@@ -237,6 +237,7 @@ class PlexosProperty(StrEnum):
     MAX_FLOW = "Max Flow"
     MIN_FLOW = "Min Flow"
     MAX_RATING = "Max Rating"
+    ENFORCE_LIMITS = "Enforce Limits"
     RESISTANCE = "Resistance"
     REACTANCE = "Reactance"
     SUSCEPTANCE = "Susceptance"

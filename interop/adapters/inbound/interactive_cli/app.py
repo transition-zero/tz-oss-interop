@@ -24,7 +24,11 @@ from interop.ports.errors import UserInputError
 from interop.ports.inbound.compare import CompareSide, CompareUseCase
 from interop.ports.inbound.init_project import Example, InitProjectUseCase
 from interop.ports.inbound.overrides import NodeOverrides
-from interop.ports.inbound.pipeline_catalog import PipelineCatalogUseCase, PipelineStructure
+from interop.ports.inbound.pipeline_catalog import (
+    PipelineCatalogUseCase,
+    PipelineStructure,
+    UserMappingsNeed,
+)
 from interop.ports.inbound.translate import TranslateUseCase
 from interop.ports.inbound.validate import ValidateUseCase
 from interop.ports.outbound.filesystem import Location, to_location
@@ -150,32 +154,58 @@ _MAPPINGS_CANCELLED = _MappingsCancelled()
 
 _USER_MAPPINGS_PROMPT = "User mappings file?"
 _SIDE_USER_MAPPINGS_PROMPT = "User mappings file for {framework}?"
+# Every field of the schema states a default, so the run works with no file at all.
+_OPTIONAL_MAPPINGS_HINT = "(optional)"
+_DEFAULT_MAPPINGS_PATH = "inputs/user_mappings.yaml"
 
 
 def _prompt_user_mappings(
-    needed: bool,
+    needed: UserMappingsNeed,
     replay: dict[str, Any],
     details: dict[str, Any],
     prompt: str = _USER_MAPPINGS_PROMPT,
 ) -> Location | None | _MappingsCancelled:
-    """Prompt for a user-mappings file when the pipeline needs one.
+    """Prompt for a user-mappings file when the pipeline reads one.
 
-    Returns the resolved Location, None when no file is needed, or the
-    cancelled sentinel when the user escaped a required prompt (the caller
-    then aborts, having already recorded the details gathered so far). The
-    chosen path is recorded in `details` for history replay.
+    Returns the resolved Location, None when the run reads no file or the user
+    escaped an optional prompt, or the cancelled sentinel when the user escaped
+    a required prompt (the caller then aborts, having already recorded the
+    details gathered so far). The chosen path is recorded in `details` for
+    history replay.
     """
-    if not needed:
+    if not needed.is_offered:
         return None
     mapping_path_str = questionary.path(
-        f"{prompt}  {PATH_PROMPT_HINT}",
-        default=replay.get(DetailKey.USER_MAPPINGS_PATH, "inputs/user_mappings.yaml"),
+        f"{_build_prompt(prompt, needed)}  {PATH_PROMPT_HINT}",
+        default=_build_default_path(needed, replay),
     ).ask()
-    if mapping_path_str is None:
-        questionary.print("a user mappings file is required to run this pipeline.", style="fg:red")
+    if mapping_path_str is None or not mapping_path_str.strip():
+        if needed is UserMappingsNeed.OPTIONAL:
+            return None
+        _print_mappings_required()
         return _MAPPINGS_CANCELLED
     details[DetailKey.USER_MAPPINGS_PATH] = mapping_path_str
     return to_location(mapping_path_str)
+
+
+def _build_default_path(needed: UserMappingsNeed, replay: dict[str, Any]) -> str:
+    """An optional prompt offers no path, so the Enter key alone leaves the defaults in place."""
+    replayed = replay.get(DetailKey.USER_MAPPINGS_PATH)
+    if replayed is not None:
+        return str(replayed)
+    return "" if needed is UserMappingsNeed.OPTIONAL else _DEFAULT_MAPPINGS_PATH
+
+
+def _build_prompt(prompt: str, needed: UserMappingsNeed) -> str:
+    """The prompt, saying so where the run reads its own defaults without a file."""
+    if needed is UserMappingsNeed.OPTIONAL:
+        return f"{prompt} {_OPTIONAL_MAPPINGS_HINT}"
+    return prompt
+
+
+def _print_mappings_required() -> None:
+    """Say that the pipeline reads a mappings file and cannot run without one."""
+    questionary.print("a user mappings file is required to run this pipeline.", style="fg:red")
 
 
 def _run_validate(
@@ -207,7 +237,7 @@ def _run_validate(
     # validate builds the source and the validators and runs no steps, so a
     # mapping-consuming step is irrelevant to whether it needs a file.
     user_mappings_path = _prompt_user_mappings(
-        pipeline_structure.validation_needs_user_mappings, replay, details
+        pipeline_structure.validation_user_mappings_need, replay, details
     )
     if isinstance(user_mappings_path, _MappingsCancelled):
         return details
@@ -310,7 +340,7 @@ def _run_translate(
     }
 
     user_mappings_path = _prompt_user_mappings(
-        pipeline_structure.needs_user_mappings, replay, details
+        pipeline_structure.user_mappings_need, replay, details
     )
     if isinstance(user_mappings_path, _MappingsCancelled):
         return details
@@ -388,9 +418,7 @@ def _prompt_compare_side(
     source_params = collect_node_params(
         structure.source.params_schema, {}, framework, replay_params=replay.params
     )
-    user_mappings_path = _prompt_side_user_mappings(
-        framework, structure.needs_user_mappings, replay
-    )
+    user_mappings_path = _prompt_side_user_mappings(framework, structure.user_mappings_need, replay)
     if isinstance(user_mappings_path, _MappingsCancelled):
         return None
     return CompareSide(
@@ -413,7 +441,7 @@ def _prompt_results_pipeline(framework: str, pipelines: list[str], replay: Any) 
 
 
 def _prompt_side_user_mappings(
-    framework: str, needed: bool, replay: _SideReplay
+    framework: str, needed: UserMappingsNeed, replay: _SideReplay
 ) -> Location | None | _MappingsCancelled:
     side_replay: dict[str, Any] = (
         {}

@@ -150,6 +150,9 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.75
 
   Scenario: an electrical Line carrying impedance becomes a Line
+    PLEXOS states Resistance and Reactance in per unit on a base of 100 MVA, and PyPSA states
+    a line impedance in Ohms. So each value multiplies by the base impedance of the from-Node
+    voltage, which is 230 squared over 100, or 529 Ohms.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
@@ -157,11 +160,105 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 0.5
-    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 4
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 264.5
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 2116
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "num_parallel" is 1
     And the PyPSA network "outputs/network.nc" has no links
+
+  Scenario: an electrical Line of no reactance becomes a Link rather than a short
+    PyPSA builds the admittance of a line from one over its reactance, so a line that states
+    a resistance and no reactance makes the solve matrix singular. Such a line moves power on
+    its rating alone, and the resistance it states reaches no field.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 0 max rating 900
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has no lines
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the log contains "state no reactance that a power flow can solve"
+
+  Scenario: a Line that the model takes out of service arrives inactive
+    PLEXOS states how many circuits of a line run as Units, and how many are out as Units
+    Out. A line with no circuit left in service is not available.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+
+  Scenario: a limit the model never enforces does not bind the Line
+    PLEXOS states Enforce Limits 0 for a line whose flow limit never applies. PyPSA states a
+    limit as a multiple of the rating, so the line keeps its rating and takes a multiple that
+    no flow reaches.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1000000
+
+  Scenario: a rating of zero keeps the Line at zero although the model enforces no limit
+    PyPSA states a limit as a multiple of the rating, and every multiple of 0.0 is 0.0, so
+    the one line the multiple cannot free is named.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
+    And the log contains "state a rating of 0.0 and an Enforce Limits of Never"
+
+  Scenario: a limit the model never enforces still binds a line that steps voltage
+    A line between two nodes of different voltage becomes a transformer, and a Sienna
+    TransformerCircuit states a rating that no sidecar field turns off.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "High" in region "Grid" with voltage 230
+    And the model contains node "Low" in region "Grid" with voltage 110
+    And the model contains electrical line "High_Low" from "High" to "Low" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Enforce Limits" of 0 on line "High_Low"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the log contains "state an Enforce Limits of Never and reach no Sienna Line"
+
+  Scenario: a limit the model never enforces still binds a branch that is no Sienna Line
+    A Sienna TwoTerminalGenericHVDCLine states a rating that no sidecar field turns off, so
+    the limit stays and the line is named.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 900 min flow -900
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the log contains "state an Enforce Limits of Never and reach no Sienna Line"
+
+  Scenario: a limit the model always enforces leaves the Line at its rating
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Enforce Limits" of 2 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_max_pu" is 1
 
   Scenario: a Line's expansion type does not change how it is dispatched
     Given a Plexos model
@@ -294,6 +391,50 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the file "decisions.md" contains "Sienna has no home for a region Price of Dump Energy"
     And the file "decisions.md" contains "the wheeling charge is dropped"
 
+  Scenario: a model that states its impedance in Ohms says so in the mappings file
+    PLEXOS declares its impedance unit as per unit, and a model that holds Ohms instead says
+    so in the `network` section of the mappings file. The value then divides by the base
+    impedance of the from-Node voltage to reach Sienna, and the back leg multiplies by it
+    again, so PyPSA holds the Ohm value the model states.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model is saved as "inputs/ohms.xml"
+    And the PLEXOS mappings file states impedance in "ohm" on a base of 100 MVA
+    When I run translate against "inputs/ohms.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 0.5
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 4
+
+  Scenario: an impedance base of infinity is no base, and the run says so
+    Every per unit impedance divides by the base, so a base of infinity turns each one into
+    zero and leaves a line that no power flow can solve.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And the PLEXOS mappings file states impedance in "per_unit" on a base written as ".inf"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the printed output contains "impedance_base_mva"
+
+  Scenario: a per unit impedance on a base other than 100 MVA rebases to the Sienna base
+    Sienna states an impedance in per unit on a 100 MVA system base. A model whose own base is
+    200 MVA states that base, and each value halves to reach the Sienna base. PyPSA then holds
+    the value in Ohms, which is 2 x 529 / 2.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 1 reactance 2 max rating 900
+    And the model is saved as "inputs/rebased.xml"
+    And the PLEXOS mappings file states impedance in "per_unit" on a base of 200 MVA
+    When I run translate against "inputs/rebased.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 529
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 264.5
+
   Scenario: a near-zero reactance survives the rounding the sink applies
     Given a Plexos model
     And the model contains region "Grid"
@@ -302,8 +443,8 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model contains electrical line "Coupler" from "North" to "South" resistance 0.0000002 reactance 0.0000003 max rating 900
     And the model is saved as "inputs/coupler.xml"
     When I run translate against "inputs/coupler.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" line "Coupler" attribute "x" is 0.0000003
-    And the PyPSA network "outputs/network.nc" line "Coupler" attribute "r" is 0.0000002
+    Then the PyPSA network "outputs/network.nc" line "Coupler" attribute "x" is 0.0001587
+    And the PyPSA network "outputs/network.nc" line "Coupler" attribute "r" is 0.0001058
 
   Scenario: a trace row whose date states no period is left out and named, not a crash
     A trace file edited by hand can keep a row that states a day but no period. That row is
@@ -342,3 +483,109 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model is saved as "inputs/unpriced_voll.xml"
     When I run translate against "inputs/unpriced_voll.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the file "decisions.md" contains "Sienna has no home for a region VoLL"
+
+  Scenario: a Line that states zero impedance becomes a Link, not a short circuit
+    # A PyPSA Line of zero reactance is a short, and a power flow over it has no solution.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Coupler" from "North" to "South" resistance 0 reactance 0 max rating 500
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "Coupler" has bus0 "North"
+    And the PyPSA network "outputs/network.nc" link "Coupler" has bus1 "South"
+    And the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_nom" is 500
+    And the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_min_pu" is -1
+    And the PyPSA network "outputs/network.nc" has no lines
+    And the log contains "state zero for every impedance they name"
+    And the file "decisions.md" contains "so it moves power on its rating alone"
+
+  Scenario: a zero-impedance tie bounded by Max Flow still moves power both ways
+    # As an electrical Line it carried a symmetric rating, and it states no Min Flow to
+    # bound its reverse direction, so the transport branch keeps that symmetry.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Coupler" from "North" to "South" resistance 0 reactance 0 max rating 0
+    And the model contains property "Max Flow" of 400 on line "Coupler"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_nom" is 400
+    And the PyPSA network "outputs/network.nc" link "Coupler" attribute "p_min_pu" is -1
+
+  Scenario: a transport line that states a Max Flow of zero moves nothing
+    # A stated zero is a limit the model states, and never a limit it left out.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 0 min flow 0
+    And the model contains property "Max Rating" of 550 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 0
+
+  Scenario: a Line that states one impedance above zero stays an electrical Line
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 220
+    And the model contains node "South" in region "Grid" with voltage 220
+    And the model contains electrical line "Tie" from "North" to "South" resistance 0 reactance 0.02 max rating 500
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "Tie" attribute "s_nom" is 500
+    And the PyPSA network "outputs/network.nc" has no links
+
+  Scenario: a transport line bounded by its thermal rating moves power both ways
+    A Max Rating is a thermal limit, so it holds against the forward direction too, and a
+    line that states no impedance and no Max Flow carries it either way.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model states line "North_South" property "Max Rating" as 700
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 1 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 700
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1
+
+  @slow @fork_unsafe
+  Scenario: a dated reactance that falls below zero keeps the line electrical
+    A model states a negative reactance for a line that compensates its own impedance, and
+    a power flow solves it, so the window reads the value furthest from zero.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0.01 on line "North_South"
+    And the model contains property "Reactance" of 0 on line "North_South"
+    And the model contains property "Max Rating" of 900 on line "North_South"
+    And line "North_South" states "Reactance" of -0.02 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 line
+    And the PyPSA network "outputs/network.nc" has 0 links
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is -10.58
+
+  @slow @fork_unsafe
+  Scenario: a voltage that no base impedance follows never stops the hub route
+    The back leg multiplies a per unit impedance by the voltage squared, and a voltage of
+    1e200 squares past the largest number a computer holds, so the line keeps no impedance.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 1e200
+    And the model contains node "South" in region "Grid" with voltage 1e200
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 line
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0

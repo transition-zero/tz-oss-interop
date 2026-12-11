@@ -14,12 +14,13 @@ from interop.core.extensions import (
     ControllableLineExtension,
     ExtensionKind,
     ExtensionReader,
+    LineCompanionCol,
     LineExtension,
     TransformerExtension,
 )
 from interop.core.pipeline import State, TranslationStep
 from interop.core.reporting import ScopedRecorder
-from interop.plugins.shared.constants import Framework
+from interop.plugins.shared.constants import UNSCALED, Framework
 from interop.plugins.shared.pypsa_constants import (
     LINES_DESTINATION_SCHEMA,
     LINKS_DESTINATION_SCHEMA,
@@ -87,7 +88,7 @@ log = logging.getLogger(__name__)
 
 # The OSeMOSYS CapacityFactor of a line multiplies its static p_max_pu, which PyPSA's own
 # series replaces, so the sink scales the series by the static value.
-_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
+_LINK_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
     CompanionColumn(
         ControllableLineCompanionCol.P_MAX_PU,
         PyPSADestinationTable.LINKS,
@@ -95,6 +96,18 @@ _COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
     ),
 )
 
+# A Sienna Line states one rating, so a line whose rating changes through the horizon carries
+# the share of it at each snapshot beside the sidecar.
+_LINE_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
+    CompanionColumn(
+        LineCompanionCol.S_MAX_PU,
+        PyPSADestinationTable.LINES,
+        PyPSALineCol.S_MAX_PU,
+    ),
+)
+
+# What a line states where no base impedance converts its per unit value.
+_NO_IMPEDANCE = 0.0
 # The Sienna type of every link that this step maps.
 _LINK_TYPE = SiennaComponent.TWO_TERMINAL_GENERIC_HVDC_LINE
 # The electrical data of a transformer sits on its circuit, so the events name that type.
@@ -294,6 +307,33 @@ class _LineImpedance:
     g_siemens: float
 
 
+def _build_base_impedance(v_nom: float, base_power: float) -> float:
+    """The base impedance of one line, which is zero where its bus states no voltage.
+
+    A voltage that squares past the largest float, or down to zero, states no base impedance,
+    and the impedance of the line takes zero rather than stopping the run.
+    """
+    squared = v_nom * v_nom
+    if not squared or not math.isfinite(squared) or not base_power:
+        return _NO_IMPEDANCE
+    return squared / base_power
+
+
+def _build_ohms(per_unit: float, z_base: float) -> float:
+    """One per unit impedance in ohms, which is zero where the line states no base impedance."""
+    return _build_finite_impedance(per_unit * z_base)
+
+
+def _build_siemens(per_unit: float, z_base: float) -> float:
+    """One per unit susceptance in siemens, which is zero where the line states no base."""
+    return _build_finite_impedance(per_unit / z_base) if z_base else _NO_IMPEDANCE
+
+
+def _build_finite_impedance(converted: float) -> float:
+    """One converted impedance, or no impedance where the conversion leaves the float range."""
+    return converted if math.isfinite(converted) else _NO_IMPEDANCE
+
+
 def _convert_line_impedance(
     reporter: LineReporter,
     sienna_type: SiennaComponent,
@@ -308,13 +348,13 @@ def _convert_line_impedance(
     # Sienna r/x are per-unit; PyPSA stores Ohms. Z_base = v_nom^2 / S_base.
     r_pu = float(row[SiennaLineCol.R])
     x_pu = float(row[SiennaLineCol.X])
-    r_ohm = r_pu * z_base
-    x_ohm = x_pu * z_base
+    r_ohm = _build_ohms(r_pu, z_base)
+    x_ohm = _build_ohms(x_pu, z_base)
     # Shunt b/g are per-unit FromTo (pi-model split per end); PyPSA stores total Siemens.
     b_pu = _from_to_total(row[SiennaLineCol.B])
     g_pu = _from_to_total(row[SiennaLineCol.G])
-    b_siemens = b_pu / z_base
-    g_siemens = g_pu / z_base
+    b_siemens = _build_siemens(b_pu, z_base)
+    g_siemens = _build_siemens(g_pu, z_base)
     reporter.record_s_nom(sienna_type, name, rating, s_nom)
     reporter.record_resistance(sienna_type, name, r_pu, r_ohm)
     reporter.record_reactance(sienna_type, name, x_pu, x_ohm)
@@ -366,6 +406,7 @@ class _LineExtFields:
     num_parallel: float
     carrier: str | None
     s_nom_extendable: bool | None
+    s_max_pu: float | None
 
 
 def _read_line_ext(
@@ -378,6 +419,7 @@ def _read_line_ext(
         num_parallel=(ext.num_parallel if ext.num_parallel is not None else _DEFAULT_NUM_PARALLEL),
         carrier=ext.carrier,
         s_nom_extendable=ext.s_nom_extendable,
+        s_max_pu=ext.s_max_pu,
     )
 
 
@@ -631,6 +673,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
         extensions = self._extensions.read(LineExtension)
         reporter = LineReporter(self._recorder)
         rows: list[dict[str, Any]] = []
+        series_names: list[str] = []
         supported, _ = filter_component(
             source.collect(),
             express_power_units_kept(SiennaUnitSystem.COMPONENT_BASE),
@@ -647,8 +690,10 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             bus0 = bus_names[bus0_id]
             bus1 = bus_names[row[SiennaLineCol.BUS1]]
             available = bool(row[SiennaLineCol.AVAILABLE])
-            z_base = bus_v_nom[bus0_id] ** 2 / float(row[SiennaLineCol.BASE_POWER])
+            z_base = _build_base_impedance(bus_v_nom[bus0_id], float(row[SiennaLineCol.BASE_POWER]))
             ext = extensions.get_fields(name, LINE_MAPPED_FIELDS)
+            if ext.rating_series:
+                series_names.append(name)
             reporter.record_endpoints(sienna_type, name, row[SiennaLineCol.ARC], bus0, bus1)
             reporter.record_available(sienna_type, name, available, available)
             impedance = _convert_line_impedance(reporter, sienna_type, name, row, z_base)
@@ -676,12 +721,21 @@ class SiennaToPypsaMapTransmission(TranslationStep):
                     PyPSALineCol.V_ANG_MIN: angle.v_ang_min,
                     PyPSALineCol.V_ANG_MAX: angle.v_ang_max,
                     PyPSALineCol.S_NOM_EXTENDABLE: line_ext.s_nom_extendable,
+                    PyPSALineCol.S_MAX_PU: line_ext.s_max_pu,
                     PyPSALineCol.S_NOM_MIN: s_nom_min,
                 }
             )
         if rows:
             state.destination_tables[PyPSADestinationTable.LINES] = pl.DataFrame(
                 rows, schema=LINES_DESTINATION_SCHEMA
+            )
+            # A line that names no companion file reads no row of one, so a row that names
+            # such a line writes nothing.
+            stage_companion_columns(
+                state,
+                ExtensionKind.LINE,
+                _LINE_COMPANION_COLUMNS,
+                dict.fromkeys(series_names, UNSCALED),
             )
         relay_records(state, extensions, [row[PyPSALineCol.NAME] for row in rows], self._recorder)
 
@@ -712,7 +766,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
         stage_companion_columns(
             state,
             ExtensionKind.CONTROLLABLE_LINE,
-            _COMPANION_COLUMNS,
+            _LINK_COMPANION_COLUMNS,
             _build_series_scaling(split.rows),
         )
         add_reverse_series(state, split.splits)

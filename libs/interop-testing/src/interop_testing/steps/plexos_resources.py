@@ -463,6 +463,13 @@ def given_line_has_property(
     plexos_model_builder.add_line_property(name, property_name, value)
 
 
+@given(parsers.parse('line "{name}" has property "{property_name}" bands "{bands}"'))
+def given_line_has_banded_property(
+    plexos_model_builder: PlexosModelBuilder, name: str, property_name: str, bands: str
+) -> None:
+    plexos_model_builder.add_banded_line_property(name, property_name, _bands(bands))
+
+
 @given(
     parsers.parse(
         'line "{name}" has property "{property_name}" of {placeholder:g} '
@@ -646,7 +653,7 @@ def given_generator_property_dated_from(
     value: float,
     date_from: str,
 ) -> None:
-    plexos_model_builder.date_generator_property(
+    plexos_model_builder.add_dated_generator_property(
         name, property_name, value, DateBand(date.fromisoformat(date_from))
     )
 
@@ -665,7 +672,7 @@ def given_generator_property_dated_from_in_band(
     date_from: str,
     band: int,
 ) -> None:
-    plexos_model_builder.date_generator_property(
+    plexos_model_builder.add_dated_generator_property(
         name, property_name, value, DateBand(date.fromisoformat(date_from)), band
     )
 
@@ -683,11 +690,42 @@ def given_generator_property_dated_band(
     date_from: str,
     date_to: str,
 ) -> None:
-    plexos_model_builder.date_generator_property(
+    plexos_model_builder.add_dated_generator_property(
         name,
         property_name,
         value,
         DateBand(date.fromisoformat(date_from), date.fromisoformat(date_to)),
+    )
+
+
+@given(parsers.parse('line "{name}" states "{property_name}" of {value:g} from "{date_from}"'))
+def given_line_property_dated_from(
+    plexos_model_builder: PlexosModelBuilder,
+    name: str,
+    property_name: str,
+    value: float,
+    date_from: str,
+) -> None:
+    plexos_model_builder.add_dated_line_property(
+        name, property_name, value, DateBand(date.fromisoformat(date_from))
+    )
+
+
+@given(
+    parsers.parse(
+        'line "{name}" states "{property_name}" of {value:g} from "{date_from}" in band {band:d}'
+    )
+)
+def given_line_property_dated_from_in_band(
+    plexos_model_builder: PlexosModelBuilder,
+    name: str,
+    property_name: str,
+    value: float,
+    date_from: str,
+    band: int,
+) -> None:
+    plexos_model_builder.add_dated_line_property(
+        name, property_name, value, DateBand(date.fromisoformat(date_from)), band=band
     )
 
 

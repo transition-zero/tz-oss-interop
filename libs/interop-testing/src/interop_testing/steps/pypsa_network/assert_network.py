@@ -256,9 +256,24 @@ def assert_line_attribute(path: str, name: str, attr: str, value: float) -> None
     WrittenComponent(path, LINE, name).assert_close(attr, value)
 
 
+@then(parsers.parse('the PyPSA network "{path}" line "{name}" is active'))
+def assert_line_active(path: str, name: str) -> None:
+    WrittenComponent(path, LINE, name).assert_flag_set("active")
+
+
 @then(parsers.parse('the PyPSA network "{path}" line "{name}" is not active'))
 def assert_line_not_active(path: str, name: str) -> None:
     WrittenComponent(path, LINE, name).assert_flag_clear("active")
+
+
+@then(parsers.parse('the PyPSA network "{path}" line "{name}" has a s_max_pu time series {series}'))
+def assert_line_s_max_pu_series(path: str, name: str, series: str) -> None:
+    WrittenComponent(path, LINE, name).assert_series("s_max_pu", series)
+
+
+@then(parsers.parse('the PyPSA network "{path}" line "{name}" has no s_max_pu time series'))
+def assert_line_has_no_s_max_pu_series(path: str, name: str) -> None:
+    WrittenComponent(path, LINE, name).assert_no_series("s_max_pu")
 
 
 @then(parsers.parse('the PyPSA network "{path}" line "{name}" is extendable'))
@@ -364,6 +379,16 @@ def assert_link_extendable(path: str, name: str) -> None:
 @then(parsers.parse('the PyPSA network "{path}" link "{name}" has a p_max_pu time series {series}'))
 def assert_link_p_max_pu_series(path: str, name: str, series: str) -> None:
     WrittenComponent(path, LINK, name).assert_series("p_max_pu", series)
+
+
+@then(parsers.parse('the PyPSA network "{path}" link "{name}" has a p_min_pu time series {series}'))
+def assert_link_p_min_pu_series(path: str, name: str, series: str) -> None:
+    WrittenComponent(path, LINK, name).assert_series("p_min_pu", series)
+
+
+@then(parsers.parse('the PyPSA network "{path}" link "{name}" has no p_min_pu time series'))
+def assert_link_no_p_min_pu_series(path: str, name: str) -> None:
+    WrittenComponent(path, LINK, name).assert_no_series("p_min_pu")
 
 
 # ---------- Storage units ----------

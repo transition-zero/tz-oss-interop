@@ -417,6 +417,12 @@ class ResourceBuilder(PlexosTables):
         self._add_line_topology(name, endpoints)
         self._add_line_property(name, MIN_FLOW_PROPERTY, min_flow)
 
+    def add_banded_line_property(self, name: str, property_name: str, bands: list[float]) -> None:
+        """Any Line property that carries several banded values, named as PLEXOS spells it."""
+        self._check_not_saved(f"banded property {property_name!r} on line {name!r}")
+        for band, value in enumerate(bands, start=1):
+            self._add_line_property(name, property_name, value, band=band)
+
     def add_line_property(self, name: str, property_name: str, value: float) -> None:
         """Any other Line property, named as PLEXOS spells it."""
         self._check_not_saved(f"property {property_name!r} on line {name!r}")
@@ -484,7 +490,7 @@ class ResourceBuilder(PlexosTables):
             data_file=data_file,
         )
 
-    def date_generator_property(
+    def add_dated_generator_property(
         self, name: str, property_name: str, value: float, dates: DateBand, band: int | None = None
     ) -> None:
         """State a Generator property for one span of dates rather than for all of time."""
@@ -497,6 +503,15 @@ class ResourceBuilder(PlexosTables):
             value,
             band=band,
             dates=dates,
+        )
+
+    def add_dated_line_property(
+        self, name: str, property_name: str, value: float, dates: DateBand, band: int | None = None
+    ) -> None:
+        """State a Line property for one span of dates rather than for all of time."""
+        self._check_not_saved(f"dated property {property_name!r} of line {name!r}")
+        self._add_system_property(
+            LINE_CLASS, name, LINES_COLLECTION, property_name, value, band=band, dates=dates
         )
 
     def _add_line_property(

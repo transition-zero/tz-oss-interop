@@ -27,9 +27,9 @@ _CHECKS: tuple[ColumnBoundCheck, ...] = (
     ),
     ColumnBoundCheck(
         PyPSALinkCol.P_MAX_PU,
-        (pl.col(PyPSALinkCol.P_MAX_PU) < 0) | (pl.col(PyPSALinkCol.P_MAX_PU) > 1),
+        pl.col(PyPSALinkCol.P_MAX_PU) < 0,
         ValidationSeverity.CRITICAL,
-        "p_max_pu must be within [0, 1]",
+        "p_max_pu must be non-negative",
     ),
 )
 
@@ -37,9 +37,10 @@ _CHECKS: tuple[ColumnBoundCheck, ...] = (
 class PypsaLinks(Validator):
     """Flag PyPSA links whose operating parameters fall outside physical bounds.
 
-    Checks rated active power (p_nom) and the per-unit flow ceiling (p_max_pu). A negative
-    rating or a per-unit limit outside [0, 1] is unphysical and breaks the downstream solve,
-    so each is CRITICAL.
+    Checks rated active power (p_nom) and the flow ceiling (p_max_pu). A negative rating or
+    limit is unphysical and breaks the downstream solve, so each is CRITICAL. PyPSA reads
+    p_max_pu as a multiple of the rating, and a source that never applies its own limit
+    states a multiple above 1.
     """
 
     name: ClassVar[str] = "pypsa_links"
