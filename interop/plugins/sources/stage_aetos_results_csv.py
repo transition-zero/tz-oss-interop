@@ -67,7 +67,7 @@ class StageAetosResultsCsv(StageOsemosysCsv, StagedSource):
     def _read_results_csv(self, results_csv_path: Path | str, faults: ParseFaults) -> bytes:
         if not self._fs.can_read(results_csv_path):
             raise MissingInputError(self.name, _RESULTS_CSV_DESCRIPTION, f"{results_csv_path}")
-        raw = repair_text_bytes(self._fs.read_bytes(results_csv_path), faults, CSV_RECORD)
+        raw = repair_text_bytes(self._fs.read_bytes(results_csv_path), faults, CSV_RECORD).data
         faults.warn()
         if not raw.strip():
             raise UserInputError(

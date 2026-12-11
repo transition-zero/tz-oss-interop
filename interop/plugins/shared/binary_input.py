@@ -21,10 +21,12 @@ INFRASTORE_COMPANION = "SiennaSchemas InfraStore companion"
 
 
 def read_binary_container(read: Callable[[], Content], file_name: str, description: str) -> Content:
-    """What ``read`` gives back, or a fault that names the file that it read."""
+    """What ``read`` gives back, or a fault that names the file that it read.
+
+    The message states that the read stopped and not that the file is wrong, because
+    ``read`` stages the whole file and a fault in the staging raises the same types.
+    """
     try:
         return read()
     except (ValueError, OSError) as error:
-        raise UserInputError(
-            f"{file_name} is not a {description} that this reader can read: {error}"
-        ) from error
+        raise UserInputError(f"{file_name} did not read as a {description}: {error}") from error

@@ -33,7 +33,15 @@ Feature: a project lints its own plugins
     Given a project-local source "stage_rows" that calls polars to read a CSV
     When I run the plugin-parsing lint
     Then the lint exit code is 1
-    And the lint output contains "a source must not call pl.read_csv"
+    And the lint output contains "a source must not call polars.read_csv"
+
+  Scenario: a source that calls polars under another name is rejected too
+    A check that matched the text of the call would pass this source, and the file would
+    still fail a translation over one byte.
+    Given a project-local source "stage_rows" that calls polars under another name
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not call polars.read_csv"
 
   Scenario: a source that reads through the tolerant reader passes the parsing lint
     Given a project-local source "stage_rows" that reads through the tolerant reader

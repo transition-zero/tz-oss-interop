@@ -73,6 +73,7 @@ from pydantic import BaseModel
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.ports.outbound.filesystem import FilesystemPort, InputFile
 
 
@@ -86,11 +87,17 @@ class StageRows(StagedSource):
 
     def __init__(self, fs: FilesystemPort) -> None:
         self._fs = fs
+        self._faults = ParseFaultLog(self.name)
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         assert isinstance(params, StageRowsParams)
-        table = {read}(self._fs.read_bytes(params.path))
-        return State(staging_dir=staging_dir, source_topology={{"rows": table.lazy()}})
+        faults = self._faults.build_faults(str(params.path))
+        table = {read}(self._fs.read_bytes(params.path), faults)
+        return State(
+            staging_dir=staging_dir,
+            source_topology={{"rows": table.lazy()}},
+            validation_errors=self._faults.errors,
+        )
 """
 
 
@@ -117,6 +124,17 @@ def given_in_memory_step(name: str) -> None:
 @given(parsers.parse('a project-local source "{name}" that calls polars to read a CSV'))
 def given_source_reading_with_polars(name: str) -> None:
     write_project_plugin("sources", name, _SOURCE_TEMPLATE.format(name=name, read="pl.read_csv"))
+
+
+@given(parsers.parse('a project-local source "{name}" that calls polars under another name'))
+def given_source_calling_polars_by_alias(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="pl.read_csv")
+        .replace("import polars as pl", "import polars as frames")
+        .replace("pl.read_csv", "frames.read_csv"),
+    )
 
 
 @given(parsers.parse('a project-local source "{name}" that reads through the tolerant reader'))

@@ -20,6 +20,7 @@ from pydantic import BaseModel, DirectoryPath
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.ports.outbound.filesystem import FilesystemPort
 
 _COMPONENTS = ("buses", "generators", "loads", "carriers")
@@ -41,6 +42,7 @@ class StagePypsaCsv(StagedSource):
 
     def __init__(self, fs: FilesystemPort) -> None:
         self._fs = fs
+        self._faults = ParseFaultLog(self.name)
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         if not isinstance(params, StagePypsaCsvParams):
@@ -91,7 +93,7 @@ class StagePypsaCsv(StagedSource):
             return None
         # Every source reads through a tolerant reader: a row of the wrong width costs its
         # own fields and never the whole file.
-        return read_csv_tolerantly(data)
+        return read_csv_tolerantly(data, self._faults.build_faults(str(path)))
 
     def _read_snapshots(self, folder: Path) -> pl.Series:
         frame = self._read_csv(folder / "snapshots.csv")

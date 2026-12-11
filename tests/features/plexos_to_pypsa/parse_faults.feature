@@ -29,18 +29,32 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the PyPSA network "outputs/network.nc" has 1 bus
     And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "Grid Node"
     And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid, so a space stands in its place"
-    And the file "validation-report.md" contains "| WARNING | t_ table row | inputs/model.xml | line "
+    And the file "validation-report.md" contains "| WARNING | record | inputs/model.xml | line "
     And the log contains "recorded 1 input problem in validation-report.md"
 
   Scenario: the report names the place of a fault and never quotes the line that holds it
+    The fault goes in after the whole name, so the name still reads "SecretNode" in the
+    input. A report that quoted the line would hold it.
     Given a Plexos model
     And the model contains generator "Turbine" with "node=SecretNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
     And the model is saved as "inputs/model.xml"
-    And the file "inputs/model.xml" holds a control character inside "Secret"
+    And the file "inputs/model.xml" holds a control character inside "SecretNode"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the file "validation-report.md" contains "U+001B"
     And the file "validation-report.md" contains ", column "
     And the file "validation-report.md" does not contain "SecretNode"
+    And the file "validation-report.md" does not contain "Turbine"
+
+  Scenario: validate alone reports every fault, so a user who cannot share the model can act
+    A user asked to send the model sends the report instead, and validate writes it
+    without translating anything.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a control character inside "Grid"
+    When I run validate against "inputs/model.xml" pipeline "plexos-to-pypsa"
+    Then the file "validation-report.md" contains "| WARNING | record | inputs/model.xml | line "
+    And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid"
 
   Scenario: a byte of cp1252 under a UTF-8 declaration reads as the character its author typed
     Given a Plexos model
@@ -63,25 +77,61 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "validation-report.md" contains "the & starts no entity reference"
 
   Scenario: a mismatched tag costs one record, and the rest of the model translates
+    The broken record is the second of three, so the model proves both halves: the record
+    before the fault survives, and so does the record after it.
     Given a Plexos model
     And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
     And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
     And the model is saved as "inputs/model.xml"
     And the file "inputs/model.xml" holds a mismatched tag inside "CoalUnit"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the file "outputs/network.nc" exists
+    And the PyPSA network "outputs/network.nc" has 2 generators
     And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
     And the PyPSA network "outputs/network.nc" has no generator "CoalUnit"
     And the file "validation-report.md" contains "the XML is not well formed here (mismatched tag)"
     And the file "validation-report.md" contains "is left out"
 
-  Scenario: a document that stops in the middle of a record keeps every record before it
+  Scenario: a record that states no end tag costs that one record
+    A parser finds this fault at the end tag of the root, a whole document after the
+    record that holds it, so the reader names the record and not that end tag.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a record that never closes inside "CoalUnit"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
+    And the file "validation-report.md" contains "states no end tag before the next one starts"
+
+  Scenario: a fault before the root element costs no record at all
+    The declaration must start the file, so a blank line before it is a fault with no
+    record to name. A reader that started again at the root would read every record one
+    level too deep and give back none of them.
     Given a Plexos model
     And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
     And the model is saved as "inputs/model.xml"
-    And the file "inputs/model.xml" stops inside "Natural Gas"
+    And the file "inputs/model.xml" starts with a blank line
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the file "validation-report.md" contains "XML or text declaration not at start of entity"
+
+  Scenario: a document that stops in the middle of a record keeps every record before it
+    The file stops inside the Max Capacity of the generator, which a PLEXOS export writes
+    after every object and every membership, so the node and the bus it becomes survive.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" stops inside "250"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the file "outputs/network.nc" exists
+    And the PyPSA network "outputs/network.nc" has 1 bus
+    And the PyPSA network "outputs/network.nc" has 0 generators
     And the file "validation-report.md" contains "the document stops here"
 
   Scenario: a row of a data file that states too many fields costs its own fields alone
@@ -94,3 +144,35 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     Then the PyPSA network "outputs/network.nc" generator "Solar1" has a p_max_pu time series 0.5 0.75 1.0
     And the file "validation-report.md" contains "| WARNING | row | profiles/solar.csv | line 3 |"
     And the file "validation-report.md" contains "the row states more fields than the header of the file names"
+
+  Scenario: a byte of cp1252 in a data file reads as the character its author typed
+    A trace file comes out of a Windows tool and the XML out of another, so one states
+    cp1252 where the other states UTF-8. The CSV holds the name without its last letter,
+    and the byte of the fault supplies it, so the repaired name is the generator's own.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains generator "Café" with "node=Grid_Node, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME | YEAR | MONTH | DAY | VALUE |
+      | Caf  | 2026 | 1     | 1   | 80    |
+    And generator "Café" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a byte of cp1252 inside "Caf"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Café" attribute "p_nom" is 80
+    And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence"
+    And the file "validation-report.md" contains "Gen_MaxCapacity.csv"
+
+  Scenario: a Scenario whose Read Order is no number ranks unranked and reaches the report
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains scenario "Blank" with a blank read order
+    And the model contains model "Plan" with scenarios "Blank"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the Read Order is no number, so this scenario ranks unranked"
+    And the log contains "scenario(s) state a Read Order that is no number"

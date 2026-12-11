@@ -7,7 +7,11 @@ finding. A library call such as ``ET.parse`` or ``pl.read_csv`` holds none of it
 the whole file with a message that names neither the file nor the place.
 
 So a module under a plugin ``sources`` directory must not call a parser of a library
-itself. This check reads each module and names every call that does.
+itself. This check reads each module and names every call that does, whatever name the
+module's imports give the library.
+
+The readers themselves live in ``interop/plugins/shared/``, which this check does not
+read: a shared module that a source hands bytes to takes them repaired.
 
 A project scaffolded by ``interop init`` keeps its plugins under
 ``./plugins/<category>/``, which is the default the console script scans.
@@ -30,16 +34,20 @@ _JSON_READER = "read_json_object from interop.plugins.shared.json_input"
 _XML_READER = "read_xml_records from interop.plugins.shared.xml_records"
 _CSV_READER = "scan_csv_tolerantly or read_csv_tolerantly from interop.plugins.shared.csv_input"
 
-# The dotted call, as the source writes it, and the reader that holds the rule instead.
+# The call as the library states it, and the reader that holds the rule instead. The check
+# resolves what a module imports, so an alias such as ``pl`` or a plain ``loads`` is the
+# same call as the full name here.
 FORBIDDEN_CALLS: dict[str, str] = {
     "json.load": _JSON_READER,
     "json.loads": _JSON_READER,
-    "pl.read_csv": _CSV_READER,
-    "pl.scan_csv": _CSV_READER,
-    "pl.read_excel": _CSV_READER,
     "polars.read_csv": _CSV_READER,
     "polars.scan_csv": _CSV_READER,
     "polars.read_excel": _CSV_READER,
+    "polars.read_json": _JSON_READER,
+    "polars.read_ndjson": _JSON_READER,
+    "pandas.read_csv": _CSV_READER,
+    "pandas.read_excel": _CSV_READER,
+    "pandas.read_json": _JSON_READER,
 }
 
 # A method of an object, whose receiver the check cannot name.
@@ -53,6 +61,8 @@ FORBIDDEN_MODULES: dict[str, str] = {
     "xml.etree.ElementTree": _XML_READER,
     "xml.dom": _XML_READER,
     "xml.sax": _XML_READER,
+    "xml.parsers": _XML_READER,
+    "xml.parsers.expat": _XML_READER,
     "lxml": _XML_READER,
     "lxml.etree": _XML_READER,
 }
@@ -69,7 +79,7 @@ def check_plugin_parsing(plugin_roots: Iterable[Path]) -> list[str]:
         for root in plugin_roots
         if (root / SOURCE_CATEGORY).is_dir()
         for path in sorted((root / SOURCE_CATEGORY).rglob("*.py"))
-        for error in _check_file(path)
+        for error in _list_file_reasons(path)
     ]
 
 
@@ -77,24 +87,42 @@ def check_plugin_parsing(plugin_roots: Iterable[Path]) -> list[str]:
 _Checked = ast.Call | ast.Import | ast.ImportFrom
 
 
-def _check_file(path: Path) -> list[str]:
+def _list_file_reasons(path: Path) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    origins = _build_import_origins(tree)
     return [
         f"{path}:{node.lineno}: {reason}"
         for node in ast.walk(tree)
         if isinstance(node, _Checked)
-        for reason in _list_reasons(node)
+        for reason in _list_reasons(node, origins)
     ]
 
 
-def _list_reasons(node: _Checked) -> list[str]:
+def _build_import_origins(tree: ast.Module) -> dict[str, str]:
+    """What each name a module imports stands for, so an alias names the same call.
+
+    ``import polars as pl`` makes ``pl`` stand for ``polars`` and ``from json import loads``
+    makes ``loads`` stand for ``json.loads``.
+    """
+    origins: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                origins[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                origins[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return origins
+
+
+def _list_reasons(node: _Checked, origins: dict[str, str]) -> list[str]:
     if isinstance(node, ast.Call):
-        return _list_call_reasons(node)
+        return _list_call_reasons(node, origins)
     return _list_import_reasons(node)
 
 
-def _list_call_reasons(node: ast.Call) -> list[str]:
-    called = ast.unparse(node.func)
+def _list_call_reasons(node: ast.Call, origins: dict[str, str]) -> list[str]:
+    called = _build_origin(ast.unparse(node.func), origins)
     if called in FORBIDDEN_CALLS:
         return [f"a source must not call {called}; read the file with {FORBIDDEN_CALLS[called]}"]
     if isinstance(node.func, ast.Attribute) and node.func.attr in FORBIDDEN_METHODS:
@@ -106,12 +134,24 @@ def _list_call_reasons(node: ast.Call) -> list[str]:
     return []
 
 
+def _build_origin(called: str, origins: dict[str, str]) -> str:
+    """The call as the library states it, with the name the module imported resolved."""
+    head, _, rest = called.partition(".")
+    origin = origins.get(head, head)
+    return f"{origin}.{rest}" if rest else origin
+
+
 def _list_import_reasons(node: ast.Import | ast.ImportFrom) -> list[str]:
-    return [
-        f"a source must not import {module}; read the file with {FORBIDDEN_MODULES[module]}"
-        for module in _list_imported_modules(node)
-        if module in FORBIDDEN_MODULES
-    ]
+    """One message for an import that names a parser module, however deeply it names it.
+
+    ``from xml.etree import ElementTree`` names two modules the check forbids, and one
+    import is one fault, so the most exact of them is the one it reports.
+    """
+    forbidden = [module for module in _list_imported_modules(node) if module in FORBIDDEN_MODULES]
+    if not forbidden:
+        return []
+    module = max(forbidden, key=len)
+    return [f"a source must not import {module}; read the file with {FORBIDDEN_MODULES[module]}"]
 
 
 def _list_imported_modules(node: ast.Import | ast.ImportFrom) -> list[str]:

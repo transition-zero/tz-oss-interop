@@ -31,7 +31,6 @@ vocabulary in ``plexos_units``.
 from __future__ import annotations
 
 import logging
-import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,8 +41,8 @@ import polars as pl
 from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
-from interop.plugins.shared.csv_input import record_ragged_rows_of_file, scan_csv_tolerantly
-from interop.plugins.shared.parse_faults import ParseFaultLog
+from interop.plugins.shared.csv_input import scan_csv_tolerantly, write_repaired_csv
+from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaultLog
 from interop.plugins.shared.plexos_constants import (
     DATED_PROPERTY_COLUMNS,
     MEMBERSHIP_COLUMNS,
@@ -100,6 +99,7 @@ from interop.plugins.sources.plexos_scenarios import (
     Priority,
     ScenarioOverlay,
     build_scenario_overlay,
+    report_unread_read_orders,
 )
 from interop.plugins.sources.plexos_tables import (
     CLASS_ID,
@@ -127,8 +127,8 @@ log = logging.getLogger(__name__)
 
 _TOPOLOGY_SUBDIR = "topology"
 
-# What one record of a PLEXOS XML is, in the document's own terms: a row of a t_ table.
-_XML_RECORD = "t_ table row"
+# What one record of a PLEXOS XML is, where the reader does not yet know its t_ table.
+_XML_RECORD = "record"
 
 # The columns each resolved table keeps even where the model staged no row of it.
 _RESOLVED_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -136,6 +136,9 @@ _RESOLVED_COLUMNS: dict[str, tuple[str, ...]] = {
     PlexosResolvedTable.PROPERTIES: PROPERTY_COLUMNS,
     PlexosResolvedTable.DATED_PROPERTIES: DATED_PROPERTY_COLUMNS,
 }
+# The columns of the resolved properties table that hold a number and not a name.
+_NUMERIC_PROPERTY_COLUMNS = (PlexosPropertyCol.VALUE, PlexosPropertyCol.SCALING)
+
 _CATEGORY_TABLE = "t_category"
 _COLLECTION_TABLE = "t_collection"
 _CATEGORY_ID = "category_id"
@@ -237,7 +240,11 @@ class StagePlexosXml(StagedSource):
             staging_dir=staging_dir,
             source_topology=self._stage_topology(resolved, staging_dir),
             source_time_series=self._stage_all_series(resolved, package, staging_dir, chronology),
-            validation_errors=faults.errors + dropped.errors,
+            validation_errors=(
+                faults.errors
+                + dropped.errors
+                + report_unread_read_orders(overlay, StagePlexosXml.name)
+            ),
         )
 
     def _stage_all_series(
@@ -270,17 +277,21 @@ class StagePlexosXml(StagedSource):
             )
         return params
 
-    def _parse_tables(self, path: Location, log: ParseFaultLog) -> RowsByTable:
+    def _parse_tables(self, path: Location, faults_log: ParseFaultLog) -> RowsByTable:
         """Every record of the XML, by table, with each fault repaired or left out.
 
         A fault in the bytes of an export never stops the staging run, so the document is
         repaired first and a record that is still not well formed is left out on its own.
+        A record that states no field at all carries nothing a later step can resolve.
         """
-        faults = log.build_faults(str(path))
+        faults = faults_log.build_faults(str(path))
         with self._fs.open_read(path) as xml_file:
             data = xml_file.read()
         tables: RowsByTable = {}
         for record in read_xml_records(repair_xml_bytes(data, faults, _XML_RECORD), faults):
+            if not record.fields:
+                faults.record(_build_empty_record_fault(record.name))
+                continue
             tables.setdefault(record.name, []).append(dict(record.fields))
         faults.warn()
         return tables
@@ -412,8 +423,9 @@ class _Spool:
     export names but the package omits leaves out that one profile rather than stopping the
     translation.
 
-    A row of a data file that states more fields than its header is kept and named, because
-    Polars would otherwise refuse the whole file from inside a later step.
+    A fault in the bytes of a data file, and a row of it that states more fields than its
+    header, are both repaired and named here, because Polars would otherwise refuse the
+    whole file from inside a later step.
     """
 
     def __init__(
@@ -426,31 +438,23 @@ class _Spool:
         self._scans: dict[str, pl.LazyFrame | None] = {}
 
     def find_scan(self, relative: str) -> pl.LazyFrame | None:
-        """The scanned data file, or None where the package omits it. The first call copies it."""
+        """The scanned data file, or None where the package omits it. The first call stages it."""
         if relative not in self._scans:
             target = self._scratch_dir / f"{len(self._scans)}.csv"
             try:
-                self._copy_csv(relative, target)
+                self._stage_csv(relative, target)
             except OSError:
                 self._scans[relative] = None
             else:
-                self._record_faults(relative, target)
                 self._scans[relative] = _scan_csv(target)
         return self._scans[relative]
 
-    def _record_faults(self, relative: str, target: Path) -> None:
+    def _stage_csv(self, relative: str, target: Path) -> None:
+        """Stage the data file to scratch, repaired. Raises ``OSError`` where it is absent."""
         faults = self._faults.build_faults(relative)
-        record_ragged_rows_of_file(target, faults)
+        with self._fs.open_read(self._fs.resolve(self._xml_path, relative)) as source:
+            write_repaired_csv(source, target, faults)
         faults.warn()
-
-    def _copy_csv(self, relative: str, target: Path) -> None:
-        """Copy the data file to scratch in blocks. Raises ``OSError`` where it is absent."""
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with (
-            self._fs.open_read(self._fs.resolve(self._xml_path, relative)) as source,
-            open(target, "wb") as scratch,
-        ):
-            shutil.copyfileobj(source, scratch)
 
 
 def _scan_csv(path: Path) -> pl.LazyFrame:
@@ -460,11 +464,28 @@ def _scan_csv(path: Path) -> pl.LazyFrame:
 def _build_empty_table(name: str) -> pl.DataFrame:
     """A table of no rows, holding the columns of the resolved table of that name.
 
-    Each column takes the null type, which Polars casts to whatever a later expression
-    needs, so a step reading a column of a table that staged no row finds it either way.
+    Each column takes the type the same column takes in a table that holds rows, so a
+    step reading a table that staged no row finds the column it expects: a key column
+    joins against a column of names, and a value column compares against a number.
     """
     columns = _RESOLVED_COLUMNS.get(name, ())
-    return pl.DataFrame(schema={column: pl.Null for column in columns})
+    return pl.DataFrame(schema={column: _build_column_type(name, column) for column in columns})
+
+
+def _build_column_type(table: str, column: str) -> pl.DataType:
+    is_numeric = table == PlexosResolvedTable.PROPERTIES and column in _NUMERIC_PROPERTY_COLUMNS
+    return pl.Float64() if is_numeric else pl.String()
+
+
+def _build_empty_record_fault(name: str) -> ParseFault:
+    return ParseFault(
+        place="the record itself",
+        character=f"<{name}/>",
+        reason="the record states no field",
+        outcome="the record is left out, because no later step can resolve it",
+        kind=FaultKind.SKIPPED,
+        unit=name,
+    )
 
 
 def _build_pattern_calendar(

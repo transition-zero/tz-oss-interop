@@ -71,12 +71,14 @@ class CsvReader(StagedSource):
 
 A fault in the bytes of a model never ends a translation, so a source parses its input
 through a reader in `interop/plugins/shared/`, not through a library call of its own:
-`read_xml_records` for XML, `read_json_object` for JSON, and `scan_csv_tolerantly` or
-`read_csv_tolerantly` for CSV. Each one repairs what it can repair, such as a control
-character or a byte of cp1252, leaves out the smallest unit it cannot read, and records
-every fault as a WARNING finding in `validation-report.md` that names the file, the place
-and the character. `interop-lint-plugin-parsing` fails a source that calls a parser itself;
-see [Plugin-contract lints](#plugin-contract-lints).
+`read_xml_records` for XML, `read_json_object` for JSON, and `read_csv_tolerantly` for a
+CSV it holds in memory. Each one repairs what it can repair, such as a control character
+or a byte of cp1252, leaves out the smallest unit it cannot read, and records every fault
+as a WARNING finding in `validation-report.md` that names the file, the place and the
+character. A CSV too large to hold in memory goes to local scratch through
+`write_repaired_csv`, which repairs it in blocks and names each ragged row, and
+`scan_csv_tolerantly` then scans what it wrote. `interop-lint-plugin-parsing` fails a
+source that calls a parser itself; see [Plugin-contract lints](#plugin-contract-lints).
 
 A Source's `__init__` may take a `fs: FilesystemPort` to read through the
 configured outbound adapter rather than touching the disk directly (it hands paths
@@ -729,7 +731,7 @@ Each takes the directories to scan as positional arguments and defaults to `plug
 
 **`interop-lint-plugin-filesystem`** enforces `FilesystemPort`. It is a per-function taint analysis: a `params` field whose name contains `path`, and everything derived from it, may only be handed to a method on `self._fs`. Passing it to `open`, `h5py.File`, `Path.mkdir` or a library export call writes the local disk directly, which breaks the moment the port is backed by a root remap or remote storage. f-strings don't propagate taint, so a path may still appear in an error message, and scratch derived from `staging_dir` is exempt in a source because it is process-local by contract. Steps and validators are held to a stricter rule — no `open`, no `Path(...)`, no `staging_dir` — because they transform in-memory `State` and have nothing to read or write. Outbound adapters are not checked: implementing the port is what they are for.
 
-**`interop-lint-plugin-parsing`** keeps a source behind the tolerant readers in `interop/plugins/shared/`. A library call such as `ET.parse`, `json.load` or `pl.read_csv` fails the whole file over one byte that a model tool wrote, with a message that names neither the file nor the place, and a translation must never end that way. So a module under a `sources` directory may not call one: it reads XML with `read_xml_records`, JSON with `read_json_object` and CSV with `scan_csv_tolerantly` or `read_csv_tolerantly`, each of which repairs the faults that belong to the bytes, leaves out the smallest unit it cannot read and records every fault as a validation finding. The check also fails `model_validate_json` over the bytes of an input, because a pydantic parse of raw bytes skips the repair; read the document first, then validate the object it gives. Only the `sources` category is checked, since only a source reads a file of a model.
+**`interop-lint-plugin-parsing`** keeps a source behind the tolerant readers in `interop/plugins/shared/`. A library call such as `ET.parse`, `json.load` or `pl.read_csv` fails the whole file over one byte that a model tool wrote, with a message that names neither the file nor the place, and a translation must never end that way. So a module under a `sources` directory may not call one: it reads XML with `read_xml_records`, JSON with `read_json_object` and CSV with `read_csv_tolerantly` or `write_repaired_csv`, each of which repairs the faults that belong to the bytes, leaves out the smallest unit it cannot read and records every fault as a validation finding. The check resolves what the module imports, so `import polars as pl` and `from json import loads` fail on the same rule as the full names. It also fails `model_validate_json` over the bytes of an input, because a pydantic parse of raw bytes skips the repair; read the document first, then validate the object it gives. Only the `sources` category is checked, since only a source reads a file of a model.
 
 Each one is also importable, for a project that would rather drive them from its own test suite than from pre-commit:
 

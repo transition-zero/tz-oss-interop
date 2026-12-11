@@ -20,7 +20,7 @@ import yaml
 from interop_testing import write_pipeline, write_project_plugin
 from pytest_bdd import given, parsers, then, when
 
-from tests.step_defs.conftest import PLEXOS_MAPPINGS_PATH, invoke_translate
+from tests.step_defs.conftest import PLEXOS_MAPPINGS_PATH, invoke_translate, invoke_validate
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -264,6 +264,20 @@ def run_translate_plexos_to_pypsa(
         user_mappings_path=PLEXOS_MAPPINGS_PATH,
         source_path=str(Path(xml_path)),
         sink_0_output_path=sink_output,
+    )
+
+
+@when(parsers.re(r'I run validate against "(?P<xml_path>[^"]+)" pipeline "(?P<pipeline>[^"]+)"$'))
+def run_validate_plexos_to_pypsa(
+    monkeypatch: pytest.MonkeyPatch, xml_path: str, pipeline: str
+) -> None:
+    invoke_validate(
+        monkeypatch,
+        "plexos",
+        "pypsa",
+        pipeline,
+        user_mappings_path=PLEXOS_MAPPINGS_PATH,
+        source_path=str(Path(xml_path)),
     )
 
 

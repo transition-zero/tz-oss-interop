@@ -11,12 +11,17 @@ Two faults are common in an export that a model tool wrote and no parser has rea
 Both faults are a property of one byte, so both are repaired and no record is lost. A reader
 records each repair and carries on. Everything structural belongs to one format, so it stays
 in the reader of that format.
+
+A repair of the second kind writes two bytes where it read one, so it moves every byte after
+it. The ``TextOrigin`` that travels with the repaired bytes maps an offset back, so a reader
+of the repaired bytes still names the place that the file itself states.
 """
 
 from __future__ import annotations
 
 import codecs
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 from interop.plugins.shared.parse_faults import (
     FaultKind,
@@ -24,6 +29,8 @@ from interop.plugins.shared.parse_faults import (
     ParseFault,
     ParseFaults,
     Place,
+    Shift,
+    TextOrigin,
 )
 
 # XML 1.0 allows the tab, the newline and the carriage return, and no other control character.
@@ -31,34 +38,97 @@ _ALLOWED_CONTROL_BYTES = (0x09, 0x0A, 0x0D)
 _FORBIDDEN_CONTROL_BYTES = bytes(byte for byte in range(0x20) if byte not in _ALLOWED_CONTROL_BYTES)
 _TO_SPACES = bytes.maketrans(_FORBIDDEN_CONTROL_BYTES, b" " * len(_FORBIDDEN_CONTROL_BYTES))
 
-_REPLACEMENT_CHARACTER = "�".encode()
+_REPLACEMENT_CHARACTER = "\N{REPLACEMENT CHARACTER}".encode()
 
-# The encoding a model tool writes while its declaration states UTF-8. Reading the byte this
-# way recovers the character the author typed, where dropping it loses a letter of a name.
+# The encoding a model tool writes while its declaration states UTF-8, so reading the byte
+# this way recovers the letter that the author typed.
 _FALLBACK_ENCODING = "cp1252"
 
-# Each fault costs one decode of the block that holds it, so the block bounds that cost: a
-# file holding thousands of faults would otherwise decode its whole remainder once per fault.
+# A fault costs one decode of the block that holds it, so a file of thousands of faults
+# stays linear in its own size.
 _BLOCK_BYTES = 1 << 16
 
+# A mark that states the file is not UTF-8 at all, and the encoding that it is.
+_ENCODING_MARKS = (
+    (codecs.BOM_UTF32_LE, "utf-32-le"),
+    (codecs.BOM_UTF32_BE, "utf-32-be"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"),
+    (codecs.BOM_UTF16_BE, "utf-16-be"),
+)
 
-def repair_text_bytes(data: bytes, faults: ParseFaults, unit: str) -> bytes:
+# A Windows tool writes UTF-16 with no mark, so a pattern states each byte of the first
+# element, and one NUL at the start of a single-byte file is then no wide encoding.
+_WIDE_STARTS = (
+    ((0x3C, 0x00, 0x00, 0x00), "utf-32-le"),
+    ((0x00, 0x00, 0x00, 0x3C), "utf-32-be"),
+    ((0x3C, 0x00, None, 0x00), "utf-16-le"),
+    ((0x00, 0x3C, 0x00, None), "utf-16-be"),
+)
+
+
+@dataclass(frozen=True)
+class RepairedText:
+    """The bytes a reader reads, and where an offset in them sits in the file it came from."""
+
+    data: bytes
+    origin: TextOrigin
+
+
+def repair_text_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedText:
     """The same bytes, with every byte-level fault corrected and recorded.
 
     ``unit`` is the format's own word for the record a fault sits in, which the finding
     names, such as ``t_object`` for a PLEXOS XML.
     """
-    index = LineIndex(data)
-    repaired = _repair_control_bytes(data, index, faults, unit)
-    return _repair_encoding(repaired, index, faults, unit)
+    text = _build_utf8_bytes(data)
+    index = LineIndex(text)
+    repair = _EncodingRepair(_repair_control_bytes(text, index, faults, unit), index, faults, unit)
+    repaired = repair.build_bytes()
+    return RepairedText(repaired, TextOrigin(text, repair.shifts))
+
+
+def _build_utf8_bytes(data: bytes) -> bytes:
+    """The file as UTF-8, where a mark or a first element says that it states another encoding.
+
+    A UTF-16 file is valid XML and valid JSON, so this is no fault and nothing records it.
+    Every byte-level repair after this one works on one byte at a time, which only holds
+    where one byte is one unit of the encoding.
+    """
+    if data.startswith(codecs.BOM_UTF8):
+        return data[len(codecs.BOM_UTF8) :]
+    encoding = _find_wide_encoding(data)
+    if encoding is None:
+        return data
+    try:
+        return data.decode(encoding).encode("utf-8")
+    except (UnicodeDecodeError, UnicodeEncodeError, LookupError):
+        return data
+
+
+def _find_wide_encoding(data: bytes) -> str | None:
+    """The encoding of a file that states more than one byte for each character, or None."""
+    for mark, encoding in _ENCODING_MARKS:
+        if data.startswith(mark):
+            return encoding
+    head = tuple(data[:4])
+    if len(head) < 4:
+        return None
+    for pattern, encoding in _WIDE_STARTS:
+        if _is_wide_start(pattern, head):
+            return encoding
+    return None
+
+
+def _is_wide_start(pattern: tuple[int | None, ...], head: tuple[int, ...]) -> bool:
+    return all(wanted is None or wanted == byte for wanted, byte in zip(pattern, head, strict=True))
 
 
 def _repair_control_bytes(data: bytes, index: LineIndex, faults: ParseFaults, unit: str) -> bytes:
     """Every control character the rules forbid, as a space."""
     repaired = data.translate(_TO_SPACES)
     if repaired != data:
-        # Sorted, because the search runs one byte value at a time and a reader of the
-        # report expects the faults of a file in the order the file states them.
+        # Sorted, because the search runs one byte value at a time and the report states
+        # the faults of a file in the order the file states them.
         for at in sorted(_find_control_bytes(data)):
             faults.record(_build_control_fault(data[at], index.build_place(at), unit))
     return repaired
@@ -84,16 +154,15 @@ def _build_control_fault(byte: int, place: Place, unit: str) -> ParseFault:
     )
 
 
-def _repair_encoding(data: bytes, index: LineIndex, faults: ParseFaults, unit: str) -> bytes:
-    """Every byte that starts no valid UTF-8 sequence, read as cp1252 instead."""
-    return _EncodingRepair(data, index, faults, unit).build_bytes()
-
-
 class _EncodingRepair:
     """One pass over the bytes, replacing each byte that starts no valid UTF-8 sequence.
 
     The pass works in blocks. A fault costs one decode of the block that holds it, so a
     file holding thousands of faults stays linear in the size of the file.
+
+    cp1252 states one character in one byte and UTF-8 states most of them in two, so each
+    repair moves the bytes after it. ``shifts`` is what moved, which a reader of the output
+    needs to name a place that the file itself states.
     """
 
     def __init__(self, data: bytes, index: LineIndex, faults: ParseFaults, unit: str) -> None:
@@ -103,6 +172,8 @@ class _EncodingRepair:
         self._faults = faults
         self._unit = unit
         self._pieces: list[bytes] = []
+        self._written = 0
+        self.shifts: list[Shift] = []
 
     def build_bytes(self) -> bytes:
         """The repaired bytes, or the same bytes where the whole file already decodes."""
@@ -125,11 +196,16 @@ class _EncodingRepair:
             _, consumed = codecs.utf_8_decode(block, "strict", end >= len(self._data))
         except UnicodeDecodeError as fault:
             at = cursor + fault.start
-            self._pieces.append(self._data[cursor:at])
-            self._pieces.append(self._convert_byte(at))
+            self._keep(self._data[cursor:at])
+            self._keep(self._convert_byte(at))
+            self.shifts.append(Shift(end=self._written, origin=at + 1))
             return at + 1
-        self._pieces.append(self._data[cursor : cursor + consumed])
+        self._keep(self._data[cursor : cursor + consumed])
         return cursor + consumed
+
+    def _keep(self, piece: bytes) -> None:
+        self._pieces.append(piece)
+        self._written += len(piece)
 
     def _convert_byte(self, at: int) -> bytes:
         """The byte as cp1252 states it, or U+FFFD where cp1252 states no character."""
