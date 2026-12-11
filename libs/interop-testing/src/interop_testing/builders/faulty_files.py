@@ -1,0 +1,218 @@
+"""Put one fault into a file a builder already wrote.
+
+A model tool writes a file that no parser has read since, so a real input holds faults a
+builder never makes on purpose: a control character in a name, a byte of cp1252 under a
+UTF-8 declaration, an ``&`` that starts no entity reference, a tag that closes the wrong
+element, a record that states no end tag, a file that stops in the middle of a record, a
+blank line before the declaration, a field of a CSV holding a bare quote, a field of a CSV
+holding a line end inside its quotes, a CSV whose lines end with a carriage return alone, a
+CSV of no row, and a row of a CSV holding more fields than its header.
+
+A test states the fault against a file that is already correct, so the scenario reads as
+the model it means with one thing wrong, and the expected output is the rest of that model.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from pathlib import Path
+
+# The escape character. Any control character other than a tab, a newline or a carriage
+# return gives the same fault, and this one is the one a spreadsheet paste leaves behind.
+CONTROL_CHARACTER = 0x1B
+
+# "é" in cp1252. A model tool writes this byte while its XML declaration states UTF-8.
+INVALID_UTF8_BYTE = 0xE9
+
+# A tab. XML allows one anywhere and JSON forbids one inside a string, so the repair of the
+# bytes leaves it alone and only a JSON reader has anything to do about it.
+RAW_TAB = 0x09
+
+# A quote inside a field of a CSV, which the rules of the format allow only as a doubled
+# pair. Polars refuses the whole file over one.
+BARE_QUOTE = 0x22
+
+# How many elements hold the text a fault names: the field, and the record around it.
+_FIELD_AND_RECORD = 2
+
+
+class FileFault(StrEnum):
+    """The faults a real input holds, named as a scenario says them."""
+
+    CONTROL_CHARACTER = "a control character"
+    INVALID_UTF8_BYTE = "a byte of cp1252"
+    BARE_AMPERSAND = "an unescaped ampersand"
+    MISMATCHED_TAG = "a mismatched tag"
+    UNCLOSED_RECORD = "a record that never closes"
+    RAW_TAB = "a raw tab"
+    BARE_QUOTE = "a field holding a bare quote"
+    QUOTED_LINE_END = "a field holding a line end inside its quotes"
+    RAGGED_ROW = "a row of too many fields"
+
+
+def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
+    """Write the file again with ``fault`` put at the first occurrence of ``inside``.
+
+    ``inside`` is text the file already holds, such as the first part of the name of one
+    object, so a scenario names the component the fault lands on rather than a byte offset.
+    The fault goes in just after that text, so a name of "Gas" inside a generator called
+    "GasOil" gives "Gas & Oil" once the reader repairs it.
+    """
+    data = path.read_bytes()
+    at = _require_occurrence(data, inside, path)
+    path.write_bytes(_WRITERS[fault](data, at, len(inside.encode())))
+
+
+def write_blank_first_line(path: Path) -> None:
+    """Write the file again with a blank line before everything it states.
+
+    An XML declaration must start the file, so this one blank line is a fault in the
+    prologue: it sits before any record, which is where a reader has the least to go on.
+    """
+    path.write_bytes(b"\n" + path.read_bytes())
+
+
+def write_carriage_return_line_ends(path: Path) -> None:
+    """Write the file again with a carriage return alone at the end of each line.
+
+    A tool of the classic Mac era writes a file this way, and Polars reads no line end in
+    such a byte, so the whole file states one row.
+    """
+    path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r"))
+
+
+def write_declared_encoding(path: Path, name: str) -> None:
+    """Write the file again with ``name`` as the encoding its declaration states.
+
+    A model that one tool of a region writes declares the narrow encoding of that region,
+    and the readers here read every byte as UTF-8.
+    """
+    data = path.read_bytes()
+    start = data.index(b"encoding=")
+    quote = data[start + len(b"encoding=") : start + len(b"encoding=") + 1]
+    end = data.index(quote, start + len(b"encoding=") + 1)
+    path.write_bytes(data[:start] + b"encoding=" + quote + name.encode() + data[end:])
+
+
+def write_empty_file(path: Path) -> None:
+    """Write the file with no byte in it, as a download that gave nothing leaves it.
+
+    The file need not exist, because a run that stopped early writes none of the files it
+    states.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+
+
+def truncate_file_inside(path: Path, inside: str) -> None:
+    """Write the file again, stopping in the middle of the first occurrence of ``inside``."""
+    data = path.read_bytes()
+    at = _require_occurrence(data, inside, path)
+    path.write_bytes(data[: at + 1])
+
+
+def _require_occurrence(data: bytes, inside: str, path: Path) -> int:
+    at = data.find(inside.encode())
+    if at == -1:
+        raise AssertionError(f"{path} holds no {inside!r}, so no fault can be put inside it")
+    return at
+
+
+def _write_control_character(data: bytes, at: int, width: int) -> bytes:
+    return _build_inserted(data, at + width, bytes([CONTROL_CHARACTER]))
+
+
+def _write_invalid_utf8_byte(data: bytes, at: int, width: int) -> bytes:
+    return _build_inserted(data, at + width, bytes([INVALID_UTF8_BYTE]))
+
+
+def _write_raw_tab(data: bytes, at: int, width: int) -> bytes:
+    return _build_inserted(data, at + width, bytes([RAW_TAB]))
+
+
+def _write_bare_quote(data: bytes, at: int, width: int) -> bytes:
+    return _build_inserted(data, at + width, bytes([BARE_QUOTE]))
+
+
+def _write_quoted_line_end(data: bytes, at: int, width: int) -> bytes:
+    """Put the named text inside quotes, with a line end inside them.
+
+    The rules of the format allow a field to hold a line end inside its quotes, so the two
+    lines are one row and the reader must report no fault at all.
+    """
+    text = data[at : at + width]
+    return data[:at] + b'"' + text[:1] + b"\n" + text[1:] + b'"' + data[at + width :]
+
+
+def _write_bare_ampersand(data: bytes, at: int, width: int) -> bytes:
+    return _build_inserted(data, at + width, b" & ")
+
+
+def _build_inserted(data: bytes, at: int, fault: bytes) -> bytes:
+    return data[:at] + fault + data[at:]
+
+
+def _write_mismatched_tag(data: bytes, at: int, width: int) -> bytes:
+    """Close an element the document never opened, just after the named text."""
+    return _build_inserted(data, at + width, b"</never_opened>")
+
+
+def _write_unclosed_record(data: bytes, at: int, width: int) -> bytes:
+    """Take out the end tag of the record that holds the named text, so it never closes.
+
+    A parser finds such a fault at the end tag of the root, a whole document after the
+    record, which is the case a reader has the least to go on.
+    """
+    name = _build_record_name(data, at)
+    start = data.find(b"</" + name + b">", at + width)
+    if start == -1:
+        raise AssertionError(f"the record <{name.decode()}> states no end tag to take out")
+    return data[:start] + data[start + len(name) + 3 :]
+
+
+def _build_record_name(data: bytes, at: int) -> bytes:
+    """The name of the record that holds the field that holds the named text.
+
+    The walk goes back over the markup. An end tag before the field belongs to a field
+    before it, so it takes the start tag that comes before it as well. What is left is the
+    field that holds the text, and then the record that holds the field.
+    """
+    found: list[bytes] = []
+    pending = 0
+    cursor = at
+    while len(found) < _FIELD_AND_RECORD and (cursor := data.rfind(b"<", 0, cursor)) != -1:
+        if data[cursor + 1 : cursor + 2] == b"/":
+            pending += 1
+        elif pending > 0:
+            pending -= 1
+        else:
+            found.append(_build_element_name(data, cursor))
+    if len(found) < _FIELD_AND_RECORD:
+        raise AssertionError("the named text sits in no record of the document")
+    return found[-1]
+
+
+def _build_element_name(data: bytes, at: int) -> bytes:
+    """The name the start tag at ``at`` states, without its attributes."""
+    name = data[at + 1 : data.index(b">", at)]
+    return name.split(b" ")[0].rstrip(b"/")
+
+
+def _write_ragged_row(data: bytes, at: int, width: int) -> bytes:
+    """Add two fields to the end of the line that holds the named text."""
+    end = data.find(b"\n", at)
+    end = len(data) if end == -1 else end
+    return data[:end] + b",91.0,92.0" + data[end:]
+
+
+_WRITERS = {
+    FileFault.CONTROL_CHARACTER: _write_control_character,
+    FileFault.INVALID_UTF8_BYTE: _write_invalid_utf8_byte,
+    FileFault.RAW_TAB: _write_raw_tab,
+    FileFault.BARE_QUOTE: _write_bare_quote,
+    FileFault.QUOTED_LINE_END: _write_quoted_line_end,
+    FileFault.BARE_AMPERSAND: _write_bare_ampersand,
+    FileFault.MISMATCHED_TAG: _write_mismatched_tag,
+    FileFault.UNCLOSED_RECORD: _write_unclosed_record,
+    FileFault.RAGGED_ROW: _write_ragged_row,
+}

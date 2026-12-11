@@ -7,7 +7,6 @@ package that reads the result opens both, so one source stages both.
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import IO, Any, ClassVar, NamedTuple
@@ -19,8 +18,11 @@ from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
 from interop.core.reporting import EventRecorder
+from interop.plugins.shared.binary_input import INFRASTORE_COMPANION, read_binary_container
 from interop.plugins.shared.constants import Framework, StagedTimeSeriesCol
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
+from interop.plugins.shared.json_input import read_json_object
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.power_systems_investments_schema import (
     PORTFOLIO_SERIES_YEAR,
     PortfolioColumn,
@@ -46,9 +48,13 @@ from interop.plugins.shared.sienna_investments_constants import (
     SiennaSupplementalAttributeAssociationCol as Association,
 )
 from interop.plugins.shared.warning_text import name_a_few
-from interop.plugins.sources.stage_sienna_system_json import load_series_store, stage_system
+from interop.plugins.sources.stage_sienna_system_json import (
+    StagedSystem,
+    load_series_store,
+    stage_system,
+)
 from interop.ports.errors import MissingInputError
-from interop.ports.outbound.filesystem import FilesystemPort, InputFile
+from interop.ports.outbound.filesystem import FilesystemPort, InputFile, Location, location_name
 from interop.ports.outbound.reporting import EventKind, SourceField, TranslationEvent
 
 log = logging.getLogger(__name__)
@@ -100,15 +106,15 @@ class StageSiennaPortfolioJson(StagesExtensionsSidecar, StagedSource):
                 f"{type(self).__name__} requires {StageSiennaPortfolioJsonParams.__name__}, "
                 f"got {type(params).__name__}"
             )
-        system = self._read_json(params.system_json_path, "system JSON")
-        portfolio = self._read_json(params.portfolio_json_path, "portfolio JSON")
+        faults = ParseFaultLog(self.name)
+        system = self._read_json(params.system_json_path, "system JSON", faults)
+        portfolio = self._read_json(params.portfolio_json_path, "portfolio JSON", faults)
         if not self._fs.can_read(params.time_series_h5_path):
             raise MissingInputError(
                 self.name, "InfraStore companion", f"{params.time_series_h5_path}"
             )
 
-        with self._fs.open_read(params.time_series_h5_path) as h5_file:
-            staged = stage_system(system, h5_file, staging_dir)
+        staged = self._stage_system(system, params.time_series_h5_path, staging_dir)
         frames = {**staged.topology, **stage_portfolio(portfolio, staging_dir)}
         return State(
             staging_dir=staging_dir,
@@ -117,8 +123,19 @@ class StageSiennaPortfolioJson(StagesExtensionsSidecar, StagedSource):
                 **staged.time_series,
                 **self._stage_portfolio_series(portfolio, params, staging_dir),
             },
-            source_extensions=self._stage_extensions_sidecar(params.extensions_json_path),
+            source_extensions=self._stage_extensions_sidecar(params.extensions_json_path, faults),
+            validation_errors=faults.errors,
         )
+
+    def _stage_system(
+        self, system: dict[str, Any], h5_path: Location, staging_dir: Path
+    ) -> StagedSystem:
+        with self._fs.open_read(h5_path) as h5_file:
+            return read_binary_container(
+                lambda: stage_system(system, h5_file, staging_dir),
+                location_name(h5_path),
+                INFRASTORE_COMPANION,
+            )
 
     def _stage_portfolio_series(
         self,
@@ -162,11 +179,13 @@ class StageSiennaPortfolioJson(StagesExtensionsSidecar, StagedSource):
             names = [f"{owner_type}/{owner_id}" for owner_type, owner_id in unowned]
             log.warning(_UNOWNED_WARNING, self.name, len(names), name_a_few(names))
 
-    def _read_json(self, path: InputFile, description: str) -> dict[str, Any]:
+    def _read_json(
+        self, path: InputFile, description: str, faults: ParseFaultLog
+    ) -> dict[str, Any]:
         if not self._fs.can_read(path):
             raise MissingInputError(self.name, description, f"{path}")
         with self._fs.open_read(path) as handle:
-            document: dict[str, Any] = json.load(handle)
+            document: dict[str, Any] = read_json_object(handle, faults.build_faults(str(path)))
         return document
 
 

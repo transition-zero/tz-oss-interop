@@ -433,6 +433,13 @@ def given_model_contains_scenario_with_read_order(
     plexos_model_builder.add_scenario(name, read_order=read_order)
 
 
+@given(parsers.parse('the model contains scenario "{name}" with a blank read order'))
+def given_model_contains_scenario_with_a_blank_read_order(
+    plexos_model_builder: PlexosModelBuilder, name: str
+) -> None:
+    plexos_model_builder.add_scenario(name, read_order="")
+
+
 @given(parsers.parse('the model contains model "{name}"'))
 def given_model_contains_model(plexos_model_builder: PlexosModelBuilder, name: str) -> None:
     plexos_model_builder.add_model(name)

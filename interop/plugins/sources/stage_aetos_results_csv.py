@@ -14,7 +14,10 @@ from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.constants import Framework
+from interop.plugins.shared.csv_input import CSV_RECORD
 from interop.plugins.shared.osemosys_sienna_translations._canonical import list_model_years
+from interop.plugins.shared.parse_faults import ParseFaults
+from interop.plugins.shared.text_repair import repair_text_bytes
 from interop.plugins.shared.yearly_results_csv_constants import (
     YEARLY_RESULTS_KEY,
     YEARLY_RESULTS_STAGING_PARQUET,
@@ -50,18 +53,22 @@ class StageAetosResultsCsv(StageOsemosysCsv, StagedSource):
         state = super().load_into_state(results_params, staging_dir)
         model_years = list_model_years(state)
         _reject_unknown_first_year(model_years, results_params.first_year)
-        raw = self._read_results_csv(results_params.results_csv_path)
+        faults = self._faults.build_faults(str(results_params.results_csv_path))
+        raw = self._read_results_csv(results_params.results_csv_path, faults)
         value_years = _list_value_years(model_years, results_params.first_year)
         _reject_wrong_first_year(model_years, value_years, find_value_count(raw))
         parsed = parse_results_rows(raw, value_years)
         report_left_out_rows(parsed, ReportedSource(Framework.AETOS, self._recorder))
         state.source_time_series[YEARLY_RESULTS_KEY] = _write_rows(parsed.rows, staging_dir)
+        # The model files are read before this one, so this file's faults join the state here.
+        state.validation_errors.extend(faults.errors)
         return state
 
-    def _read_results_csv(self, results_csv_path: Path | str) -> bytes:
+    def _read_results_csv(self, results_csv_path: Path | str, faults: ParseFaults) -> bytes:
         if not self._fs.can_read(results_csv_path):
             raise MissingInputError(self.name, _RESULTS_CSV_DESCRIPTION, f"{results_csv_path}")
-        raw = self._fs.read_bytes(results_csv_path)
+        raw = repair_text_bytes(self._fs.read_bytes(results_csv_path), faults, CSV_RECORD).data
+        faults.warn()
         if not raw.strip():
             raise UserInputError(
                 f"Source node {self.name!r} read an empty {_RESULTS_CSV_DESCRIPTION}: "

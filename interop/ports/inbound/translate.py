@@ -8,6 +8,8 @@ import humanize
 
 from interop.ports.inbound.overrides import NodeOverrides
 from interop.ports.outbound.filesystem import Location
+from interop.ports.outbound.validation import EnergyModelValidationError
+from interop.ports.outbound.validation_report import DEFAULT_VALIDATION_REPORT_PATH
 
 PROJECT_WRITES_LABEL = "wrote"
 HANDOFF_WRITES_LABEL = "wrote hand-off files"
@@ -30,12 +32,26 @@ class FileWrite:
 @dataclass
 class TranslateResult:
     writes: list[FileWrite] = field(default_factory=list)
+    errors: list[EnergyModelValidationError] = field(default_factory=list)
 
     def summary(self, pipeline: str, duration_seconds: float) -> str:
         duration = humanize.precisedelta(
             timedelta(seconds=duration_seconds), minimum_unit="milliseconds"
         )
-        return "; ".join([f"translated {pipeline} in {duration}", *self._describe_writes()])
+        return "; ".join(
+            [
+                f"translated {pipeline} in {duration}",
+                *self._describe_writes(),
+                *self._describe_findings(),
+            ]
+        )
+
+    def _describe_findings(self) -> list[str]:
+        """Name the findings, so a run that left part of the input behind never reads as clean."""
+        if not self.errors:
+            return []
+        issues = "problem" if len(self.errors) == 1 else "problems"
+        return [f"recorded {len(self.errors)} input {issues} in {DEFAULT_VALIDATION_REPORT_PATH}"]
 
     def _describe_writes(self) -> list[str]:
         groups = [

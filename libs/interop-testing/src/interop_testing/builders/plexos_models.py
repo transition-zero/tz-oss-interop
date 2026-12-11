@@ -429,13 +429,14 @@ class PlexosModelBuilder(ResourceBuilder):
         for scenario in scenarios or []:
             self._membership_id(MODEL_CLASS, name, SCENARIO_CLASS, scenario, SCENARIOS_COLLECTION)
 
-    def add_scenario(self, name: str, read_order: int | None = None) -> None:
+    def add_scenario(self, name: str, read_order: int | str | None = None) -> None:
+        """One Scenario. A ``read_order`` of text is what a hand-edited export stated."""
         self._check_not_saved(f"scenario {name!r}")
         self._add_system_object(SCENARIO_CLASS, name, SCENARIOS_COLLECTION)
         if read_order is not None:
             self._set_read_order(name, read_order)
 
-    def _set_read_order(self, scenario: str, read_order: int) -> None:
+    def _set_read_order(self, scenario: str, read_order: int | str) -> None:
         self._attribute_data_rows.append(
             {
                 "object_id": self._object_id(SCENARIO_CLASS, scenario),

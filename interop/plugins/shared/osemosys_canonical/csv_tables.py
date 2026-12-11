@@ -141,8 +141,9 @@ def _build_error_summary(error: Exception) -> str:
 
 def _parse_csv_table(content: bytes) -> pl.DataFrame:
     """Schema inference turns a set member such as `01` into the number 1, so read every column
-    as a string."""
-    return pl.read_csv(content, infer_schema=False).rename(str.strip)
+    as a string. A row stating more fields than the header keeps the fields the header names,
+    so one such row costs its own fields rather than the whole table."""
+    return pl.read_csv(content, infer_schema=False, truncate_ragged_lines=True).rename(str.strip)
 
 
 def _build_empty_table(declaration: RawDeclaration) -> pl.DataFrame:

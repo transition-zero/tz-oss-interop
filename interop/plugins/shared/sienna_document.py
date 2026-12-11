@@ -23,6 +23,8 @@ from power_openapi_models.timeseries import models as timeseries_models
 from power_openapi_models.timeseries.models import TimeSeriesAssociation
 from pydantic import BaseModel, ValidationError
 
+from interop.plugins.shared.json_input import read_json_object
+from interop.plugins.shared.parse_faults import ParseFaults
 from interop.plugins.shared.sienna_constants import (
     SiennaACBusCol,
     SiennaArcCol,
@@ -88,9 +90,9 @@ def find_sdk_model(type_name: str) -> type[BaseModel] | None:
     return None
 
 
-def read_system_document(stream: IO[bytes]) -> dict[str, Any]:
+def read_system_document(stream: IO[bytes], faults: ParseFaults) -> dict[str, Any]:
     """Parse a system document and keep the rows that the SDK accepts, as raw dicts."""
-    raw = json.load(stream)
+    raw = read_json_object(stream, faults)
     if not isinstance(raw, dict):
         raise UserInputError(
             f"The system document root must be an object, got {type(raw).__name__}."

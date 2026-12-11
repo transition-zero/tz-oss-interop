@@ -8,9 +8,12 @@ read at all.
 
 from __future__ import annotations
 
+import logging
+import math
 from dataclasses import dataclass
 
 from interop.plugins.shared.plexos_constants import PlexosClass
+from interop.plugins.shared.warning_text import name_a_few
 from interop.plugins.sources.plexos_tables import (
     CHILD_OBJECT_ID,
     CLASS_ID,
@@ -25,6 +28,12 @@ from interop.plugins.sources.plexos_tables import (
     class_id_of,
     objects_of_class,
 )
+from interop.ports.outbound.validation import (
+    EnergyModelValidationError as ValidationError,
+)
+from interop.ports.outbound.validation import (
+    ValidationSeverity,
+)
 
 _ATTRIBUTE_TABLE = "t_attribute"
 _ATTRIBUTE_DATA_TABLE = "t_attribute_data"
@@ -38,17 +47,36 @@ _READ_ORDER_ATTRIBUTE = "Read Order"
 _BASE_RANK = 0
 _OVERRIDE_RANK = 1
 _UNRANKED_READ_ORDER = 0.0
+
+# What a finding about a Read Order names as its component.
+_SCENARIO_COMPONENT = "Scenario"
+
+log = logging.getLogger(__name__)
 Priority = tuple[int, float]
 _BASE_PRIORITY: Priority = (_BASE_RANK, _UNRANKED_READ_ORDER)
 
 
 @dataclass(frozen=True)
+class _ReadOrders:
+    """The Read Order of each Scenario, and the stated value of each one that is no number."""
+
+    by_object: dict[str, float]
+    unread: dict[str, str]
+
+
+@dataclass(frozen=True)
 class ScenarioOverlay:
-    """The Scenario overrides one Model reads, and how they rank against each other."""
+    """The Scenario overrides one Model reads, and how they rank against each other.
+
+    ``unread_read_orders`` names each Scenario whose Read Order is no number a reader can
+    read, against the value that it states. Such a Scenario ranks with the ones that state
+    no Read Order at all, and the caller reports it.
+    """
 
     scenario_tags: dict[str, list[str]]
     active: set[str]
     read_orders: dict[str, float]
+    unread_read_orders: dict[str, str]
 
     def find_priority(self, data_id: str) -> Priority | None:
         """A t_data row's priority: base if untagged, else its highest active Read Order.
@@ -70,11 +98,37 @@ class ScenarioOverlay:
 
 def build_scenario_overlay(tables: RowsByTable, model: str | None) -> ScenarioOverlay:
     """The overlay of one Model. No Model reads no Scenario, so only the base values apply."""
+    read_orders = _build_read_orders(tables)
     return ScenarioOverlay(
         scenario_tags=_build_scenario_tags(tables),
         active=_list_active_scenarios(tables, model),
-        read_orders=_build_read_orders(tables),
+        read_orders=read_orders.by_object,
+        unread_read_orders=read_orders.unread,
     )
+
+
+def report_unread_read_orders(overlay: ScenarioOverlay, node: str) -> list[ValidationError]:
+    """One finding for each Scenario whose Read Order is no number, and one warning for all."""
+    unread = overlay.unread_read_orders
+    if not unread:
+        return []
+    log.warning(
+        "plexos: %d scenario(s) state a Read Order that is no number, so each ranks unranked: %s",
+        len(unread),
+        name_a_few([f"{object_id} states {stated!r}" for object_id, stated in unread.items()]),
+    )
+    return [
+        ValidationError(
+            validator=node,
+            severity=ValidationSeverity.WARNING,
+            component=_SCENARIO_COMPONENT,
+            name=object_id,
+            message="the Read Order is no number, so this scenario ranks unranked",
+            attribute=_READ_ORDER_ATTRIBUTE,
+            value=stated,
+        )
+        for object_id, stated in unread.items()
+    ]
 
 
 def _list_active_scenarios(tables: RowsByTable, model: str | None) -> set[str]:
@@ -95,18 +149,38 @@ def _list_active_scenarios(tables: RowsByTable, model: str | None) -> set[str]:
     }
 
 
-def _build_read_orders(tables: RowsByTable) -> dict[str, float]:
-    """Map each Scenario object id to its Read Order attribute value (higher reads later)."""
+def _build_read_orders(tables: RowsByTable) -> _ReadOrders:
+    """The Read Order of each Scenario (higher reads later), and the ones that state none.
+
+    A Read Order the export states as a blank or as text ranks with the Scenarios that
+    state none, because a value nobody can read must not stop the staging run.
+    """
     attribute_ids = {
         row[_ATTRIBUTE_ID]
         for row in tables.get(_ATTRIBUTE_TABLE, [])
         if row[NAME] == _READ_ORDER_ATTRIBUTE
     }
-    return {
-        row[OBJECT_ID]: float(row[VALUE])
-        for row in tables.get(_ATTRIBUTE_DATA_TABLE, [])
-        if row[_ATTRIBUTE_ID] in attribute_ids
-    }
+    orders = _ReadOrders({}, {})
+    for row in tables.get(_ATTRIBUTE_DATA_TABLE, []):
+        if row[_ATTRIBUTE_ID] not in attribute_ids:
+            continue
+        stated = row[VALUE]
+        read_order = _parse_read_order(stated)
+        if read_order is None:
+            orders.unread[row[OBJECT_ID]] = str(stated)
+        orders.by_object[row[OBJECT_ID]] = (
+            _UNRANKED_READ_ORDER if read_order is None else read_order
+        )
+    return orders
+
+
+def _parse_read_order(stated: object) -> float | None:
+    """The Read Order a Scenario states, or None where it states no number."""
+    try:
+        read_order = float(str(stated))
+    except ValueError:
+        return None
+    return None if math.isnan(read_order) else read_order
 
 
 def _build_scenario_tags(tables: RowsByTable) -> dict[str, list[str]]:

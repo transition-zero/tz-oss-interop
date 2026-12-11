@@ -1,0 +1,280 @@
+@slow @fork_unsafe
+Feature: a fault in the bytes of a PLEXOS XML never ends the translation
+  A PLEXOS export is written by a model tool and read by no parser until this one, so a
+  real input holds characters that the XML rules forbid. A reader that builds a tree loses
+  the whole model to one of them.
+
+  So the source repairs every fault that belongs to the bytes, which costs no record: a
+  control character, a byte that starts no valid UTF-8 sequence, and an ampersand that
+  starts no entity reference. Where a fault is structural instead, such as a tag that
+  closes an element the document never opened, the source leaves out that one record and
+  carries on with the next one.
+
+  Every fault reaches the validation report, naming the file, the place and the character,
+  so a user who cannot share the model can still see what to correct. The report never
+  quotes the line itself, because that line holds the names of the objects of the model.
+
+  Each scenario below states the same one-generator model, with one thing wrong. A fault
+  goes in just after the text the step names, so a fault inside "Grid" of a node called
+  "GridNode" repairs to a bus called "Grid Node".
+
+  Scenario: a control character in a name is repaired, and the translation completes
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a control character inside "Grid"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the file "outputs/network.nc" exists
+    And the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" has 1 bus
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "Grid Node"
+    And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid, so a space stands in its place"
+    And the file "validation-report.md" contains "| WARNING | record | inputs/model.xml | line "
+    And the log contains "recorded 1 input problem in validation-report.md"
+
+  Scenario: the report names the place of a fault and never quotes the line that holds it
+    The fault goes in after the whole name, so the name still reads "SecretNode" in the
+    input. A report that quoted the line would hold it.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=SecretNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a control character inside "SecretNode"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the file "validation-report.md" contains "U+001B"
+    And the file "validation-report.md" names the place of the byte 0x1B in "inputs/model.xml"
+    And the file "validation-report.md" does not contain "SecretNode"
+    And the file "validation-report.md" does not contain "Turbine"
+
+  Scenario: validate alone reports every fault, so a user who cannot share the model can act
+    A user asked to send the model sends the report instead, and validate writes it
+    without translating anything. The model holds two faults, so the report proves that it
+    names each one and not the first alone.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a control character inside "Grid"
+    And the file "inputs/model.xml" holds a byte of cp1252 inside "Turbine"
+    When I run validate against "inputs/model.xml" pipeline "plexos-to-pypsa"
+    Then the file "validation-report.md" contains "| WARNING | record | inputs/model.xml | line " 2 times
+    And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid"
+    And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence"
+
+  Scenario: a byte of cp1252 under a UTF-8 declaration reads as the character its author typed
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=CafNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a byte of cp1252 inside "Caf"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "CaféNode"
+    And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence, so it is read as cp1252 instead"
+
+  Scenario: a model that declares a narrow encoding but UTF-8 translates, and the report says so
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" declares the encoding "ISO-8859-1"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the declaration states the encoding ISO-8859-1, and this reader reads UTF-8"
+
+  Scenario: an ampersand that starts no entity reference reads as an ampersand
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GasOil, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an unescaped ampersand inside "Gas"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "Gas & Oil"
+    And the file "validation-report.md" contains "the & starts no entity reference"
+
+  Scenario: a mismatched tag costs one record, and the rest of the model translates
+    The broken record is the second of three, so the model proves both halves: the record
+    before the fault survives, and so does the record after it.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a mismatched tag inside "CoalUnit"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the file "outputs/network.nc" exists
+    And the PyPSA network "outputs/network.nc" has 2 generators
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" has no generator "CoalUnit"
+    And the file "validation-report.md" contains "the XML is not well formed here (mismatched tag)"
+    And the file "validation-report.md" contains "is left out"
+
+  Scenario: a record that states no end tag costs that one record
+    A parser finds this fault at the end tag of the root, a whole document after the
+    record that holds it, so the reader names the record and not that end tag.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a record that never closes inside "CoalUnit"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" has no generator "CoalUnit"
+    And the file "validation-report.md" contains "states no end tag before the next one starts"
+
+  Scenario: a fault before the root element costs no record at all
+    The declaration must start the file, so a blank line before it is a fault with no
+    record to name. A reader that started again at the root would read every record one
+    level too deep and give back none of them.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" starts with a blank line
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the file "validation-report.md" contains "XML or text declaration not at start of entity"
+
+  Scenario: a document that stops in the middle of a record keeps every record before it
+    The file stops inside the Max Capacity of the generator, which a PLEXOS export writes
+    after every object and every membership, so the node and the bus it becomes survive.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" stops inside "250"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the file "outputs/network.nc" exists
+    And the PyPSA network "outputs/network.nc" has 1 bus
+    And the PyPSA network "outputs/network.nc" has 0 generators
+    And the file "validation-report.md" contains "the document stops here"
+
+  Scenario: a row of a data file that states too many fields costs its own fields alone
+    Given a Plexos model
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with hourly values "100, 150, 200"
+    And the model contains generator "Solar1" with "node=GridNode, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/profiles/solar.csv" holds a row of too many fields inside "150"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Solar1" has a p_max_pu time series 0.5 0.75 1.0
+    And the file "validation-report.md" contains "| WARNING | row | profiles/solar.csv | line 3 |"
+    And the file "validation-report.md" contains "the row states more fields than the header of the file names"
+
+  Scenario: a field of a data file holding a quote the rules forbid costs that field alone
+    Polars refuses a whole file over one such field, and it refuses it from inside a later
+    step, so the rows of the other generators would be lost with it. The quote sits in the
+    middle row, so the row before it and the row after it both prove that they survive.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind2 | 2026 | 1     | 1   | 90    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a bare quote inside "Wind2"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" contains "a field holds a quote where the rules of the format allow none"
+    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 3 |"
+    And the log contains "Gen_MaxCapacity.csv has no row for 1 object(s) that read it"
+
+  Scenario: a data file whose lines end with a carriage return alone gives every row
+    Polars reads no line end in such a byte, so the whole file would state one row and the
+    translation would lose every value in it, with nothing in the report to say so.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" ends its lines with a carriage return alone
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the file "validation-report.md" contains "the row ends with a carriage return alone" 1 times
+    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 1 |"
+
+  Scenario: a field that holds a line end inside its quotes is one row, and no fault
+    The rules of the format allow such a field, so a reader that read the quote as a fault
+    of its line would report a fault the file does not hold.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind2 | 2026 | 1     | 1   | 90    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a line end inside its quotes inside "Wind2"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" does not contain "a quote opens a field"
+    And the file "validation-report.md" does not contain "allow none"
+
+  Scenario: a data file that states no row leaves out that one profile
+    A download that gave nothing leaves the file empty, and Polars refuses a file of no row
+    from inside the step that collects it.
+    Given a Plexos model
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with hourly values "100, 150, 200"
+    And the model contains generator "Solar1" with "node=GridNode, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/profiles/solar.csv" holds no row
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the file states no row at all"
+
+  Scenario: a byte of cp1252 in a data file reads as the character its author typed
+    A trace file comes out of a Windows tool and the XML out of another, so one states
+    cp1252 where the other states UTF-8. The CSV holds the name without its last letter,
+    and the byte of the fault supplies it, so the repaired name is the generator's own.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains generator "Café" with "node=Grid_Node, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME | YEAR | MONTH | DAY | VALUE |
+      | Caf  | 2026 | 1     | 1   | 80    |
+    And generator "Café" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a byte of cp1252 inside "Caf"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Café" attribute "p_nom" is 80
+    And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence"
+    And the file "validation-report.md" contains "Gen_MaxCapacity.csv"
+
+  Scenario: a Scenario whose Read Order is no number ranks unranked and reaches the report
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains scenario "Blank" with a blank read order
+    And the model contains model "Plan" with scenarios "Blank"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the Read Order is no number, so this scenario ranks unranked"
+    And the log contains "scenario(s) state a Read Order that is no number"
