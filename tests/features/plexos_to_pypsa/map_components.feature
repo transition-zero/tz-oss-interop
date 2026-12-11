@@ -166,6 +166,21 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "num_parallel" is 1
     And the PyPSA network "outputs/network.nc" has no links
 
+  Scenario: an electrical Line of no reactance becomes a Link rather than a short
+    PyPSA builds the admittance of a line from one over its reactance, so a line that states
+    a resistance and no reactance makes the solve matrix singular. Such a line moves power on
+    its rating alone, and the resistance it states reaches no field.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 0 max rating 900
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has no lines
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the log contains "state no reactance that a power flow can solve"
+
   Scenario: a Line that the model takes out of service arrives inactive
     PLEXOS states how many circuits of a line run as Units, and how many are out as Units
     Out. A line with no circuit left in service is not available.

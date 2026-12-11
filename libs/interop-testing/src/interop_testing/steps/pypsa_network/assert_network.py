@@ -381,6 +381,11 @@ def assert_link_p_max_pu_series(path: str, name: str, series: str) -> None:
     WrittenComponent(path, LINK, name).assert_series("p_max_pu", series)
 
 
+@then(parsers.parse('the PyPSA network "{path}" link "{name}" has a p_min_pu time series {series}'))
+def assert_link_p_min_pu_series(path: str, name: str, series: str) -> None:
+    WrittenComponent(path, LINK, name).assert_series("p_min_pu", series)
+
+
 # ---------- Storage units ----------
 
 

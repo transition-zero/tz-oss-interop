@@ -180,7 +180,10 @@ def _prompt_user_mappings(
         default=_build_default_path(needed, replay),
     ).ask()
     if mapping_path_str is None or not mapping_path_str.strip():
-        return _choose_escape_outcome(needed)
+        if needed is UserMappingsNeed.OPTIONAL:
+            return None
+        _print_mappings_required()
+        return _MAPPINGS_CANCELLED
     details[DetailKey.USER_MAPPINGS_PATH] = mapping_path_str
     return to_location(mapping_path_str)
 
@@ -200,12 +203,9 @@ def _build_prompt(prompt: str, needed: UserMappingsNeed) -> str:
     return prompt
 
 
-def _choose_escape_outcome(needed: UserMappingsNeed) -> None | _MappingsCancelled:
-    """An optional file the user escapes leaves the defaults; a required one stops the run."""
-    if needed is UserMappingsNeed.OPTIONAL:
-        return None
+def _print_mappings_required() -> None:
+    """Say that the pipeline reads a mappings file and cannot run without one."""
     questionary.print("a user mappings file is required to run this pipeline.", style="fg:red")
-    return _MAPPINGS_CANCELLED
 
 
 def _run_validate(

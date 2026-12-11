@@ -20,6 +20,9 @@ from interop.core.pipeline import State
 from interop.plugins.shared.constants import StagedTimeSeriesCol
 from interop.plugins.shared.plexos_constants import PlexosClass
 
+# The count a side of the difference takes where the model states it nowhere at all.
+NOTHING_STATED: float = 0.0
+
 _LOWEST = "lowest"
 _HIGHEST = "highest"
 _OPENING = "opening"
@@ -87,7 +90,7 @@ def build_difference_spans(
     if minuend is None and subtrahend is None:
         return {}
     return _build_spans_with_sides(
-        _express_difference(_build_joined_sides(minuend, subtrahend), statics)
+        _enrich_with_difference(_build_joined_sides(minuend, subtrahend), statics)
     )
 
 
@@ -133,7 +136,9 @@ def _build_joined_sides(
     )
 
 
-def _express_difference(joined: pl.LazyFrame, statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
+def _enrich_with_difference(
+    joined: pl.LazyFrame, statics: Mapping[str, StaticPair]
+) -> pl.LazyFrame:
     """The difference at each snapshot, with the side the model does not date held steady."""
     return (
         joined.join(_build_static_table(statics), on=StagedTimeSeriesCol.COMPONENT, how="left")
@@ -174,13 +179,23 @@ def _build_highest_sides(table: pl.LazyFrame) -> dict[str, tuple[float, float]]:
 
 
 def _express_at_highest(column: str) -> pl.Expr:
-    """One side of the difference, where the difference reaches its highest."""
-    return pl.col(column).sort_by(StagedTimeSeriesCol.VALUE, descending=True).first().alias(column)
+    """One side of the difference, at the first snapshot where the difference is highest.
+
+    The snapshot breaks a tie, so two runs over the same model name the same pair.
+    """
+    return (
+        pl.col(column)
+        .sort_by(
+            [StagedTimeSeriesCol.VALUE, StagedTimeSeriesCol.SNAPSHOT], descending=[True, False]
+        )
+        .first()
+        .alias(column)
+    )
 
 
 def _express_side(column: str, static_column: str) -> pl.Expr:
     """One side of the difference, which falls back to the value the line states once."""
-    return pl.col(column).fill_null(pl.col(static_column)).fill_null(0.0)
+    return pl.col(column).fill_null(pl.col(static_column)).fill_null(NOTHING_STATED)
 
 
 def _build_static_table(statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
@@ -201,10 +216,10 @@ def _build_static_table(statics: Mapping[str, StaticPair]) -> pl.LazyFrame:
 
 def _build_spans(staged: pl.LazyFrame) -> dict[str, ValueSpan]:
     """The lowest, the highest and the opening value of each line in the staged table."""
-    return _build_spans_by_line(_read_span_rows(staged))
+    return _build_spans_by_line(_build_span_rows(staged))
 
 
-def _read_span_rows(staged: pl.LazyFrame) -> pl.DataFrame:
+def _build_span_rows(staged: pl.LazyFrame) -> pl.DataFrame:
     """One row for each line, holding the three numbers a span states."""
     value = pl.col(StagedTimeSeriesCol.VALUE)
     return (

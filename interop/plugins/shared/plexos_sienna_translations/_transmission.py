@@ -26,6 +26,7 @@ from typing import Any, NamedTuple
 import polars as pl
 
 from interop.core.extensions import (
+    RATING_SERIES_FIELD,
     ControllableLineExtension,
     ExtensionKind,
     LineExtension,
@@ -35,13 +36,12 @@ from interop.core.extensions import (
 from interop.core.pipeline import State
 from interop.core.reporting import ScopedRecorder
 from interop.plugins.shared.constants import (
+    EXTENSIONS_PREFIX,
     UNIT_DOLLARS_PER_MWH,
     UNIT_KM,
     UNIT_KV,
     UNIT_MVA,
     UNIT_MW,
-    UNIT_OHM,
-    UNIT_PER_UNIT,
 )
 from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
 from interop.plugins.shared.plexos_line_spans import (
@@ -52,6 +52,7 @@ from interop.plugins.shared.plexos_line_spans import (
     build_line_spans,
 )
 from interop.plugins.shared.plexos_line_window import (
+    NO_OUTAGE,
     SINGLE_CIRCUIT,
     LineService,
     build_circuits,
@@ -64,6 +65,7 @@ from interop.plugins.shared.plexos_pypsa_translations._transmission import (
     is_bounded_either_way,
     read_transmission,
     report_dated_impedance,
+    report_no_reactance,
     report_zero_impedance,
 )
 from interop.plugins.shared.plexos_pypsa_translations.constants import UNSTAGED_PLACEHOLDER_NOTE
@@ -92,6 +94,7 @@ from interop.plugins.shared.plexos_sienna_translations._shared import SiennaComp
 from interop.plugins.shared.plexos_user_mappings import (
     PlexosImpedanceUnit,
     PlexosNetworkConvention,
+    choose_impedance_unit,
 )
 from interop.plugins.shared.pypsa_constants import PyPSACarrier
 from interop.plugins.shared.sienna_constants import (
@@ -249,7 +252,7 @@ _SIDECAR_LENGTH_COLUMN = MappedColumns(("extensions.length",), UNIT_KM)
 _SIDECAR_CIRCUITS_COLUMN = MappedColumns(("extensions.num_parallel",))
 _SIDECAR_LINE_EXTENDABLE_COLUMN = MappedColumns(("extensions.s_nom_extendable",))
 _SIDECAR_LIMIT_MULTIPLE_COLUMN = MappedColumns(("extensions.s_max_pu",))
-_SIDECAR_RATING_SERIES_COLUMN = MappedColumns(("extensions.rating_series",))
+_SIDECAR_RATING_SERIES_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}{RATING_SERIES_FIELD}",))
 _SIDECAR_LINK_EXTENDABLE_COLUMN = MappedColumns(("extensions.p_nom_extendable",))
 _SIDECAR_CARRIER_NOTE = "PLEXOS does not mark a line AC or DC; the sidecar carries AC"
 _SIDECAR_LENGTH_DERIVATION = "the line Length"
@@ -407,7 +410,8 @@ def map_transmission(
     mapped = _list_bus_connected_lines(source.lines, inputs)
     _add_branches(translated, mapped, inputs, reporters, state)
     _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
-    report_zero_impedance(reporters.link, mapped, _choose_impedance_unit(network))
+    report_zero_impedance(reporters.link, mapped, choose_impedance_unit(network))
+    report_no_reactance(reporters.link, mapped, choose_impedance_unit(network))
     _report_dated_impedance(reporters, inputs.stated_voltage_by_node, mapped, network)
     _warn_about_warned_lines(translated.warned_lines)
     return replace(
@@ -446,7 +450,7 @@ def _build_in_service_spans(state: State, lines: Sequence[StagedLine]) -> dict[s
 def _build_static_service(line: StagedLine) -> StaticPair:
     """The circuits and the circuits out the line states once, for the side its model dates."""
     return StaticPair(
-        build_circuits(line.properties), line.properties.get(PlexosProperty.UNITS_OUT) or 0.0
+        build_circuits(line.properties), line.properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE
     )
 
 
@@ -646,7 +650,7 @@ def _report_dated_impedance(
     for line in lines:
         groups[_choose_reporter(line, stated_voltages, reporters)].append(line)
     for reporter, grouped in groups.items():
-        report_dated_impedance(reporter, grouped, _choose_impedance_unit(network))
+        report_dated_impedance(reporter, grouped, choose_impedance_unit(network))
 
 
 def _report_unstaged(
@@ -725,6 +729,7 @@ def _add_line(
     reporter.record_id(line.name, SiennaLineCol.ID, row[SiennaLineCol.ID])
     translated.lines.append(row)
     _record_dropped(reporter, line, _DROPPED_LINE_PROPERTIES)
+    _add_line_extension(translated, line, window, mapping)
     _report_line_losses(translated, reporter, line, window, mapping)
 
 
@@ -735,8 +740,7 @@ def _report_line_losses(
     window: _WindowValues,
     mapping: _LineMapping,
 ) -> None:
-    """Add the sidecar record of one line, and report each value the Line cannot carry."""
-    _add_line_extension(translated, line, window, mapping)
+    """Report each value of one line that a Sienna Line cannot carry."""
     _report_rating_below_zero(translated, reporter, line, window)
     _report_zero_rating_limit(translated, reporter, line, mapping.rating.value, window)
     _report_partial_outage(translated, reporter, line, window)
@@ -1129,7 +1133,7 @@ def _derive_availability(line: StagedLine, window: _WindowValues) -> Decision:
     )
     in_service = window.service.build_in_service(line.properties)
     return Decision.derived(
-        in_service.span.highest > 0.0, _build_availability_sources(line, in_service), note
+        in_service.span.highest > NO_OUTAGE, _build_availability_sources(line, in_service), note
     )
 
 
@@ -1396,7 +1400,7 @@ def _derive_impedance(
         return Decision.default(0.0, UNSTAGED_PLACEHOLDER_NOTE.format(property=plexos_property))
     stated = line.properties.get(plexos_property, 0.0)
     source = SourceValue(
-        PlexosClass.LINE, line.name, plexos_property, stated, _choose_impedance_unit(impedance)
+        PlexosClass.LINE, line.name, plexos_property, stated, choose_impedance_unit(impedance)
     )
     return Decision.derived(
         _convert_impedance_to_per_unit(stated, voltage, impedance),
@@ -1416,12 +1420,6 @@ def _convert_impedance_to_per_unit(
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva
     return stated * SYSTEM_BASE_MVA / voltage**2 if voltage else 0.0
-
-
-def _choose_impedance_unit(impedance: PlexosNetworkConvention) -> str:
-    if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
-        return UNIT_PER_UNIT
-    return UNIT_OHM
 
 
 def _choose_impedance_derivation(impedance: PlexosNetworkConvention) -> str:

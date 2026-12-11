@@ -267,12 +267,19 @@ The properties of the line control which component it becomes:
 | --- | --- |
 | It has flow limits and no impedance | `TwoTerminalGenericHVDCLine` |
 | It states zero for every impedance it names | `TwoTerminalGenericHVDCLine` |
-| It has a `Resistance` value or a `Reactance` value above zero | `Line` |
+| It states a `Resistance` and names no `Reactance` above zero | `TwoTerminalGenericHVDCLine` |
+| It has a `Reactance` value above zero | `Line` |
 | It has impedance, and its two Nodes state different voltages | A `TwoWindingTransformer` and a `TransformerCircuit` |
 | It has an HVDC mark | `TwoTerminalGenericHVDCLine` |
 
 A line must have a `Node From` membership and a `Node To` membership. A line without both
 connects nothing, so the translator leaves it out and records it.
+
+A power flow builds the admittance of a line from one over its reactance, so a line of no
+reactance is a short that no power flow can solve. A line that states a `Resistance` and a
+`Reactance` of zero, or no `Reactance` at all, moves power on its rating alone. The
+`Resistance` it states reaches no field, and `decisions.md` names it. A `Reactance` in a
+data file that did not stage is unknown, so such a line stays a `Line`.
 
 ### Lines with impedance → `Line`
 

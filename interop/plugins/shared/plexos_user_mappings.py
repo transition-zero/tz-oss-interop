@@ -15,6 +15,7 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from interop.core.user_mappings import UserMappings
+from interop.plugins.shared.constants import UNIT_OHM, UNIT_PER_UNIT
 
 
 class PlexosImpedanceUnit(StrEnum):
@@ -53,3 +54,10 @@ class PlexosNetworkMappings(UserMappings):
     is_optional: ClassVar[bool] = True
 
     network: PlexosNetworkConvention = Field(default_factory=PlexosNetworkConvention)
+
+
+def choose_impedance_unit(network: PlexosNetworkConvention) -> str:
+    """The unit the model states a Resistance, a Reactance or a Susceptance in."""
+    if network.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
+        return UNIT_PER_UNIT
+    return UNIT_OHM

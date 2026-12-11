@@ -490,7 +490,7 @@ class ResourceBuilder(PlexosTables):
             data_file=data_file,
         )
 
-    def date_generator_property(
+    def add_dated_generator_property(
         self, name: str, property_name: str, value: float, dates: DateBand, band: int | None = None
     ) -> None:
         """State a Generator property for one span of dates rather than for all of time."""
@@ -505,7 +505,7 @@ class ResourceBuilder(PlexosTables):
             dates=dates,
         )
 
-    def date_line_property(
+    def add_dated_line_property(
         self, name: str, property_name: str, value: float, dates: DateBand
     ) -> None:
         """State a Line property for one span of dates rather than for all of time."""

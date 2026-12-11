@@ -131,6 +131,7 @@ Feature: PLEXOS to Sienna, in one hop
     And the model contains node "South_Node" in region "North" with voltage 220
     And the model contains line "NS" from "North_Node" to "South_Node" with no flow limits
     And the model states line "NS" property "Resistance" as 4.84
+    And the model states line "NS" property "Reactance" as 9.68
     And the model states line "NS" property "Max Rating" as 200
     And the model states line "NS" property "Length" as 120
     And the model states line "NS" property "Circuits" as 2
@@ -154,6 +155,7 @@ Feature: PLEXOS to Sienna, in one hop
     And the model contains node "South_Node" in region "North" with voltage 220
     And the model contains line "NS" from "North_Node" to "South_Node" with no flow limits
     And the model states line "NS" property "Resistance" as 4.84
+    And the model states line "NS" property "Reactance" as 9.68
     And the model is saved as "inputs/model.xml"
     And a PLEXOS mappings file:
       | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
@@ -173,6 +175,7 @@ Feature: PLEXOS to Sienna, in one hop
     And the model contains node "Quiet_Node" in region "North"
     And the model contains line "NQ" from "North_Node" to "Quiet_Node" with no flow limits
     And the model states line "NQ" property "Resistance" as 4.84
+    And the model states line "NQ" property "Reactance" as 9.68
     And the model is saved as "inputs/model.xml"
     And a PLEXOS mappings file:
       | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |

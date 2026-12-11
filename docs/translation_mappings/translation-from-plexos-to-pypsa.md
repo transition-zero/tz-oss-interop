@@ -148,7 +148,8 @@ The properties of the line control which component it becomes:
 | --- | --- |
 | It has flow limits and no impedance | `Link` |
 | It states zero for every impedance it names | `Link` |
-| It has a `Resistance` value or a `Reactance` value above zero | `Line` |
+| It states a `Resistance` and names no `Reactance` above zero | `Link` |
+| It has a `Reactance` value above zero | `Line` |
 | It has an HVDC mark | `Link`. Also, the buses at its two ends become `DC`. |
 
 This rule is the rule of PLEXOS. The PLEXOS documentation says: "Modelling DC lines in
@@ -175,7 +176,7 @@ have both, it connects nothing. The translator does not write it, and it records
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
 | `p_nom` | MW | `Max Flow`, else the `Max Rating`, at its peak of the window | `derived` |
-| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` where the bound holds either way | `derived` |
+| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` where the bound holds either way. `-1e6` where `Enforce Limits` is Never. | `derived` |
 | `p_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `efficiency` | | `1.0`. The link has no losses. | `default` |
 | `marginal_cost` | $/MWh | `Wheeling Charge`. If there is none, `0.0`. | `direct` |
@@ -253,9 +254,18 @@ and adds a limit the PLEXOS model does not have. A line that loses every circuit
 of the window stays active, and the share of its rating that each snapshot leaves rides in
 its `s_max_pu` series.
 
+PyPSA builds the admittance of a line from one over its reactance, so a line of no
+reactance is a short that no power flow can solve. A line that states a `Resistance` and a
+`Reactance` of zero, or no `Reactance` at all, becomes a `Link` and moves power on its
+rating alone. The `Resistance` it states reaches no field, and `decisions.md` names it. A
+`Reactance` in a data file that did not stage is unknown, so such a line stays a `Line` and
+keeps the translator default, as every unstaged value does.
+
 `Enforce Limits` of 0 is Never, and 2 is Always. PyPSA reads `s_max_pu` as a multiple of
 the rating and states no upper bound on it, so a limit the model never enforces takes a
-multiple of a million, which no flow of a real network reaches. The rating itself travels
+multiple of a million, which no flow of a real network reaches. A `Link` lifts the same
+multiple off its reverse flow, because PyPSA reads both bounds of a link as a multiple of
+its rating. The rating itself travels
 unchanged, so a report still shows the number the model states. Such a line carries no
 rating series and no outage derate, because either one would put the limit back, and
 `decisions.md` names each line whose outage reaches no column that way.
@@ -263,9 +273,19 @@ rating series and no outage derate, because either one would put the limit back,
 A flow limit that changes inside the window arrives as the peak of the window, with the
 share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
 force at the first snapshot would not serve, because the share of a rating of 0.0 is still
-0.0. A dated limit of several bands carries no series, because a staged series names no
+0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so the peak
+clamps at zero and the line carries no series: a share of a value below zero is no limit
+either. A dated limit of several bands carries no series, because a staged series names no
 band and the tightest band governs. `decisions.md` names each line that loses the shape of
 its limit this way, and one warning counts them.
+
+A derate divides the circuits out of a line by the circuits it runs, and a PyPSA column
+holds one circuit count for the whole run. So a line whose model dates its `Units`, and a
+line that loses more circuits than it runs, carry no derate at all, and `decisions.md`
+names each one. A `Link` that moves power either way carries its derate on both bounds, so
+a snapshot that takes every circuit out stops the flow in both directions. A `Min Flow`
+that changes inside the window keeps the deepest reverse flow of the window, and
+`decisions.md` names each line that loses that shape.
 
 ## `Generator` → `Generator`
 

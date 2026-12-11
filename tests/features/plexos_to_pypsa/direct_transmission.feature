@@ -137,3 +137,108 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 400
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.75
+    And the log contains "date their reverse flow limit"
+
+  Scenario: a line that states a resistance and no reactance moves power on its rating alone
+    PyPSA builds the admittance of a line from one over its reactance, so a line of no
+    reactance makes the solve matrix singular. Such a line becomes a transport link.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 0 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has no line "North_South"
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the log contains "state no reactance that a power flow can solve"
+
+  Scenario: a line whose model dates its circuit count takes no derate, and says so
+    A PyPSA derate divides the circuits out by one circuit count for the whole run, so a
+    model that dates the count states a shape the column cannot hold.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 2 on line "North_South"
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units" of 1 from "2026-01-02"
+    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the log contains "date how many circuits they run"
+
+  Scenario: a line that loses more circuits than it runs takes no derate, and says so
+    The derate would fall below zero, which is no limit a line can hold.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 1 on line "North_South"
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units Out" of 2 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the log contains "lose more circuits than they run"
+
+  Scenario: a rating that falls below zero inside the window keeps the peak of the window
+    A negative rating is no rating a line can hold, and a share of it would be negative too,
+    so the line keeps one number and carries no series.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating -50
+    And line "North_South" states "Max Rating" of 20 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 20
+    And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the log contains "state a dated flow limit below zero"
+
+  Scenario: a limit the model never enforces lifts off the reverse flow as well
+    PyPSA reads both bounds of a link as a multiple of its rating, so a limit the model lifts
+    off the forward flow has to lift off the reverse flow by the same multiple.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 400 min flow -100
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_max_pu" is 1000000
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1000000
+
+  Scenario: an outage derates both bounds of a link that moves power either way
+    A link that carries its outage on the forward bound alone still moves its full flow
+    backwards at a snapshot where every circuit is out.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 400 min flow -100
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.0
+    And the PyPSA network "outputs/network.nc" link "North_South" has a p_min_pu time series -0.25 0.0

@@ -653,7 +653,7 @@ def given_generator_property_dated_from(
     value: float,
     date_from: str,
 ) -> None:
-    plexos_model_builder.date_generator_property(
+    plexos_model_builder.add_dated_generator_property(
         name, property_name, value, DateBand(date.fromisoformat(date_from))
     )
 
@@ -672,7 +672,7 @@ def given_generator_property_dated_from_in_band(
     date_from: str,
     band: int,
 ) -> None:
-    plexos_model_builder.date_generator_property(
+    plexos_model_builder.add_dated_generator_property(
         name, property_name, value, DateBand(date.fromisoformat(date_from)), band
     )
 
@@ -690,7 +690,7 @@ def given_generator_property_dated_band(
     date_from: str,
     date_to: str,
 ) -> None:
-    plexos_model_builder.date_generator_property(
+    plexos_model_builder.add_dated_generator_property(
         name,
         property_name,
         value,
@@ -706,7 +706,7 @@ def given_line_property_dated_from(
     value: float,
     date_from: str,
 ) -> None:
-    plexos_model_builder.date_line_property(
+    plexos_model_builder.add_dated_line_property(
         name, property_name, value, DateBand(date.fromisoformat(date_from))
     )
 

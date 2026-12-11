@@ -5,8 +5,8 @@ as `Units Out`, and whether it applies the flow limit at all as `Enforce Limits`
 all three, so a data file can state a different count for each snapshot of the window.
 
 Both PLEXOS legs read the three the same way, so the reading lives here. Each call takes the
-collapsed properties of the line rather than the staged line itself, so this module stands
-below both legs and neither imports the other.
+collapsed properties of the line rather than the staged line itself, so this module needs no
+type of either leg.
 """
 
 from __future__ import annotations
