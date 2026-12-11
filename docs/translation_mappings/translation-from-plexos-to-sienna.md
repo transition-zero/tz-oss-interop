@@ -267,8 +267,8 @@ The properties of the line control which component it becomes:
 | --- | --- |
 | It has flow limits and no impedance | `TwoTerminalGenericHVDCLine` |
 | It states zero for every impedance it names | `TwoTerminalGenericHVDCLine` |
-| It states a `Resistance` and names no `Reactance` above zero | `TwoTerminalGenericHVDCLine` |
-| It has a `Reactance` value above zero | `Line` |
+| It states a `Resistance` and a `Reactance` of zero, or no `Reactance` at all | `TwoTerminalGenericHVDCLine` |
+| It has a `Reactance` value that is not zero | `Line` |
 | It has impedance, and its two Nodes state different voltages | A `TwoWindingTransformer` and a `TransformerCircuit` |
 | It has an HVDC mark | `TwoTerminalGenericHVDCLine` |
 
@@ -345,8 +345,8 @@ holds whether the model dates `Units Out` or states it for the whole run, and
 A flow limit that the model states below zero for the whole window is no limit a line can
 hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it.
 
-An impedance that the model dates keeps the highest value of the window, because no Sienna
-field holds an impedance series, and `decisions.md` names the line.
+An impedance that the model dates keeps the value of the window that sits furthest from
+zero, because no Sienna field holds an impedance series, and `decisions.md` names the line.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 
@@ -433,12 +433,13 @@ reactance is a short, and a power flow over it has no solution, so such a line b
 each stated zero as `NOT_MAPPED` against the HVDC line, and one warning counts the lines
 that moved.
 
-A line that names a `Reactance` above zero stays a `Line`, whatever its `Resistance` says,
-because a power flow builds the admittance of a line from one over the reactance. So a line
-of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
-`Resistance` 0.02 and `Reactance` 0 takes the transport path. A line
-whose impedance the model dates reads the highest value of the window, so a tie that steps
-from 0 to 0.02 is a `Line` for the whole window.
+A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
+says, because a power flow builds the admittance of a line from one over the reactance. So
+a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A model that states a
+negative reactance for a line that compensates its own impedance keeps a `Line` as well. A
+line whose impedance the model dates reads the value furthest from zero, so a tie that
+steps from 0 to 0.02 is a `Line` for the whole window.
 
 ### A dated rating of several bands
 

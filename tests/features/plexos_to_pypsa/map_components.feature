@@ -553,3 +553,24 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 700
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1
+
+  @slow @fork_unsafe
+  Scenario: a dated reactance that falls below zero keeps the line electrical
+    A model states a negative reactance for a line that compensates its own impedance, and
+    a power flow solves it, so the window reads the value furthest from zero.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0.01 on line "North_South"
+    And the model contains property "Reactance" of 0 on line "North_South"
+    And the model contains property "Max Rating" of 900 on line "North_South"
+    And line "North_South" states "Reactance" of -0.02 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 line
+    And the PyPSA network "outputs/network.nc" has 0 links
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is -10.58

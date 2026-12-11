@@ -866,3 +866,20 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 500
     And the log does not contain "state a flow limit below zero for the whole window"
+
+  Scenario: a transformer reads its Max Rating, so its dated Max Rating is no lost limit
+    A TransformerCircuit states the thermal rating of the line, so the Max Rating that the
+    model dates is the limit that the branch reads.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "High" in region "Grid" with voltage 230
+    And the model contains node "Low" in region "Grid" with voltage 110
+    And the model contains electrical line "High_Low" from "High" to "Low" resistance 0.5 reactance 4 max rating 200
+    And the model contains property "Max Flow" of 100 on line "High_Low"
+    And line "High_Low" states "Max Rating" of 300 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" transformer "High_Low" attribute "s_nom" is 300
+    And the log does not contain "date the flow limit that their branch does not read"

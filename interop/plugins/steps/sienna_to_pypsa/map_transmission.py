@@ -644,6 +644,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
         extensions = self._extensions.read(LineExtension)
         reporter = LineReporter(self._recorder)
         rows: list[dict[str, Any]] = []
+        series_names: list[str] = []
         supported, _ = filter_component(
             source.collect(),
             express_power_units_kept(SiennaUnitSystem.COMPONENT_BASE),
@@ -662,6 +663,8 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             available = bool(row[SiennaLineCol.AVAILABLE])
             z_base = bus_v_nom[bus0_id] ** 2 / float(row[SiennaLineCol.BASE_POWER])
             ext = extensions.get_fields(name, LINE_MAPPED_FIELDS)
+            if ext.rating_series:
+                series_names.append(name)
             reporter.record_endpoints(sienna_type, name, row[SiennaLineCol.ARC], bus0, bus1)
             reporter.record_available(sienna_type, name, available, available)
             impedance = _convert_line_impedance(reporter, sienna_type, name, row, z_base)
@@ -697,11 +700,13 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             state.destination_tables[PyPSADestinationTable.LINES] = pl.DataFrame(
                 rows, schema=LINES_DESTINATION_SCHEMA
             )
+            # A line that names no companion file reads no row of one, so a row that names
+            # such a line writes nothing.
             stage_companion_columns(
                 state,
                 ExtensionKind.LINE,
                 _LINE_COMPANION_COLUMNS,
-                dict.fromkeys((row[PyPSALineCol.NAME] for row in rows), UNSCALED),
+                dict.fromkeys(series_names, UNSCALED),
             )
         relay_records(state, extensions, [row[PyPSALineCol.NAME] for row in rows], self._recorder)
 

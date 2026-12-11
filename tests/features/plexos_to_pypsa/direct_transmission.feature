@@ -336,6 +336,7 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.5
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.25
     And the PyPSA network "outputs/network.nc" link "North_South" has no p_min_pu time series
+    And the file "decisions.md" does not contain "the reverse bound of the link times the share"
 
   Scenario: a rating of zero that PLEXOS never enforces says that the line carries no flow
     PyPSA states a flow limit as a multiple of the rating, so a rating of zero carries no
@@ -436,6 +437,7 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.5 0.5
     And the log does not contain "run with some circuits out of service for the whole run"
+    And the file "decisions.md" contains "one less the circuits out of the line over the circuits it runs"
 
   Scenario: a dated limit that the branch does not read says so
     A line that states a Max Rating is bounded by it, so the Max Flow that the model dates
@@ -454,3 +456,58 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 500
     And the log contains "date the flow limit that their branch does not read"
+
+  Scenario: a voltage that no base impedance follows leaves the line at the default
+    A per unit impedance multiplies by the voltage squared, and a voltage of 1e200 squares
+    past the largest number a computer holds, so no base converts the value.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 1e200
+    And the model contains node "South" in region "Grid" with voltage 1e200
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Susceptance" of 0.1 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0
+    And the log contains "run from a bus of no voltage"
+
+  Scenario: a reverse limit above the forward limit of a snapshot says so
+    PyPSA reads both bounds of a link as a multiple of one rating, so a Min Flow above the
+    limit that a snapshot leaves holds a lower bound above its upper bound.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0 on line "North_South"
+    And the model contains property "Reactance" of 0 on line "North_South"
+    And the model contains property "Max Flow" of 100 on line "North_South"
+    And the model contains property "Min Flow" of 10 on line "North_South"
+    And line "North_South" states "Max Flow" of 0 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is 0.1
+    And the log contains "state a Min Flow above the flow limit that a snapshot of the window leaves"
+
+  Scenario: a susceptance that changes inside the window keeps its highest value, and says so
+    No PyPSA column holds an impedance series, so the shunt susceptance reads the highest
+    value of the window as the series impedances do.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Susceptance" of 0.1 on line "North_South"
+    And line "North_South" states "Susceptance" of 0.2 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0.000378072
+    And the log contains "state an impedance that changes inside the window"

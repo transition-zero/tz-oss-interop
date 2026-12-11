@@ -148,8 +148,8 @@ The properties of the line control which component it becomes:
 | --- | --- |
 | It has flow limits and no impedance | `Link` |
 | It states zero for every impedance it names | `Link` |
-| It states a `Resistance` and names no `Reactance` above zero | `Link` |
-| It has a `Reactance` value above zero | `Line` |
+| It states a `Resistance` and a `Reactance` of zero, or no `Reactance` at all | `Link` |
+| It has a `Reactance` value that is not zero | `Line` |
 | It has an HVDC mark | `Link`. Also, the buses at its two ends become `DC`. |
 
 This rule is the rule of PLEXOS. The PLEXOS documentation says: "Modelling DC lines in
@@ -201,18 +201,20 @@ power flow over it has no solution. Such a line becomes a `Link` and moves power
 rating alone. `decisions.md` records each stated zero as `NOT_MAPPED` against the link, and
 one warning counts the lines that moved.
 
-An impedance that the model dates keeps the highest value of the window, because PyPSA holds
-no impedance series on a line, and `decisions.md` names the line. The branch the line becomes
-reads that same number, so a line that the window makes electrical never writes the zero
-reactance that would send it down the transport path.
+An impedance that the model dates keeps the value of the window that sits furthest from
+zero, because PyPSA holds no impedance series on a line, and `decisions.md` names the line.
+The shunt `Susceptance` reads the same way. The branch the line becomes reads that same
+number, so a line that the window makes electrical never writes the zero reactance that
+would send it down the transport path.
 
-A line that names a `Reactance` above zero stays a `Line`, whatever its `Resistance` says,
-because PyPSA builds the admittance of a line from one over the reactance. So a line of
-`Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
+says, because PyPSA builds the admittance of a line from one over the reactance. So a line
+of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
 `Resistance` 0.02 and `Reactance` 0 takes the transport path. A reactance of a millionth of
-an ohm is above zero, so a near-zero coupler stays a `Line` too. A line whose impedance the
-model dates reads the highest value of the window, so a tie that steps from 0 to 0.02 is a
-`Line` for the whole window.
+an ohm is not zero, so a near-zero coupler stays a `Line` too, and a model that states a
+negative reactance for a line that compensates its own impedance keeps a `Line` as well. A
+line whose impedance the model dates reads the value furthest from zero, so a tie that
+steps from 0 to 0.02 is a `Line` for the whole window.
 
 `Wheeling Charge` becomes the `marginal_cost` of the link. Thus one MWh of flow across the
 link costs the value that PLEXOS gives. A line that has impedance becomes a PyPSA `Line`. A
@@ -302,6 +304,14 @@ The `network` section refuses an `impedance_base_mva` that is not a finite numbe
 zero, because every per unit impedance divides by it. A per unit impedance converts against
 the base impedance of the from-bus voltage, so a bus that states a voltage of zero gives no
 base, the impedance reaches no field, and `decisions.md` names the line.
+
+A per unit impedance that no base impedance converts, because the from-bus voltage squares
+to zero or past the largest number a computer holds, reaches no field, and the line keeps
+the translator default.
+
+A `Min Flow` above the flow limit that one snapshot of the window leaves holds a lower
+bound above an upper bound, so `decisions.md` names the line and both values travel as the
+model states them.
 
 A flow limit that the model states below zero for the whole run is no limit a line can
 hold, so it clamps at zero and the line carries no flow. A rating of zero that

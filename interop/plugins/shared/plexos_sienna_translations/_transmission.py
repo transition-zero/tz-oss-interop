@@ -302,7 +302,8 @@ _LIMIT_MULTIPLE_DERIVATION = (
     "an Enforce Limits of Never, which lifts the rating off the line as a multiple of it"
 )
 _RATING_SERIES_DERIVATION = (
-    "{property}, which the window dates, so the share of the peak rides in a parquet"
+    "{property}, which the window dates, so a companion parquet states the share of the "
+    "peak that each snapshot holds"
 )
 
 _TAP_NOTE = "PLEXOS states no tap position; the transformer holds its nominal ratio"
@@ -1363,9 +1364,8 @@ def _report_circuit_losses(
     window: _WindowValues,
 ) -> None:
     """Report each value of a line that steps voltage that the TransformerCircuit drops."""
-    bound_property = _choose_bound_property(line, window)
-    _report_static_rating_below_zero(translated, reporter, line, bound_property)
-    _report_unread_dated_limit(translated, reporter, line, window, bound_property)
+    _report_static_rating_below_zero(translated, reporter, line, window.rating_property)
+    _report_unread_dated_limit(translated, reporter, line, window, window.rating_property)
     _report_branch_limit(translated, reporter, line, _CIRCUIT_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
@@ -1533,11 +1533,16 @@ def _convert_impedance_to_per_unit(
     """One PLEXOS impedance, in per unit on the Sienna system base.
 
     A per unit value moves from the base the model states to the Sienna system base. An
-    ohm value divides by the base impedance of the from-Node voltage.
+    ohm value divides by the base impedance of the from-Node voltage. A voltage that squares
+    past the largest float, or down to zero, gives no base, and the impedance takes zero
+    rather than stopping the run.
     """
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva
-    return stated * SYSTEM_BASE_MVA / voltage**2 if voltage else 0.0
+    squared = voltage * voltage
+    if not squared or not math.isfinite(squared):
+        return 0.0
+    return stated * SYSTEM_BASE_MVA / squared
 
 
 def _choose_impedance_derivation(impedance: PlexosNetworkConvention) -> str:
