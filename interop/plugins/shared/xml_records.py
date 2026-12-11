@@ -23,21 +23,27 @@ file, the place and the character.
 from __future__ import annotations
 
 import re
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Sequence
+from enum import StrEnum
 from typing import NamedTuple
 from xml.parsers import expat
 
 from interop.plugins.shared.parse_faults import (
     FaultKind,
-    LineIndex,
     ParseFault,
     ParseFaults,
+    Shift,
+    TextOrigin,
 )
-from interop.plugins.shared.text_repair import repair_text_bytes
+from interop.plugins.shared.text_repair import RepairedText, repair_text_bytes
 
 # An & that starts no entity reference and no character reference. A name such as
 # "Gas & Oil" holds one, and a document stating it is not well formed.
 _BARE_AMPERSAND = re.compile(rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_][A-Za-z0-9_.:-]*);)")
+_ESCAPED_AMPERSAND = b"&amp;"
+
+# The name of an XML element, as the rules of the format allow one to be written.
+_ELEMENT_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_.:-]*")
 
 # The name a fault takes where no record was open to name, such as a fault in the prologue.
 _UNKNOWN_RECORD = "record"
@@ -46,14 +52,24 @@ _UNKNOWN_RECORD = "record"
 _RECORD_DEPTH = 2
 _FIELD_DEPTH = 3
 
-# Records reach the caller once a block is parsed, so one block bounds how many rows the
-# reader holds at a time. A document of millions of records never gathers in memory here.
+# Records reach the caller once a block is parsed, so a document of millions of records
+# never gathers in memory here.
 _BLOCK_BYTES = 1 << 20
 
 # The parser runs with no namespace processing, so a tag reaches a handler exactly as the
-# document writes it. That is what lets the reader search for the end tag of the record it
-# was reading, and an undeclared prefix in a re-rooted fragment is then no fault either.
+# document writes it and an undeclared prefix in a re-rooted fragment is no fault.
 _NAMESPACE_PREFIXES = ("}", ":")
+
+# The bytes a tag name ends at, the "<" among them, so a truncated end tag such as
+# "</a<a>" still names the record that it meant to close.
+_NAME_ENDS = b" \t\r\n/><"
+
+# A comment and a CDATA section hold content, so an & in either is no fault and a tag in
+# either opens nothing.
+_LITERAL_MARKUP = ((b"<!--", b"-->"), (b"<![CDATA[", b"]]>"))
+
+# The bytes that quote an attribute value, which can hold a > and even a whole tag.
+_QUOTE_BYTES = b"\"'"
 
 
 class XmlRecord(NamedTuple):
@@ -66,33 +82,67 @@ class XmlRecord(NamedTuple):
     fields: dict[str, str]
 
 
-def repair_xml_bytes(data: bytes, faults: ParseFaults, unit: str) -> bytes:
+def repair_xml_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedText:
     """The same document, with every byte-level fault of XML corrected and recorded."""
-    repaired = repair_text_bytes(data, faults, unit)
-    return _repair_bare_ampersands(repaired, faults, unit)
+    text = repair_text_bytes(data, faults, unit)
+    repaired, shifts = _repair_bare_ampersands(text.data, text.origin, faults, unit)
+    return RepairedText(repaired, TextOrigin.build_over(text.origin, shifts))
 
 
-def read_xml_records(data: bytes, faults: ParseFaults) -> Iterator[XmlRecord]:
+def read_xml_records(repaired: RepairedText, faults: ParseFaults) -> Iterator[XmlRecord]:
     """Each record of a repaired document, naming every record that a fault costs.
 
     The bytes must come from ``repair_xml_bytes``, so only a structural fault is left to
     leave out.
     """
-    return _RecordReader(data, faults).read()
+    return _RecordReader(repaired, faults).read()
 
 
-def _repair_bare_ampersands(data: bytes, faults: ParseFaults, unit: str) -> bytes:
+# --- the byte-level repair of an & ---------------------------------------------
+
+
+def _repair_bare_ampersands(
+    data: bytes, origin: TextOrigin, faults: ParseFaults, unit: str
+) -> tuple[bytes, list[Shift]]:
+    """Every & that starts no entity reference, escaped, and what that moved."""
     if b"&" not in data:
-        return data
-    index = LineIndex(data)
+        return data, []
+    literals = _list_literal_spans(data)
+    repair = _AmpersandRepair(data)
     for match in _BARE_AMPERSAND.finditer(data):
-        faults.record(_build_ampersand_fault(index, match.start(), unit))
-    return _BARE_AMPERSAND.sub(b"&amp;", data)
+        at = match.start()
+        if _is_inside(at, literals):
+            continue
+        repair.escape(at)
+        faults.record(_build_ampersand_fault(origin, at, unit))
+    return repair.build_bytes(), repair.shifts
 
 
-def _build_ampersand_fault(index: LineIndex, at: int, unit: str) -> ParseFault:
+class _AmpersandRepair:
+    """The bytes of a document with each bare & escaped, and what each one moved."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self._pieces: list[bytes] = []
+        self._cursor = 0
+        self._written = 0
+        self.shifts: list[Shift] = []
+
+    def escape(self, at: int) -> None:
+        """Keep the bytes up to the & at ``at``, then the five bytes that stand for it."""
+        self._pieces.append(self._data[self._cursor : at])
+        self._pieces.append(_ESCAPED_AMPERSAND)
+        self._written += at - self._cursor + len(_ESCAPED_AMPERSAND)
+        self.shifts.append(Shift(end=self._written, origin=at + 1))
+        self._cursor = at + 1
+
+    def build_bytes(self) -> bytes:
+        return b"".join([*self._pieces, self._data[self._cursor :]])
+
+
+def _build_ampersand_fault(origin: TextOrigin, at: int, unit: str) -> ParseFault:
     return ParseFault(
-        place=index.build_place(at).stated,
+        place=origin.build_place(at).stated,
         character="&",
         reason="the & starts no entity reference, as a name such as 'Gas & Oil' gives",
         outcome="it is read as the & character itself",
@@ -101,167 +151,379 @@ def _build_ampersand_fault(index: LineIndex, at: int, unit: str) -> ParseFault:
     )
 
 
-def find_root_tag(data: bytes) -> bytes:
-    """The start tag of the root element, or empty bytes where the document states none.
+def _list_literal_spans(data: bytes) -> list[tuple[int, int]]:
+    """Where each comment and each CDATA section starts and ends, in the order of the file."""
+    spans: list[tuple[int, int]] = []
+    for opener, closer in _LITERAL_MARKUP:
+        at = data.find(opener)
+        while at != -1:
+            end = data.find(closer, at + len(opener))
+            end = len(data) if end == -1 else end + len(closer)
+            spans.append((at, end))
+            at = data.find(opener, end)
+    return sorted(spans)
 
-    A new parser needs it, so that the records after a fault sit under a root again and
-    under the namespaces the document declared.
+
+def _is_inside(at: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(start <= at < end for start, end in spans)
+
+
+# --- reading the markup of a document a parser already refused -----------------
+
+
+class _TagKind(StrEnum):
+    """What one piece of markup is, as far as the records of a document are concerned."""
+
+    START = "start"
+    END = "end"
+    EMPTY = "empty"
+    # A declaration, a doctype, a comment or a CDATA section: it opens and closes nothing.
+    OTHER = "other"
+
+
+class _Tag(NamedTuple):
+    """One piece of markup: where it sits, what it is, and the element it names."""
+
+    at: int
+    end: int
+    kind: _TagKind
+    name: str
+
+
+class _RecordEnd(NamedTuple):
+    """Where a record ends, and whether its own end tag is what ended it."""
+
+    at: int
+    is_closed: bool
+
+
+class _Recovery(NamedTuple):
+    """Where the reader starts again after a fault, and what it leaves out to get there.
+
+    ``is_unclosed`` states that the record never closed, which a parser only finds at the
+    end tag of the root. The fault then belongs to the start tag of that record and not to
+    the byte the parser stopped at, which is a whole document away.
     """
-    at = 0
+
+    next_at: int | None
+    lost_from: int
+    is_unclosed: bool
+
+
+def find_root_name(data: bytes) -> str | None:
+    """The name of the root element, or None where the document states no root.
+
+    A new parser needs it, so that the records after a fault sit under a root again.
+    """
+    for tag in _list_tags(data, 0):
+        if tag.kind in (_TagKind.START, _TagKind.EMPTY):
+            return tag.name
+        if tag.kind is _TagKind.END:
+            return None
+    return None
+
+
+def _list_tags(data: bytes, at: int) -> Iterator[_Tag]:
+    """Each piece of markup from ``at``, stepping over what is content and not markup.
+
+    A comment, a CDATA section and an attribute value can each hold text that reads like a
+    tag. A reader that searches the bytes for one finds a record the document never stated,
+    or walks past the end of the record it was reading, so this steps over all three.
+    """
     while True:
         at = data.find(b"<", at)
         if at == -1:
-            return b""
-        if data[at + 1 : at + 2] in (b"?", b"!"):
-            at = data.find(b">", at) + 1
-            if at == 0:
-                return b""
+            return
+        literal = _find_literal_end(data, at)
+        if literal is not None:
+            yield _Tag(at=at, end=literal, kind=_TagKind.OTHER, name="")
+            at = literal
             continue
-        end = data.find(b">", at)
-        return b"" if end == -1 else data[at : end + 1]
+        end = _find_tag_end(data, at)
+        yield _build_tag(data, at, end)
+        at = end
+
+
+def _find_literal_end(data: bytes, at: int) -> int | None:
+    """Where the comment or the CDATA section at ``at`` ends, or None where it is neither."""
+    for opener, closer in _LITERAL_MARKUP:
+        if not data.startswith(opener, at):
+            continue
+        end = data.find(closer, at + len(opener))
+        return len(data) if end == -1 else end + len(closer)
+    return None
+
+
+def _find_tag_end(data: bytes, at: int) -> int:
+    """Where the tag at ``at`` ends, stepping over every quoted attribute value in it."""
+    cursor = at + 1
+    while cursor < len(data):
+        byte = data[cursor : cursor + 1]
+        if byte in _QUOTE_BYTES:
+            closing = data.find(byte, cursor + 1)
+            cursor = len(data) if closing == -1 else closing + 1
+            continue
+        if byte == b">":
+            return cursor + 1
+        cursor += 1
+    return len(data)
+
+
+def _build_tag(data: bytes, at: int, end: int) -> _Tag:
+    if data[at + 1 : at + 2] in (b"?", b"!"):
+        return _Tag(at=at, end=end, kind=_TagKind.OTHER, name="")
+    if data[at + 1 : at + 2] == b"/":
+        return _Tag(at=at, end=end, kind=_TagKind.END, name=_build_tag_name(data, at + 2))
+    kind = _TagKind.EMPTY if data[end - 2 : end - 1] == b"/" else _TagKind.START
+    return _Tag(at=at, end=end, kind=kind, name=_build_tag_name(data, at + 1))
+
+
+def _build_tag_name(data: bytes, at: int) -> str:
+    end = at
+    while end < len(data) and data[end : end + 1] not in _NAME_ENDS:
+        end += 1
+    return _build_local_name(data[at:end].decode("utf-8", errors="replace"))
+
+
+def _build_local_name(tag: str) -> str:
+    """The tag without the namespace it carries, in either the brace form or the prefix form."""
+    for separator in _NAMESPACE_PREFIXES:
+        tag = tag.rsplit(separator, 1)[-1]
+    return tag
+
+
+# --- the reader ----------------------------------------------------------------
 
 
 class _RecordReader:
     """Streams the records of one document, starting a new parser at each structural fault.
 
     A parser cannot carry on past a fault, so the reader builds another one and feeds it the
-    bytes after the broken record, under the document's own root tag. Every record before
-    the fault has already reached the caller, so nothing is read twice.
+    bytes after the broken record, under a root tag of the document's own root name. Every
+    record before the fault has already reached the caller, so nothing is read twice.
     """
 
-    def __init__(self, data: bytes, faults: ParseFaults) -> None:
-        self._data = data
+    def __init__(self, repaired: RepairedText, faults: ParseFaults) -> None:
+        self._data = repaired.data
+        self._origin = repaired.origin
         self._faults = faults
-        self._index = LineIndex(data)
-        self._root = find_root_tag(data)
+        self._root_name = find_root_name(self._data)
+        self._root = self._build_root()
+        self._root_end = self._find_root_end()
         self._records: list[XmlRecord] = []
+        self._seen_names: set[str] = set()
         self._depth = 0
         self._open_record: str | None = None
+        self._record_at: int | None = None
         self._fields: dict[str, str] = {}
         self._text_parts: list[str] = []
-        self._is_record_open = False
+        self._parser: expat.XMLParserType | None = None
+        self._fed_at = 0
+        self._fault_at = 0
 
     def read(self) -> Iterator[XmlRecord]:
+        if self._root_name is None:
+            self._faults.record(self._build_rootless_fault())
+            return
         cursor: int | None = 0
         while cursor is not None and cursor < len(self._data):
             cursor = yield from self._read_from(cursor, is_first=cursor == 0)
 
     def _read_from(self, cursor: int, *, is_first: bool) -> Generator[XmlRecord, None, int | None]:
         """Parse from ``cursor`` with one parser, and give where the next one must start."""
-        parser = self._build_parser(is_first=is_first)
+        parser = self._build_parser(cursor, is_first=is_first)
         at = cursor
         while at < len(self._data):
             end = min(at + _BLOCK_BYTES, len(self._data))
             try:
                 parser.Parse(self._data[at:end], end == len(self._data))
             except expat.ExpatError as fault:
-                yield from self._take_records()
-                return self._skip_one_record(fault, self._place_fault(parser, cursor, is_first))
-            yield from self._take_records()
+                yield from self._list_new_records()
+                self._fault_at = self._build_fault_offset(parser, cursor)
+                return self._drop_one_record(fault)
+            yield from self._list_new_records()
             at = end
         return None
 
-    def _place_fault(self, parser: expat.XMLParserType, cursor: int, is_first: bool) -> int:
+    def _build_fault_offset(self, parser: expat.XMLParserType, cursor: int) -> int:
         """Where in the whole document the parser stopped.
 
-        ``ErrorByteIndex`` counts from the start of what this parser was fed, which begins
-        with the root tag whenever this is not the first parser.
+        ``ErrorByteIndex`` counts from the start of what this parser was fed, and
+        ``_fed_at`` is the offset in the document that the start of that stands for.
         """
-        prologue = 0 if is_first else len(self._root)
-        return min(max(cursor + parser.ErrorByteIndex - prologue, cursor), len(self._data))
+        return min(max(self._fed_at + parser.ErrorByteIndex, cursor), len(self._data))
 
-    def _take_records(self) -> list[XmlRecord]:
+    def _list_new_records(self) -> list[XmlRecord]:
         """The records parsed since the last call, and nothing after them."""
         taken, self._records = self._records, []
         return taken
 
-    def _skip_one_record(self, fault: expat.ExpatError, at: int) -> int | None:
+    def _drop_one_record(self, fault: expat.ExpatError) -> int | None:
         """Record the fault, and give the offset of the record after the broken one."""
-        nxt = self._find_next_record(at)
-        self._faults.record(self._build_fault(fault, at, nxt))
-        return nxt
+        recovery = self._build_recovery()
+        self._faults.record(self._build_fault(fault, recovery))
+        return recovery.next_at
 
-    def _find_next_record(self, at: int) -> int | None:
-        """Where the record after the broken one starts, or None where none is left.
+    def _build_recovery(self) -> _Recovery:
+        """Where the reader starts again, and what it leaves out to get there.
 
-        The end tag of the record that was open is the boundary, so the whole broken record
-        is left behind and its tail is not read as a record of its own.
+        A record that was open is left behind whole, up to the end tag that closes it or up
+        to the sibling that proves it never closed. Where no record was open the fault sits
+        in the prologue, in the root tag, or between two records, so the reader starts again
+        at the next record and no record is lost.
         """
-        if self._open_record is not None:
-            closing = f"</{self._open_record}>".encode()
-            end = self._data.find(closing, at)
-            if end != -1:
-                return self._find_tag_start(end + len(closing))
-        return self._find_tag_start(at + 1)
+        if self._record_at is None or self._open_record is None:
+            start = self._find_record_start(max(self._fault_at, self._root_end))
+            return _Recovery(next_at=start, lost_from=self._fault_at, is_unclosed=False)
+        end = self._find_record_end(self._record_at, self._open_record)
+        return _Recovery(
+            next_at=None if end is None else self._find_record_start(end.at),
+            lost_from=self._record_at,
+            is_unclosed=end is not None and not end.is_closed,
+        )
 
-    def _find_tag_start(self, at: int) -> int | None:
-        """The next start of a tag at or after ``at``, or None where the document ends."""
-        nxt = self._data.find(b"<", at)
-        return None if nxt == -1 else nxt
+    def _find_record_end(self, record_at: int, name: str) -> _RecordEnd | None:
+        """Where the record that starts at ``record_at`` ends, or None where it never does.
 
-    def _build_fault(self, fault: expat.ExpatError, at: int, nxt: int | None) -> ParseFault:
+        A start tag of the record's own name, inside the record, states that the record
+        never closed: a flat document writes its records as siblings. Without that test one
+        unclosed tag costs every record after it, because a parser reads them all as fields
+        of the record that stayed open.
+        """
+        depth = 0
+        for tag in _list_tags(self._data, record_at):
+            if tag.kind is _TagKind.START:
+                if depth > 0 and tag.name == name:
+                    return _RecordEnd(at=tag.at, is_closed=False)
+                depth += 1
+            elif tag.kind is _TagKind.END:
+                depth -= 1
+                if depth <= 0:
+                    return _RecordEnd(at=tag.end, is_closed=True)
+        return None
+
+    def _find_record_start(self, at: int) -> int | None:
+        """The next record at or after ``at``, by the names the reader knows, or None.
+
+        A reader that started again at the next tag of any name would read a field of a
+        record as a record of its own, because a truncated end tag can swallow the start
+        tag of the record after it.
+        """
+        for tag in _list_tags(self._data, at):
+            if tag.kind not in (_TagKind.START, _TagKind.EMPTY):
+                continue
+            if not self._seen_names or tag.name in self._seen_names:
+                return tag.at
+        return None
+
+    def _build_fault(self, fault: expat.ExpatError, recovery: _Recovery) -> ParseFault:
         unit = self._open_record or _UNKNOWN_RECORD
+        at = recovery.lost_from if recovery.is_unclosed else self._fault_at
         return ParseFault(
-            place=self._index.build_place(at).stated,
-            character=self._state_character(at),
-            reason=f"the XML is not well formed here ({expat.ErrorString(fault.code)})",
-            outcome=self._state_outcome(unit, at, nxt),
+            place=self._origin.build_place(at).stated,
+            character=self._build_character(at),
+            reason=self._build_reason(fault, unit, is_unclosed=recovery.is_unclosed),
+            outcome=self._build_outcome(unit, recovery),
             kind=FaultKind.SKIPPED,
             unit=unit,
         )
 
-    def _state_outcome(self, unit: str, at: int, nxt: int | None) -> str:
-        """What the reader left out, in the record's own terms."""
-        if nxt is None:
-            return f"the document stops here, and this {unit} with everything after it is left out"
-        return f"one {unit} is left out, which is {nxt - at} byte(s)"
+    def _build_reason(self, fault: expat.ExpatError, unit: str, *, is_unclosed: bool) -> str:
+        if is_unclosed:
+            return f"the {unit} that starts here states no end tag before the next one starts"
+        return f"the XML is not well formed here ({expat.ErrorString(fault.code)})"
 
-    def _state_character(self, at: int) -> str:
+    def _build_outcome(self, unit: str, recovery: _Recovery) -> str:
+        """What the reader left out, in the record's own terms."""
+        is_record_open = self._open_record is not None
+        if recovery.next_at is None and is_record_open:
+            return f"the document stops here, and this {unit} with everything after it is left out"
+        if recovery.next_at is None:
+            return "the document stops here, and everything after this is left out"
+        lost = recovery.next_at - recovery.lost_from
+        if is_record_open:
+            return f"one {unit} is left out, which is {lost} byte(s)"
+        return f"the bytes up to the next record are left out, which is {lost} byte(s)"
+
+    def _build_character(self, at: int) -> str:
         """The character the parser refused, or its absence where the document ran out."""
         if at >= len(self._data):
             return "end of file"
-        return f"U+{self._data[at]:04X}"
+        character = self._data[at : at + 4].decode("utf-8", errors="replace")[0]
+        return f"U+{ord(character):04X}"
+
+    def _build_rootless_fault(self) -> ParseFault:
+        return ParseFault(
+            place="line 1, column 0",
+            character="end of file" if not self._data else self._build_character(0),
+            reason="the document states no root element that a record could sit under",
+            outcome="no record is read",
+            kind=FaultKind.SKIPPED,
+            unit=_UNKNOWN_RECORD,
+        )
 
     # --- the parser and its handlers -----------------------------------------
 
-    def _build_parser(self, *, is_first: bool) -> expat.XMLParserType:
-        parser = expat.ParserCreate()
+    def _build_root(self) -> bytes:
+        """A root start tag of the document's own root name, and no attribute of it.
+
+        The name is one the rules of the format allow, so this tag is well formed whatever
+        the document's own root tag holds. A malformed attribute there would otherwise stop
+        every parser the reader builds, and the document would give no record at all.
+        """
+        if self._root_name is None:
+            return b""
+        return b"<" + self._root_name.encode() + b">"
+
+    def _find_root_end(self) -> int:
+        """Where the root's own start tag ends, which no reader may start again before."""
+        for tag in _list_tags(self._data, 0):
+            if tag.kind in (_TagKind.START, _TagKind.EMPTY):
+                return tag.end
+        return 0
+
+    def _build_parser(self, cursor: int, *, is_first: bool) -> expat.XMLParserType:
+        # The bytes are already UTF-8 whatever the declaration states, and an encoding no
+        # codec knows would otherwise raise.
+        parser = expat.ParserCreate(encoding="utf-8")
         parser.StartElementHandler = self._start
         parser.EndElementHandler = self._end
         parser.CharacterDataHandler = self._text
+        self._parser = parser
         self._depth = 0
         self._open_record = None
+        self._record_at = None
         self._fields = {}
         self._text_parts = []
-        self._is_record_open = False
-        if not is_first and self._root:
+        self._fed_at = cursor if is_first else cursor - len(self._root)
+        if not is_first:
             parser.Parse(self._root, False)
         return parser
 
     def _start(self, name: str, attributes: dict[str, str]) -> None:
         self._depth += 1
         if self._depth == _RECORD_DEPTH:
-            self._open_record = name
+            self._open_record = _build_local_name(name)
+            self._seen_names.add(self._open_record)
+            self._record_at = self._find_open_record_offset()
             self._fields = {}
-            self._is_record_open = True
         self._text_parts = []
+
+    def _find_open_record_offset(self) -> int | None:
+        """Where the record the parser just opened starts, in the whole document."""
+        if self._parser is None:
+            return None
+        return self._fed_at + self._parser.CurrentByteIndex
 
     def _end(self, name: str) -> None:
         if self._depth == _FIELD_DEPTH:
-            self._fields[_local_name(name)] = "".join(self._text_parts)
-        elif self._depth == _RECORD_DEPTH and self._is_record_open:
-            self._records.append(XmlRecord(_local_name(name), self._fields))
-            self._is_record_open = False
+            self._fields[_build_local_name(name)] = "".join(self._text_parts)
+        elif self._depth == _RECORD_DEPTH and self._open_record is not None:
+            self._records.append(XmlRecord(_build_local_name(name), self._fields))
             self._open_record = None
+            self._record_at = None
         self._depth -= 1
         self._text_parts = []
 
     def _text(self, text: str) -> None:
         self._text_parts.append(text)
-
-
-def _local_name(tag: str) -> str:
-    """The tag without the namespace it carries, in either the brace form or the prefix form."""
-    for separator in _NAMESPACE_PREFIXES:
-        tag = tag.rsplit(separator, 1)[-1]
-    return tag

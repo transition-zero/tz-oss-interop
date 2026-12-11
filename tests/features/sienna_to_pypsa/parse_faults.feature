@@ -14,6 +14,7 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     And the file "inputs/system.json" holds a control character inside "node"
     When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 bus
+    And the PyPSA network "outputs/network.nc" bus "node _a" attribute "v_nom" is 380.0
     And the file "validation-report.md" contains "| WARNING | document | inputs/system.json | line "
     And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid, so a space stands in its place"
 
@@ -26,6 +27,15 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     Then the PyPSA network "outputs/network.nc" has 1 bus
     And the PyPSA network "outputs/network.nc" bus "Café_bus" attribute "v_nom" is 380.0
     And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence"
+
+  Scenario: a raw tab inside a name costs no value, because JSON forbids only the escape
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system is saved as "inputs/system.json"
+    And the file "inputs/system.json" holds a raw tab inside "node"
+    When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 bus
+    And the file "validation-report.md" contains "a control character sits inside a string, which the rules of JSON forbid"
 
   Scenario: a document that stops part way names the place that it stops at
     Given a Sienna system

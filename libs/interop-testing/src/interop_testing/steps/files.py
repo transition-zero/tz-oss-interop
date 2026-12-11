@@ -15,6 +15,7 @@ from pytest_bdd import given, parsers, then
 from interop_testing.builders.faulty_files import (
     FileFault,
     truncate_file_inside,
+    write_blank_first_line,
     write_fault_into_file,
 )
 from interop_testing.files import navigate_json, read_json
@@ -48,6 +49,11 @@ def given_file_holds_fault(path: str, fault: str, inside: str) -> None:
 @given(parsers.parse('the file "{path}" stops inside "{inside}"'))
 def given_file_stops_inside(path: str, inside: str) -> None:
     truncate_file_inside(Path(path), inside)
+
+
+@given(parsers.parse('the file "{path}" starts with a blank line'))
+def given_file_starts_with_a_blank_line(path: str) -> None:
+    write_blank_first_line(Path(path))
 
 
 def _write_file(path: str, content: str) -> None:

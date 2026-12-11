@@ -14,8 +14,11 @@ from __future__ import annotations
 
 import bisect
 import logging
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import NamedTuple
 
 from interop.ports.outbound.validation import (
     EnergyModelValidationError,
@@ -26,6 +29,10 @@ log = logging.getLogger(__name__)
 
 # A real export puts thousands of faults on one warning, which no console shows usefully.
 FAULTS_NAMED = 3
+
+# How a line of a file ends, all three ways, because a file of carriage returns alone
+# would otherwise state every fault of it on line 1.
+_LINE_END = re.compile(rb"\r\n|\r|\n")
 
 
 class FaultKind(StrEnum):
@@ -85,20 +92,21 @@ class ParseFaults:
         """Write one warning for the whole file, naming a few faults and counting the rest."""
         if not self._faults:
             return
-        named = ", ".join(
-            f"{fault.character} at {fault.place}" for fault in self._faults[:FAULTS_NAMED]
-        )
-        rest = len(self._faults) - FAULTS_NAMED
-        tail = f", and {rest} more" if rest > 0 else ""
         log.warning(
-            "%s: %s holds %d fault(s) that the rules of its format forbid: %s%s. "
+            "%s: %s holds %d fault(s) that the rules of its format forbid: %s. "
             "Each one is in the validation report.",
             self._node,
             self._file_name,
             len(self._faults),
-            named,
-            tail,
+            self._build_named_faults(),
         )
+
+    def _build_named_faults(self) -> str:
+        named = ", ".join(
+            f"{fault.character} at {fault.place}" for fault in self._faults[:FAULTS_NAMED]
+        )
+        rest = len(self._faults) - FAULTS_NAMED
+        return f"{named}, and {rest} more" if rest > 0 else named
 
     def _build_error(self, fault: ParseFault) -> EnergyModelValidationError:
         return EnergyModelValidationError(
@@ -128,15 +136,15 @@ class ParseFaultLog:
         return [error for faults in self._by_file.values() for error in faults.errors]
 
     def build_faults(self, file_name: str) -> ParseFaults:
-        """The faults of one file of this source, which the log holds from here on.
+        """A recorder for one file of this source, which the log holds from here on.
 
-        The log keeps one recorder for each file name, so a second call for a file that it
-        already holds gives that recorder back and records nothing twice. ``file_name``
-        states the path, which tells one file of a source from another.
+        A second call for a file the log already holds starts that file again, so a reader
+        that reads one file twice reports each fault of it once. ``file_name`` states the
+        path, which tells one file of a source from another.
         """
-        if file_name not in self._by_file:
-            self._by_file[file_name] = ParseFaults(self._node, file_name)
-        return self._by_file[file_name]
+        faults = ParseFaults(self._node, file_name)
+        self._by_file[file_name] = faults
+        return faults
 
 
 @dataclass(frozen=True)
@@ -153,19 +161,72 @@ class Place:
         return f"line {self.line}, column {self.column}"
 
 
+class Shift(NamedTuple):
+    """What one repair did to the offsets after it.
+
+    ``end`` is the offset just after the bytes the repair wrote, and ``origin`` the offset
+    just after the bytes it read.
+    """
+
+    end: int
+    origin: int
+
+
+class TextOrigin:
+    """Where an offset in repaired bytes sits in the file that the reader read.
+
+    A repair that writes more bytes than it read moves everything after it. A reader works
+    on the repaired bytes, so without this every place it states after the first such
+    repair names a column the file does not hold.
+
+    ``build_over`` stacks a later pass on an earlier one, because each pass states its
+    shifts in the coordinates of its own input.
+    """
+
+    def __init__(
+        self,
+        data: bytes,
+        shifts: Sequence[Shift] = (),
+        inner: TextOrigin | None = None,
+    ) -> None:
+        self._index = LineIndex(data)
+        self._inner = inner
+        self._ends = [shift.end for shift in shifts]
+        self._origins = [shift.origin for shift in shifts]
+
+    @classmethod
+    def build_over(cls, inner: TextOrigin, shifts: Sequence[Shift]) -> TextOrigin:
+        """A map for a pass that ran over the output of ``inner``, which states the place."""
+        return cls(b"", shifts, inner)
+
+    def build_origin(self, at: int) -> int:
+        """The offset in the file that ``at`` in the repaired bytes came from."""
+        found = self._build_shifted(at)
+        return found if self._inner is None else self._inner.build_origin(found)
+
+    def build_place(self, at: int) -> Place:
+        """The line and the column of ``at``, as the file that the reader read states them."""
+        shifted = self._build_shifted(at)
+        if self._inner is not None:
+            return self._inner.build_place(shifted)
+        return self._index.build_place(shifted)
+
+    def _build_shifted(self, at: int) -> int:
+        index = bisect.bisect_right(self._ends, at) - 1
+        if index < 0:
+            return at
+        return self._origins[index] + (at - self._ends[index])
+
+
 class LineIndex:
     """Where every line of a file starts, so a byte offset gives a line and a column.
 
     The offsets are indexed once. A reader that places a thousand faults would otherwise
-    count the newlines of the whole file a thousand times.
+    count the line ends of the whole file a thousand times.
     """
 
     def __init__(self, data: bytes) -> None:
-        self._starts = [0]
-        at = data.find(b"\n")
-        while at != -1:
-            self._starts.append(at + 1)
-            at = data.find(b"\n", at + 1)
+        self._starts = [0, *(match.end() for match in _LINE_END.finditer(data))]
 
     def build_place(self, offset: int) -> Place:
         """The line and column of a byte offset, clamped to the start of the file."""

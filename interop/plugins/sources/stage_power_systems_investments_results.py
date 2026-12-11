@@ -150,6 +150,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
 
     def __init__(self, fs: FilesystemPort) -> None:
         self._fs = fs
+        self._faults = ParseFaultLog(self.name)
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         if not isinstance(params, StagePowerSystemsInvestmentsResultsParams):
@@ -158,8 +159,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
                 f"{StagePowerSystemsInvestmentsResultsParams.__name__}, "
                 f"got {type(params).__name__}"
             )
-        faults = ParseFaultLog(self.name)
-        series = self._read_series_document(params.series_json_path, faults)
+        series = self._read_series_document(params.series_json_path, self._faults)
         investment = self._read_results(
             params.results_dir, INVESTMENT_RESULT_CSVS, _reshape_investment_rows
         )
@@ -169,7 +169,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         if not investment and not operations:
             raise MissingInputError(self.name, _RESULTS_DIR_DESCRIPTION, f"{params.results_dir}")
         unit_sizes = (
-            _build_unit_sizes(self._read_portfolio(params.portfolio_json_path, faults))
+            _build_unit_sizes(self._read_portfolio(params.portfolio_json_path, self._faults))
             if _has_unit_counts(investment)
             else []
         )
@@ -198,7 +198,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
                     operations, _OPERATIONS_SCHEMA, directory / "operations.parquet"
                 )
             },
-            validation_errors=faults.errors,
+            validation_errors=self._faults.errors,
         )
 
     def _read_series_document(self, path: Path | str, faults: ParseFaultLog) -> PortfolioSeries:
@@ -236,15 +236,17 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         for result_file in _list_result_files(csvs):
             path = results_dir / result_file.path
             if self._fs.can_read(path):
-                raw = read_csv_tolerantly(self._fs.read_bytes(path))
-                frames.append(read(raw, result_file))
+                frames.append(read(self._read_csv(path), result_file))
         return frames
+
+    def _read_csv(self, path: Path) -> pl.DataFrame:
+        return read_csv_tolerantly(self._fs.read_bytes(path), self._faults.build_faults(str(path)))
 
     def _stage_objective(self, results_dir: Path, directory: Path) -> dict[str, pl.LazyFrame]:
         path = results_dir / OPTIMIZER_STATS_CSV
         if not self._fs.can_read(path):
             return {}
-        stats = read_csv_tolerantly(self._fs.read_bytes(path))
+        stats = self._read_csv(path)
         if OBJECTIVE_VALUE_COLUMN not in stats.columns or stats.is_empty():
             return {}
         objective = stats.select(pl.col(OBJECTIVE_VALUE_COLUMN).cast(pl.Float64).head(1))

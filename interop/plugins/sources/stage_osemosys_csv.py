@@ -87,7 +87,7 @@ class StageOsemosysCsv(OsemosysCanonicalSource[StageOsemosysCsvParams], StagedSo
         would cost a parameter of the model.
         """
         faults = self._faults.build_faults(str(csv_path))
-        repaired = repair_text_bytes(self._fs.read_bytes(csv_path), faults, CSV_RECORD)
+        repaired = repair_text_bytes(self._fs.read_bytes(csv_path), faults, CSV_RECORD).data
         record_ragged_rows_of_bytes(repaired, faults)
         faults.warn()
         return repaired
