@@ -711,6 +711,24 @@ def given_line_property_dated_from(
     )
 
 
+@given(
+    parsers.parse(
+        'line "{name}" states "{property_name}" of {value:g} from "{date_from}" in band {band:d}'
+    )
+)
+def given_line_property_dated_from_in_band(
+    plexos_model_builder: PlexosModelBuilder,
+    name: str,
+    property_name: str,
+    value: float,
+    date_from: str,
+    band: int,
+) -> None:
+    plexos_model_builder.add_dated_line_property(
+        name, property_name, value, DateBand(date.fromisoformat(date_from)), band=band
+    )
+
+
 @given(parsers.parse('fuel "{name}" costs {price:g} from "{date_from}"'))
 def given_fuel_price_dated_from(
     plexos_model_builder: PlexosModelBuilder, name: str, price: float, date_from: str

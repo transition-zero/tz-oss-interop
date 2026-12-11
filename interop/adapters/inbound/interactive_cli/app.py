@@ -237,7 +237,7 @@ def _run_validate(
     # validate builds the source and the validators and runs no steps, so a
     # mapping-consuming step is irrelevant to whether it needs a file.
     user_mappings_path = _prompt_user_mappings(
-        pipeline_structure.validation_needs_user_mappings, replay, details
+        pipeline_structure.validation_user_mappings_need, replay, details
     )
     if isinstance(user_mappings_path, _MappingsCancelled):
         return details
@@ -340,7 +340,7 @@ def _run_translate(
     }
 
     user_mappings_path = _prompt_user_mappings(
-        pipeline_structure.needs_user_mappings, replay, details
+        pipeline_structure.user_mappings_need, replay, details
     )
     if isinstance(user_mappings_path, _MappingsCancelled):
         return details
@@ -418,9 +418,7 @@ def _prompt_compare_side(
     source_params = collect_node_params(
         structure.source.params_schema, {}, framework, replay_params=replay.params
     )
-    user_mappings_path = _prompt_side_user_mappings(
-        framework, structure.needs_user_mappings, replay
-    )
+    user_mappings_path = _prompt_side_user_mappings(framework, structure.user_mappings_need, replay)
     if isinstance(user_mappings_path, _MappingsCancelled):
         return None
     return CompareSide(

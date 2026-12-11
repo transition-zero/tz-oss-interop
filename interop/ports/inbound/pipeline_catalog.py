@@ -39,9 +39,9 @@ class PipelineStructure:
     source: NodeStructure
     steps: tuple[NodeStructure, ...] = ()
     sinks: tuple[NodeStructure, ...] = ()
-    needs_user_mappings: UserMappingsNeed = UserMappingsNeed.NONE
+    user_mappings_need: UserMappingsNeed = UserMappingsNeed.NONE
     # The first leg only, matching the one leg `validate` runs.
-    validation_needs_user_mappings: UserMappingsNeed = UserMappingsNeed.NONE
+    validation_user_mappings_need: UserMappingsNeed = UserMappingsNeed.NONE
 
 
 @runtime_checkable

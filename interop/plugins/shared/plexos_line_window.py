@@ -76,6 +76,12 @@ class LineService(NamedTuple):
         """How many circuits of the line are out across the window, which Units Out states."""
         return build_span(self.units_out, properties.get(PlexosProperty.UNITS_OUT))
 
+    def is_derated(self, properties: Mapping[str, float]) -> bool:
+        """Whether circuits of the line are out of service and one circuit stays in."""
+        outage = self.build_outage_span(properties)
+        in_service = self.build_in_service(properties)
+        return outage.highest > NO_OUTAGE and in_service.span.lowest > NO_OUTAGE
+
     def is_out_for_part_of_window(self, properties: Mapping[str, float]) -> bool:
         """Whether the line loses every circuit at one snapshot of the window and not at all."""
         in_service = self.build_in_service(properties)
@@ -96,20 +102,24 @@ def build_span(span: ValueSpan | None, stated: float | None) -> ValueSpan:
     return ValueSpan(value, value, value)
 
 
-def find_enforcement(properties: Mapping[str, float], limit: ValueSpan | None) -> float | None:
-    """Whether PLEXOS enforces the limit when the window opens.
+def find_enforcement(
+    properties: Mapping[str, float], enforce_limits: ValueSpan | None
+) -> float | None:
+    """The Enforce Limits value in force when the window opens.
 
     A data file states the value of the property for each snapshot, and the XML then holds a
     placeholder alone, so the staged series answers for the line wherever the window holds one.
     """
-    if limit is not None:
-        return limit.opening
+    if enforce_limits is not None:
+        return enforce_limits.opening
     return properties.get(PlexosProperty.ENFORCE_LIMITS)
 
 
-def choose_limit_multiple(properties: Mapping[str, float], limit: ValueSpan | None) -> float | None:
+def choose_limit_multiple(
+    properties: Mapping[str, float], enforce_limits: ValueSpan | None
+) -> float | None:
     """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""
-    enforced = find_enforcement(properties, limit)
+    enforced = find_enforcement(properties, enforce_limits)
     if enforced is None or enforced != NEVER_ENFORCED:
         return None
     return UNENFORCED_LIMIT_MULTIPLE

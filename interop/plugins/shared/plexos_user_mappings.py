@@ -45,7 +45,9 @@ class PlexosNetworkConvention(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     impedance_unit: PlexosImpedanceUnit = DEFAULT_IMPEDANCE_UNIT
-    impedance_base_mva: float = Field(default=DEFAULT_IMPEDANCE_BASE_MVA, gt=0.0)
+    impedance_base_mva: float = Field(
+        default=DEFAULT_IMPEDANCE_BASE_MVA, gt=0.0, allow_inf_nan=False
+    )
 
 
 class PlexosNetworkMappings(UserMappings):
@@ -56,7 +58,7 @@ class PlexosNetworkMappings(UserMappings):
     network: PlexosNetworkConvention = Field(default_factory=PlexosNetworkConvention)
 
 
-def choose_impedance_unit(network: PlexosNetworkConvention) -> str:
+def build_impedance_unit(network: PlexosNetworkConvention) -> str:
     """The unit the model states a Resistance, a Reactance or a Susceptance in."""
     if network.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return UNIT_PER_UNIT

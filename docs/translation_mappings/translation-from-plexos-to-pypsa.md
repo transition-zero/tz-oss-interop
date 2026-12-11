@@ -254,6 +254,10 @@ and adds a limit the PLEXOS model does not have. A line that loses every circuit
 of the window stays active, and the share of its rating that each snapshot leaves rides in
 its `s_max_pu` series.
 
+A derate rides on a staged series, so a `Units Out` that the model states for the whole run
+reaches no column. Such a line carries the flow of all its circuits, and `decisions.md`
+names the count that is out.
+
 PyPSA builds the admittance of a line from one over its reactance, so a line of no
 reactance is a short that no power flow can solve. A line that states a `Resistance` and a
 `Reactance` of zero, or no `Reactance` at all, becomes a `Link` and moves power on its
@@ -280,12 +284,18 @@ band and the tightest band governs. `decisions.md` names each line that loses th
 its limit this way, and one warning counts them.
 
 A derate divides the circuits out of a line by the circuits it runs, and a PyPSA column
-holds one circuit count for the whole run. So a line whose model dates its `Units`, and a
-line that loses more circuits than it runs, carry no derate at all, and `decisions.md`
-names each one. A `Link` that moves power either way carries its derate on both bounds, so
-a snapshot that takes every circuit out stops the flow in both directions. A `Min Flow`
-that changes inside the window keeps the deepest reverse flow of the window, and
-`decisions.md` names each line that loses that shape.
+holds one circuit count for the whole run. So a line whose model dates its `Units` to more
+than one count, and a line that loses more circuits than it runs, carry no derate at all,
+and `decisions.md` names each one.
+
+A `Link` that moves power either way carries both its derate and its dated rating on both
+bounds, so a snapshot that takes every circuit out, or that rates the line at zero, stops
+the flow in both directions. A `Min Flow` that changes inside the window keeps the deepest
+reverse flow of the window, and a `Min Flow` of several bands keeps the band that governs,
+as a banded rating does. `decisions.md` names each line that loses that shape.
+
+The `network` section refuses an `impedance_base_mva` that is not a finite number above
+zero, because every per unit impedance divides by it.
 
 ## `Generator` → `Generator`
 

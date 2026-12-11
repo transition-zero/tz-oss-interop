@@ -407,6 +407,19 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "r" is 0.5
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 4
 
+  Scenario: an impedance base of infinity is no base, and the run says so
+    Every per unit impedance divides by the base, so a base of infinity turns each one into
+    zero and leaves a line that no power flow can solve.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And the PLEXOS mappings file states impedance in "per_unit" on a base written as ".inf"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the printed output contains "impedance_base_mva"
+
   Scenario: a per unit impedance on a base other than 100 MVA rebases to the Sienna base
     Sienna states an impedance in per unit on a 100 MVA system base. A model whose own base is
     200 MVA states that base, and each value halves to reach the Sienna base. PyPSA then holds

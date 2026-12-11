@@ -242,3 +242,74 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.0
     And the PyPSA network "outputs/network.nc" link "North_South" has a p_min_pu time series -0.25 0.0
+
+  Scenario: a dated rating narrows the reverse flow of a link as well as the forward flow
+    PyPSA reads both bounds of a link as a multiple of its rating, so a rating that falls to
+    zero has to close the reverse flow too.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0 reactance 0 max rating 100
+    And line "North_South" states "Max Rating" of 0 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 100
+    And the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.0
+    And the PyPSA network "outputs/network.nc" link "North_South" has a p_min_pu time series -1.0 0.0
+
+  Scenario: the derate divides by the circuit count the window states, not the one the XML holds
+    A model that dates a property holds a placeholder in its XML file, so the count that
+    divides the derate has to come from the window.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 1 on line "North_South"
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units" of 2 from "2026-01-01"
+    And line "North_South" states "Units Out" of 2 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 1.0 0.0
+
+  Scenario: a dated reverse limit of several bands keeps the band that governs
+    A staged series names no band, so the band that the static collapse chose stands.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow bands "400, 400" min flow bands "-100, -20"
+    And line "North_South" states "Min Flow" of -300 from "2026-01-02" in band 1
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.05
+    And the log contains "carry a dated reverse flow limit of several bands"
+
+  Scenario: a line that runs with one circuit out for the whole run says so
+    A PyPSA derate rides on a staged series, so a static outage reaches no column, and the
+    line carries the flow of all its circuits.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 2 on line "North_South"
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
+    And the PyPSA network "outputs/network.nc" line "North_South" is active
+    And the log contains "run with some circuits out of service for the whole run"
+    And the file "decisions.md" contains "a PyPSA derate rides on a staged series"

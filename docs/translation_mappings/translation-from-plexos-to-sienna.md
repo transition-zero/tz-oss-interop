@@ -275,6 +275,9 @@ The properties of the line control which component it becomes:
 A line must have a `Node From` membership and a `Node To` membership. A line without both
 connects nothing, so the translator leaves it out and records it.
 
+A `Min Flow` of several bands keeps the band that governs, as a banded rating does, because
+a staged series names no band.
+
 A power flow builds the admittance of a line from one over its reactance, so a line of no
 reactance is a short that no power flow can solve. A line that states a `Resistance` and a
 `Reactance` of zero, or no `Reactance` at all, moves power on its rating alone. The
@@ -333,6 +336,11 @@ peak for the whole window and `decisions.md` names it.
 unavailable where every snapshot of the window takes its last circuit out. A line that leaves
 service for part of the window stays available, because a Sienna branch holds no availability
 series, and `decisions.md` names the property that changed.
+
+A line that loses some of its circuits and keeps one in service keeps the rating of all of
+them, because a Sienna branch states one rating that no availability series derates. This
+holds whether the model dates `Units Out` or states it for the whole run, and
+`decisions.md` names the count that is out.
 
 An impedance that the model dates keeps the highest value of the window, because no Sienna
 field holds an impedance series, and `decisions.md` names the line.

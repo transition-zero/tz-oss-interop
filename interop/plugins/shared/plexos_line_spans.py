@@ -159,7 +159,7 @@ def _build_spans_with_sides(table: pl.LazyFrame) -> dict[str, DifferenceSpan]:
     }
 
 
-def _build_highest_sides(table: pl.LazyFrame) -> dict[str, tuple[float, float]]:
+def _build_highest_sides(table: pl.LazyFrame) -> dict[str, StaticPair]:
     """Both sides of the difference, at the snapshot where the difference is highest."""
     sides = (
         table.group_by(StagedTimeSeriesCol.COMPONENT)
@@ -167,7 +167,7 @@ def _build_highest_sides(table: pl.LazyFrame) -> dict[str, tuple[float, float]]:
         .collect()
     )
     return {
-        name: (float(minuend), float(subtrahend))
+        name: StaticPair(float(minuend), float(subtrahend))
         for name, minuend, subtrahend in zip(
             sides[StagedTimeSeriesCol.COMPONENT].to_list(),
             sides[_MINUEND].to_list(),

@@ -57,8 +57,8 @@ class PipelineCatalog(PipelineCatalogUseCase):
             source=self._node("sources", first.spec.source),
             steps=tuple(self._node("steps", step) for step in _promptable_steps(plan)),
             sinks=tuple(self._node("sinks", sink) for sink in last.spec.sinks),
-            needs_user_mappings=self._choose_user_mappings_need(plan),
-            validation_needs_user_mappings=self._choose_validation_need(plan),
+            user_mappings_need=self._choose_user_mappings_need(plan),
+            validation_user_mappings_need=self._choose_validation_need(plan),
         )
 
     def _choose_validation_need(self, plan: TranslationPlan) -> UserMappingsNeed:

@@ -94,7 +94,7 @@ from interop.plugins.shared.plexos_sienna_translations._shared import SiennaComp
 from interop.plugins.shared.plexos_user_mappings import (
     PlexosImpedanceUnit,
     PlexosNetworkConvention,
-    choose_impedance_unit,
+    build_impedance_unit,
 )
 from interop.plugins.shared.pypsa_constants import PyPSACarrier
 from interop.plugins.shared.sienna_constants import (
@@ -132,8 +132,8 @@ _ZERO_RATING_LIMIT_NOTE = (
 )
 _AVAILABILITY_DERIVATION = "Units less Units Out, which is the circuits left in service"
 _PARTIAL_AVAILABILITY_DERIVATION = (
-    "Units less the lowest dated Units Out of the window, which is the circuits the line "
-    "keeps for some part of it"
+    "Units less Units Out at the snapshot where the most circuits stay in service, which "
+    "is the circuits the line keeps for some part of the window"
 )
 _SAMPLED_RATING_NOTE = (
     "a companion parquet names a snapshot and a component and no replication. So a dated "
@@ -191,6 +191,15 @@ _LOST_REVERSE_BOUND = SkipGroup(
     "state a Min Flow that changes inside the window",
     "so each one keeps the deepest reverse flow of the window",
 )
+_BANDED_REVERSE_BOUND_NOTE = (
+    "the reverse limit is dated and states several bands, the tightest of which governs, and "
+    "a staged series names no band, so the line keeps the tightest band for the whole window"
+)
+_BANDED_REVERSE_BOUND = SkipGroup(
+    "Line(s)",
+    "state a dated Min Flow of several bands, which a staged series cannot tell apart",
+    "so each one keeps the tightest band",
+)
 _LOST_RATING_SERIES = SkipGroup(
     "Line(s)",
     "state a dated rating and reach no Sienna Line",
@@ -205,6 +214,15 @@ _BELOW_ZERO_RATING = SkipGroup(
     "Line(s)",
     "state a dated rating below zero, which is no rating a line can hold",
     "so each one carries no flow at that snapshot",
+)
+_DERATED_LINE_NOTE = (
+    "the model takes some circuits of this line out of service, and a Sienna branch states "
+    "one rating that no availability series derates, so the line keeps its full rating"
+)
+_DERATED_LINE = SkipGroup(
+    "Line(s)",
+    "lose some circuits and keep one in service",
+    "so each one keeps the rating of all its circuits",
 )
 _PARTIAL_OUTAGE = SkipGroup(
     "Line(s)",
@@ -410,8 +428,9 @@ def map_transmission(
     mapped = _list_bus_connected_lines(source.lines, inputs)
     _add_branches(translated, mapped, inputs, reporters, state)
     _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
-    report_zero_impedance(reporters.link, mapped, choose_impedance_unit(network))
-    report_no_reactance(reporters.link, mapped, choose_impedance_unit(network))
+    unit = build_impedance_unit(network)
+    report_zero_impedance(reporters.link, mapped, unit)
+    report_no_reactance(reporters.link, mapped, unit)
     _report_dated_impedance(reporters, inputs.stated_voltage_by_node, mapped, network)
     _warn_about_warned_lines(translated.warned_lines)
     return replace(
@@ -650,7 +669,7 @@ def _report_dated_impedance(
     for line in lines:
         groups[_choose_reporter(line, stated_voltages, reporters)].append(line)
     for reporter, grouped in groups.items():
-        report_dated_impedance(reporter, grouped, choose_impedance_unit(network))
+        report_dated_impedance(reporter, grouped, build_impedance_unit(network))
 
 
 def _report_unstaged(
@@ -744,6 +763,7 @@ def _report_line_losses(
     _report_rating_below_zero(translated, reporter, line, window)
     _report_zero_rating_limit(translated, reporter, line, mapping.rating.value, window)
     _report_partial_outage(translated, reporter, line, window)
+    _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_sampled_rating(translated, reporter, line, window)
     _report_banded_rating(translated, reporter, line, window)
@@ -1273,6 +1293,7 @@ def _report_circuit_losses(
     """Report each value of a line that steps voltage that the TransformerCircuit drops."""
     _report_branch_limit(translated, reporter, line, _CIRCUIT_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
+    _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_rating_series(translated, reporter, line, window)
     _report_banded_rating(translated, reporter, line, window)
@@ -1287,6 +1308,7 @@ def _report_link_losses(
     """Report each value of a transport line that the HVDC line drops."""
     _report_branch_limit(translated, reporter, line, _LINK_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
+    _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_flow_bound(translated, reporter, line, window)
     _report_lost_reverse_bound(translated, reporter, line, window)
@@ -1339,16 +1361,34 @@ def _report_lost_reverse_bound(
     line: StagedLine,
     window: _WindowValues,
 ) -> None:
-    """Say so where the reverse limit of a transport line is dated and only its deepest lands."""
+    """Say so where the reverse limit of a transport line is dated and one number lands."""
     if window.min_flow is None or window.min_flow.is_steady:
         return
+    is_banded = PlexosProperty.MIN_FLOW in line.banded
+    group = _BANDED_REVERSE_BOUND if is_banded else _LOST_REVERSE_BOUND
+    note = _BANDED_REVERSE_BOUND_NOTE if is_banded else _LOST_REVERSE_BOUND_NOTE
     _record_against_line(
         translated,
         reporter,
-        _build_line_value(line, PlexosProperty.MIN_FLOW, window.min_flow.lowest),
-        _LOST_REVERSE_BOUND,
-        _LOST_REVERSE_BOUND_NOTE,
+        _build_line_value(line, PlexosProperty.MIN_FLOW, _find_min_flow(line, window)),
+        group,
+        note,
     )
+
+
+def _report_derated_line(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+) -> None:
+    """Say so where the circuits out of the line reach no Sienna rating."""
+    if not window.service.is_derated(line.properties):
+        return
+    translated.warned_lines.append(_WarnedLine(_DERATED_LINE, line.name))
+    outage = window.service.build_outage_span(line.properties)
+    source = SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, outage.highest)
+    reporter.record_dropped(source, _DERATED_LINE_NOTE)
 
 
 def _report_partial_outage(
@@ -1400,7 +1440,7 @@ def _derive_impedance(
         return Decision.default(0.0, UNSTAGED_PLACEHOLDER_NOTE.format(property=plexos_property))
     stated = line.properties.get(plexos_property, 0.0)
     source = SourceValue(
-        PlexosClass.LINE, line.name, plexos_property, stated, choose_impedance_unit(impedance)
+        PlexosClass.LINE, line.name, plexos_property, stated, build_impedance_unit(impedance)
     )
     return Decision.derived(
         _convert_impedance_to_per_unit(stated, voltage, impedance),
@@ -1536,8 +1576,12 @@ def _build_reverse_bound(line: StagedLine, bound: _FlowBound, window: _WindowVal
 
 
 def _find_min_flow(line: StagedLine, window: _WindowValues) -> float | None:
-    """The deepest reverse flow the line reaches, which Min Flow states and the model can date."""
-    if window.min_flow is not None:
+    """The deepest reverse flow the line reaches, which Min Flow states and the model can date.
+
+    A staged series names no band, so a banded Min Flow keeps the band that the static
+    collapse chose, as a banded rating does.
+    """
+    if window.min_flow is not None and PlexosProperty.MIN_FLOW not in line.banded:
         return window.min_flow.lowest
     return line.properties.get(PlexosProperty.MIN_FLOW)
 
