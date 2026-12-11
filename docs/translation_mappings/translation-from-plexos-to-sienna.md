@@ -342,6 +342,9 @@ them, because a Sienna branch states one rating that no availability series dera
 holds whether the model dates `Units Out` or states it for the whole run, and
 `decisions.md` names the count that is out.
 
+A flow limit that the model states below zero for the whole window is no limit a line can
+hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it.
+
 An impedance that the model dates keeps the highest value of the window, because no Sienna
 field holds an impedance series, and `decisions.md` names the line.
 

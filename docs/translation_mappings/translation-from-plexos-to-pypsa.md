@@ -288,14 +288,23 @@ holds one circuit count for the whole run. So a line whose model dates its `Unit
 than one count, and a line that loses more circuits than it runs, carry no derate at all,
 and `decisions.md` names each one.
 
-A `Link` that moves power either way carries both its derate and its dated rating on both
-bounds, so a snapshot that takes every circuit out, or that rates the line at zero, stops
-the flow in both directions. A `Min Flow` that changes inside the window keeps the deepest
+A `Link` that moves power either way carries its derate on both bounds, so a snapshot that
+takes every circuit out stops the flow in both directions. A dated rating narrows the
+reverse bound only where the rating is the bound, because PyPSA reads `p_min_pu` as a
+multiple of `p_nom` and a `Min Flow` that the model states holds its own megawatts at every
+snapshot. A `Min Flow` that changes inside the window keeps the deepest
 reverse flow of the window, and a `Min Flow` of several bands keeps the band that governs,
 as a banded rating does. `decisions.md` names each line that loses that shape.
 
 The `network` section refuses an `impedance_base_mva` that is not a finite number above
-zero, because every per unit impedance divides by it.
+zero, because every per unit impedance divides by it. A per unit impedance converts against
+the base impedance of the from-bus voltage, so a bus that states a voltage of zero gives no
+base, the impedance reaches no field, and `decisions.md` names the line.
+
+A flow limit that the model states below zero for the whole run is no limit a line can
+hold, so it clamps at zero and the line carries no flow. A rating of zero that
+`Enforce Limits` never applies also carries no flow, because PyPSA states a limit as a
+multiple of the rating. `decisions.md` names each line in both cases.
 
 ## `Generator` → `Generator`
 

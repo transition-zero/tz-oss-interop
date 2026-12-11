@@ -85,8 +85,8 @@ def build_difference_spans(
     replicates reads at its most favourable, because the difference answers whether the line
     is ever in service.
     """
-    minuend = _build_highest_of_snapshot(state, minuend_property, _MINUEND)
-    subtrahend = _build_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
+    minuend = _find_highest_of_snapshot(state, minuend_property, _MINUEND)
+    subtrahend = _find_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
     if minuend is None and subtrahend is None:
         return {}
     return _build_spans_with_sides(
@@ -94,7 +94,7 @@ def build_difference_spans(
     )
 
 
-def _build_highest_of_snapshot(
+def _find_highest_of_snapshot(
     state: State, plexos_property: str, alias: str
 ) -> pl.LazyFrame | None:
     """The highest value this property takes at each snapshot of each line."""
@@ -104,9 +104,7 @@ def _build_highest_of_snapshot(
     return _build_rows_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).max().alias(alias))
 
 
-def _build_lowest_of_snapshot(
-    state: State, plexos_property: str, alias: str
-) -> pl.LazyFrame | None:
+def _find_lowest_of_snapshot(state: State, plexos_property: str, alias: str) -> pl.LazyFrame | None:
     """The lowest value this property takes at each snapshot of each line."""
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:

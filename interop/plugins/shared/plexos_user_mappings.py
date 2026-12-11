@@ -51,7 +51,7 @@ class PlexosNetworkConvention(BaseModel):
 
 
 class PlexosNetworkMappings(UserMappings):
-    """The `network` section, which every field of defaults to the PLEXOS convention."""
+    """The `network` section, where each field defaults to the PLEXOS convention."""
 
     is_optional: ClassVar[bool] = True
 

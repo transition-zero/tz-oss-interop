@@ -835,3 +835,18 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
     And the PyPSA network "outputs/network.nc" line "North_South" is active
     And the log contains "lose some circuits and keep one in service"
+
+  Scenario: a rating stated below zero carries no flow through the hub, and the run says so
+    A limit below zero is no limit a line can hold, so the rating clamps at zero rather than
+    reaching Sienna upside down.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating -20
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
+    And the log contains "state a flow limit below zero for the whole window"

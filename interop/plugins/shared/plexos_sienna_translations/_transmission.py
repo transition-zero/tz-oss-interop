@@ -155,6 +155,17 @@ _BELOW_ZERO_RATING_NOTE = (
     "the dated rating falls below zero, and PyPSA reads a negative multiple of the rating "
     "as a bound that contradicts itself, so the line carries no flow at that snapshot"
 )
+# Max Rating is the thermal limit of a line, and Max Flow the limit of its direction.
+_FLOW_LIMIT_PROPERTIES: tuple[str, ...] = (PlexosProperty.MAX_RATING, PlexosProperty.MAX_FLOW)
+_STATIC_BELOW_ZERO_RATING_NOTE = (
+    "the model states this flow limit below zero for the whole window, which is no limit a "
+    "line can hold, so the limit clamps at zero and the line carries no flow"
+)
+_STATIC_BELOW_ZERO_RATING = SkipGroup(
+    "Line(s)",
+    "state a flow limit below zero for the whole window",
+    "so each one carries no flow",
+)
 _PARTIAL_OUTAGE_NOTE = (
     "Units Out takes the line out for part of the window alone, and a Sienna branch holds "
     "no availability series, so the line stays available for the whole window"
@@ -761,6 +772,7 @@ def _report_line_losses(
 ) -> None:
     """Report each value of one line that a Sienna Line cannot carry."""
     _report_rating_below_zero(translated, reporter, line, window)
+    _report_static_rating_below_zero(translated, reporter, line, window)
     _report_zero_rating_limit(translated, reporter, line, mapping.rating.value, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
@@ -1188,6 +1200,26 @@ def _report_rating_below_zero(
     )
 
 
+def _report_static_rating_below_zero(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+) -> None:
+    """Say so where a flow limit the model states for the whole window falls below zero."""
+    for plexos_property in _FLOW_LIMIT_PROPERTIES:
+        stated = line.properties.get(plexos_property)
+        if stated is None or stated >= NO_FLOW:
+            continue
+        _record_against_line(
+            translated,
+            reporter,
+            _build_line_value(line, plexos_property, stated),
+            _STATIC_BELOW_ZERO_RATING,
+            _STATIC_BELOW_ZERO_RATING_NOTE,
+        )
+
+
 def _report_sampled_rating(
     translated: TranslatedTransmission,
     reporter: SiennaComponentReporter,
@@ -1291,6 +1323,7 @@ def _report_circuit_losses(
     window: _WindowValues,
 ) -> None:
     """Report each value of a line that steps voltage that the TransformerCircuit drops."""
+    _report_static_rating_below_zero(translated, reporter, line, window)
     _report_branch_limit(translated, reporter, line, _CIRCUIT_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
@@ -1306,6 +1339,7 @@ def _report_link_losses(
     window: _WindowValues,
 ) -> None:
     """Report each value of a transport line that the HVDC line drops."""
+    _report_static_rating_below_zero(translated, reporter, line, window)
     _report_branch_limit(translated, reporter, line, _LINK_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
@@ -1480,7 +1514,7 @@ def _derive_rating(line: StagedLine, window: _WindowValues) -> Decision:
     if stated is None:
         return Decision.default(0.0, _build_unrated_note(line, _RATING_NOTE))
     source = SourceValue(PlexosClass.LINE, line.name, plexos_property, stated, unit)
-    return Decision.derived(stated / SYSTEM_BASE_MVA, [source], _RATING_DERIVATION)
+    return Decision.derived(max(stated, NO_FLOW) / SYSTEM_BASE_MVA, [source], _RATING_DERIVATION)
 
 
 def _choose_rating_property(line: StagedLine, series: LineSeries) -> str:
@@ -1558,7 +1592,7 @@ def _find_flow_bound(
     stated = line.properties.get(plexos_property)
     if stated is None:
         return None
-    return _FlowBound(stated, plexos_property, None)
+    return _FlowBound(max(stated, NO_FLOW), plexos_property, None)
 
 
 def _build_reverse_bound(line: StagedLine, bound: _FlowBound, window: _WindowValues) -> float:

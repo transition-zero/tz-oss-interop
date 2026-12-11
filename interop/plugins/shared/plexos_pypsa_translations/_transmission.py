@@ -204,6 +204,33 @@ _BELOW_ZERO_LIMIT = SkipGroup(
     reason="state a dated flow limit below zero, which is no limit a line can hold",
     outcome="so each one keeps the peak of the window for all of it",
 )
+_NO_VOLTAGE_IMPEDANCE_NOTE = (
+    "the model states its impedance in per unit, and the bus this line runs from states a "
+    "voltage of 0.0, so no base impedance converts the value and it reaches no field"
+)
+_NO_VOLTAGE_IMPEDANCE = SkipGroup(
+    counted="Line(s)",
+    reason="state a per unit impedance and run from a bus of no voltage",
+    outcome="so the impedance of each one reaches no field",
+)
+_ZERO_RATING_LIMIT_NOTE = (
+    "Enforce Limits is Never and the rating is 0.0, so the PyPSA flow limit stays at 0.0, "
+    "because PyPSA states a limit as a multiple of the rating"
+)
+_ZERO_RATING_LIMIT = SkipGroup(
+    counted="Line(s)",
+    reason="state a rating of 0.0 and an Enforce Limits of Never",
+    outcome="so each one carries no flow, because PyPSA states a limit as a multiple of the rating",
+)
+_BELOW_ZERO_STATIC_LIMIT_NOTE = (
+    "the model states a flow limit below zero for the whole run, which is no limit a line "
+    "can hold, so the limit clamps at zero and the line carries no flow"
+)
+_BELOW_ZERO_STATIC_LIMIT = SkipGroup(
+    counted="Line(s)",
+    reason="state a flow limit below zero for the whole run",
+    outcome="so each one carries no flow",
+)
 _DATED_CIRCUITS_NOTE = (
     "the model dates how many circuits this line runs, and a PyPSA derate divides the "
     "circuits out by one circuit count for the whole run, so the outage reaches no column"
@@ -559,8 +586,24 @@ def map_transmission(
     report_zero_impedance(reporters.link, mappable, unit)
     report_no_reactance(reporters.link, mappable, unit)
     report_dated_impedance(reporters.line, mappable, unit)
+    _report_no_voltage_impedance(reporters.line, _list_electrical(mappable), inputs, unit)
     _write_lines(state, reporters.line, _list_electrical(mappable), inputs)
     _write_links(state, reporters.link, _list_transport(mappable), inputs)
+
+
+def _report_no_voltage_impedance(
+    reporter: DroppedValueRecorder, lines: list[StagedLine], inputs: _BranchInputs, unit: str
+) -> None:
+    """Record each per unit impedance that no base impedance converts, and warn once."""
+    if inputs.network.impedance_unit is not PlexosImpedanceUnit.PER_UNIT:
+        return
+    unconverted = [line for line in lines if not inputs.build_impedance_base(line).voltage]
+    for line in unconverted:
+        source = _build_line_source(
+            line.name, PlexosProperty.REACTANCE, line.properties.get(PlexosProperty.REACTANCE), unit
+        )
+        reporter.record_dropped(source, _NO_VOLTAGE_IMPEDANCE_NOTE)
+    warn_about_groups([(_NO_VOLTAGE_IMPEDANCE, line.name) for line in unconverted])
 
 
 def _list_electrical(lines: list[StagedLine]) -> list[StagedLine]:
@@ -1139,7 +1182,7 @@ def _find_bound(line: StagedLine, window: _LineWindow, reading: _LimitReading) -
     if peak is not None:
         return _Bound(peak, reading.peak)
     stated = line.properties.get(reading.plexos_property)
-    return None if stated is None else _Bound(stated, reading.stated)
+    return None if stated is None else _Bound(max(stated, _UNRATED), reading.stated)
 
 
 def _choose_series_peak(
@@ -1398,21 +1441,32 @@ def _append_reverse_series(
 ) -> None:
     """Ask the sink to move the reverse bound of each two-way link with its forward bound.
 
-    PyPSA reads both bounds as a multiple of ``p_nom``, so a dated rating and an outage that
-    narrow the forward bound have to narrow the reverse bound by the same share.
+    PyPSA reads both bounds as a multiple of ``p_nom``, so an outage narrows the reverse bound
+    by the share of its circuits that the line keeps. A dated rating narrows it only where the
+    rating is the bound, because a Min Flow the model states holds its own megawatts at every
+    snapshot.
     """
     rows: list[dict[str, Any]] = []
     peak_by_line = _build_link_peaks(lines, inputs)
     circuits_by_line = _build_circuits_by_line(lines, inputs)
+    rated_names = _build_rated_reverse_names(lines, inputs)
     for name, reverse in sorted(reverse_by_line.items()):
-        rated = _build_reverse_rating_row(state, name, reverse, peak_by_line.get(name))
+        peak = peak_by_line.get(name) if name in rated_names else None
+        rated = _list_reverse_rating_rows(state, name, reverse, peak)
         rows.extend(rated)
         rows.extend(
-            _build_reverse_outage_row(
+            _list_reverse_outage_rows(
                 state, name, circuits_by_line.get(name), reverse if not rated else None
             )
         )
     append_metadata(state, rows)
+
+
+def _build_rated_reverse_names(lines: list[StagedLine], inputs: _BranchInputs) -> frozenset[str]:
+    """The links whose reverse bound is the forward rating, which a dated rating narrows."""
+    return frozenset(
+        line.name for line in lines if _find_min_flow(line, inputs.build_window(line)) is None
+    )
 
 
 class _LinkPeak(NamedTuple):
@@ -1433,7 +1487,7 @@ def _build_link_peaks(lines: list[StagedLine], inputs: _BranchInputs) -> dict[st
     return peaks
 
 
-def _build_reverse_rating_row(
+def _list_reverse_rating_rows(
     state: State, name: str, reverse: float, rated: _LinkPeak | None
 ) -> list[dict[str, Any]]:
     """The share of its peak that one link's dated bound leaves, against its reverse flow."""
@@ -1455,7 +1509,7 @@ def _build_reverse_rating_row(
     ]
 
 
-def _build_reverse_outage_row(
+def _list_reverse_outage_rows(
     state: State, name: str, circuits: float | None, reverse: float | None
 ) -> list[dict[str, Any]]:
     """The share of its circuits that one link keeps, against its reverse flow.
@@ -1579,7 +1633,9 @@ def _list_loss_reasons(
         )
     reasons.extend(_list_service_reasons(line, window))
     reasons.extend(_list_reverse_reasons(line, window, target))
-    reasons.extend(_list_rating_reasons(line, window, target.choose_reading(line, window)))
+    reading = target.choose_reading(line, window)
+    reasons.extend(_list_zero_rating_reasons(line, window, reading))
+    reasons.extend(_list_rating_reasons(line, window, reading))
     return reasons
 
 
@@ -1587,6 +1643,8 @@ def _list_service_reasons(
     line: StagedLine, window: _LineWindow
 ) -> list[tuple[SkipGroup, str, SourceValue]]:
     """Why the circuits the model takes out of the line reach no share of its limit."""
+    if not _derive_active(line, window).value:
+        return []
     if window.service.is_steady:
         return _list_static_outage_reasons(line, window)
     if _is_derate_usable(line, window):
@@ -1631,19 +1689,43 @@ def _is_outage_lost(line: StagedLine, window: _LineWindow) -> bool:
     )
 
 
+def _list_zero_rating_reasons(
+    line: StagedLine, window: _LineWindow, reading: _LimitReading
+) -> list[tuple[SkipGroup, str, SourceValue]]:
+    """Why a line that PLEXOS leaves unlimited still carries no flow."""
+    if choose_limit_multiple(line.properties, window.limit) is None:
+        return []
+    bound = _find_bound(line, window, reading)
+    if bound is not None and bound.megawatts != _UNRATED:
+        return []
+    source = _build_line_source(line.name, reading.plexos_property, _UNRATED, reading.unit)
+    return [(_ZERO_RATING_LIMIT, _ZERO_RATING_LIMIT_NOTE, source)]
+
+
 def _list_rating_reasons(
     line: StagedLine, window: _LineWindow, reading: _LimitReading
 ) -> list[tuple[SkipGroup, str, SourceValue]]:
     """Why the dated limit the branch reads states a shape that no share of a rating holds."""
     span = window.rating.get(reading.plexos_property)
     if span is None:
-        return []
+        return _list_static_rating_reasons(line, reading)
     source = _build_line_source(line.name, reading.plexos_property, span.highest, reading.unit)
     if reading.plexos_property in line.banded:
         return [(_BANDED_LIMIT, _BANDED_LIMIT_NOTE, source)]
     if span.lowest < _UNRATED:
         return [(_BELOW_ZERO_LIMIT, _BELOW_ZERO_LIMIT_NOTE, source)]
     return []
+
+
+def _list_static_rating_reasons(
+    line: StagedLine, reading: _LimitReading
+) -> list[tuple[SkipGroup, str, SourceValue]]:
+    """Why a limit the model states for the whole run holds no number the line can carry."""
+    stated = line.properties.get(reading.plexos_property)
+    if stated is None or stated >= _UNRATED:
+        return []
+    source = _build_line_source(line.name, reading.plexos_property, stated, reading.unit)
+    return [(_BELOW_ZERO_STATIC_LIMIT, _BELOW_ZERO_STATIC_LIMIT_NOTE, source)]
 
 
 # The two properties that can state a flow limit, and how each one reads on each branch.

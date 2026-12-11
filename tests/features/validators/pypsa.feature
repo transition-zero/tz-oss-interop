@@ -124,7 +124,7 @@ Feature: the pypsa-to-sienna pipeline validates the source network before transl
     Examples:
       | attribute | value  | severity | message                        |
       | p_nom     | -0.1   | CRITICAL | p_nom must be non-negative     |
-      | p_max_pu  | 1.1    | CRITICAL | p_max_pu must be within [0, 1] |
+      | p_max_pu  | -0.1   | CRITICAL | p_max_pu must be non-negative  |
 
   Scenario: two generators sharing a name is a critical uniqueness error
     Given a PyPSA network
