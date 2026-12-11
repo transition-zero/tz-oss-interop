@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -43,7 +42,12 @@ import polars as pl
 from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.csv_input import record_ragged_rows_of_file, scan_csv_tolerantly
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.plexos_constants import (
+    DATED_PROPERTY_COLUMNS,
+    MEMBERSHIP_COLUMNS,
+    PROPERTY_COLUMNS,
     PlexosMembershipCol,
     PlexosObjectCol,
     PlexosPropertyCol,
@@ -57,6 +61,7 @@ from interop.plugins.shared.plexos_units import (
     stated_units,
 )
 from interop.plugins.shared.warning_text import name_a_few
+from interop.plugins.shared.xml_records import read_xml_records, repair_xml_bytes
 from interop.plugins.sources.plexos_csv_layouts import (
     LayoutContext,
     SampleScope,
@@ -121,6 +126,16 @@ from interop.ports.outbound.filesystem import FilesystemPort, Location
 log = logging.getLogger(__name__)
 
 _TOPOLOGY_SUBDIR = "topology"
+
+# What one record of a PLEXOS XML is, in the document's own terms: a row of a t_ table.
+_XML_RECORD = "t_ table row"
+
+# The columns each resolved table keeps even where the model staged no row of it.
+_RESOLVED_COLUMNS: dict[str, tuple[str, ...]] = {
+    PlexosResolvedTable.MEMBERSHIPS: MEMBERSHIP_COLUMNS,
+    PlexosResolvedTable.PROPERTIES: PROPERTY_COLUMNS,
+    PlexosResolvedTable.DATED_PROPERTIES: DATED_PROPERTY_COLUMNS,
+}
 _CATEGORY_TABLE = "t_category"
 _COLLECTION_TABLE = "t_collection"
 _CATEGORY_ID = "category_id"
@@ -210,10 +225,11 @@ class StagePlexosXml(StagedSource):
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         plexos_params = self._require_params(params)
         dropped = DroppedRecords(StagePlexosXml.name)
-        tables = self._parse_tables(plexos_params.path)
+        faults = ParseFaultLog(type(self).name)
+        tables = self._parse_tables(plexos_params.path, faults)
         chronology = Chronology.of(tables, plexos_params.model, plexos_params.horizon_year)
         overlay = build_scenario_overlay(tables, plexos_params.model)
-        spool = _Spool(self._fs, plexos_params.path, staging_dir / _CSV_SUBDIR)
+        spool = _Spool(self._fs, plexos_params.path, staging_dir / _CSV_SUBDIR, faults)
         selection = _Selection(overlay, chronology.window)
         resolved = _resolve_dataset(tables, selection, dropped, DatedFiles(spool.find_scan))
         package = _Package(tables, overlay, spool)
@@ -221,7 +237,7 @@ class StagePlexosXml(StagedSource):
             staging_dir=staging_dir,
             source_topology=self._stage_topology(resolved, staging_dir),
             source_time_series=self._stage_all_series(resolved, package, staging_dir, chronology),
-            validation_errors=dropped.errors,
+            validation_errors=faults.errors + dropped.errors,
         )
 
     def _stage_all_series(
@@ -254,12 +270,19 @@ class StagePlexosXml(StagedSource):
             )
         return params
 
-    def _parse_tables(self, path: Location) -> RowsByTable:
+    def _parse_tables(self, path: Location, log: ParseFaultLog) -> RowsByTable:
+        """Every record of the XML, by table, with each fault repaired or left out.
+
+        A fault in the bytes of an export never stops the staging run, so the document is
+        repaired first and a record that is still not well formed is left out on its own.
+        """
+        faults = log.build_faults(str(path))
         with self._fs.open_read(path) as xml_file:
-            root = ET.parse(xml_file).getroot()
+            data = xml_file.read()
         tables: RowsByTable = {}
-        for element in root:
-            tables.setdefault(_local_name(element.tag), []).append(_element_record(element))
+        for record in read_xml_records(repair_xml_bytes(data, faults, _XML_RECORD), faults):
+            tables.setdefault(record.name, []).append(dict(record.fields))
+        faults.warn()
         return tables
 
     def _stage_topology(
@@ -285,7 +308,8 @@ class StagePlexosXml(StagedSource):
         out.parent.mkdir(parents=True, exist_ok=True)
         # PLEXOS exports omit optional elements; without scanning every row, a
         # key first appearing after the inference window is silently dropped.
-        pl.DataFrame(rows, infer_schema_length=None).write_parquet(out)
+        table = pl.DataFrame(rows, infer_schema_length=None) if rows else _build_empty_table(name)
+        table.write_parquet(out)
         return pl.scan_parquet(out)
 
     def _stage_time_series(
@@ -387,12 +411,18 @@ class _Spool:
     A published model routinely ships its traces as separate downloads, so a Data File the
     export names but the package omits leaves out that one profile rather than stopping the
     translation.
+
+    A row of a data file that states more fields than its header is kept and named, because
+    Polars would otherwise refuse the whole file from inside a later step.
     """
 
-    def __init__(self, fs: FilesystemPort, xml_path: Location, scratch_dir: Path) -> None:
+    def __init__(
+        self, fs: FilesystemPort, xml_path: Location, scratch_dir: Path, faults: ParseFaultLog
+    ) -> None:
         self._fs = fs
         self._xml_path = xml_path
         self._scratch_dir = scratch_dir
+        self._faults = faults
         self._scans: dict[str, pl.LazyFrame | None] = {}
 
     def find_scan(self, relative: str) -> pl.LazyFrame | None:
@@ -404,8 +434,14 @@ class _Spool:
             except OSError:
                 self._scans[relative] = None
             else:
+                self._record_faults(relative, target)
                 self._scans[relative] = _scan_csv(target)
         return self._scans[relative]
+
+    def _record_faults(self, relative: str, target: Path) -> None:
+        faults = self._faults.build_faults(relative)
+        record_ragged_rows_of_file(target, faults)
+        faults.warn()
 
     def _copy_csv(self, relative: str, target: Path) -> None:
         """Copy the data file to scratch in blocks. Raises ``OSError`` where it is absent."""
@@ -418,9 +454,17 @@ class _Spool:
 
 
 def _scan_csv(path: Path) -> pl.LazyFrame:
-    # Infer from the whole file: a profile column often looks integer for its first
-    # rows and turns fractional later, which a bounded inference window mistypes.
-    return normalise_header(pl.scan_csv(path, infer_schema_length=None))
+    return normalise_header(scan_csv_tolerantly(path))
+
+
+def _build_empty_table(name: str) -> pl.DataFrame:
+    """A table of no rows, holding the columns of the resolved table of that name.
+
+    Each column takes the null type, which Polars casts to whatever a later expression
+    needs, so a step reading a column of a table that staged no row finds it either way.
+    """
+    columns = _RESOLVED_COLUMNS.get(name, ())
+    return pl.DataFrame(schema={column: pl.Null for column in columns})
 
 
 def _build_pattern_calendar(
@@ -765,12 +809,3 @@ def _resolve_object_classes(tables: RowsByTable, dropped: DroppedRecords) -> _Ro
             }
             objects_by_class.setdefault(class_name, []).append(resolved)
     return objects_by_class
-
-
-def _element_record(element: ET.Element) -> dict[str, Any]:
-    return {_local_name(child.tag): (child.text or "") for child in element}
-
-
-def _local_name(tag: str) -> str:
-    """Strip the ``{namespace}`` prefix ElementTree prepends to namespaced tags."""
-    return tag.rsplit("}", 1)[-1]

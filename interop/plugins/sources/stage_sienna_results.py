@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-import io
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import polars as pl
 from pydantic import BaseModel, DirectoryPath
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.constants import StagedTimeSeriesCol
+from interop.plugins.shared.csv_input import read_csv_tolerantly
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.results_constants import ResultsUnit
 from interop.plugins.shared.sienna_document import read_system_document
 from interop.plugins.shared.sienna_results_constants import (
@@ -23,7 +24,7 @@ from interop.plugins.shared.sienna_results_constants import (
 )
 from interop.plugins.sources.stage_sienna_system_json import stage_topology
 from interop.ports.errors import MissingInputError
-from interop.ports.outbound.filesystem import FilesystemPort, InputFile
+from interop.ports.outbound.filesystem import FilesystemPort, InputFile, Location
 
 _RESULTS_STAGING_SUBDIR = "results"
 
@@ -60,10 +61,10 @@ class StageSiennaResults(StagesExtensionsSidecar, StagedSource):
             )
         if not self._fs.can_read(params.system_json_path):
             raise MissingInputError(self.name, "system JSON", f"{params.system_json_path}")
-        with self._fs.open_read(params.system_json_path) as system_file:
-            system = read_system_document(system_file)
+        faults = ParseFaultLog(self.name)
+        system = self._read_system(params.system_json_path, faults)
         topology = stage_topology(system, staging_dir)
-        extensions = self._stage_extensions_sidecar(params.extensions_json_path)
+        extensions = self._stage_extensions_sidecar(params.extensions_json_path, faults)
 
         time_series = self._stage_result_series(params.results_dir, staging_dir)
         objective = self._stage_objective_value(params.results_dir, staging_dir)
@@ -75,7 +76,12 @@ class StageSiennaResults(StagesExtensionsSidecar, StagedSource):
             source_topology=topology,
             source_time_series=time_series,
             source_extensions=extensions,
+            validation_errors=faults.errors,
         )
+
+    def _read_system(self, system_path: Location, faults: ParseFaultLog) -> dict[str, Any]:
+        with self._fs.open_read(system_path) as system_file:
+            return read_system_document(system_file, faults.build_faults(str(system_path)))
 
     def _stage_result_series(
         self, results_dir: Path, staging_dir: Path
@@ -101,7 +107,7 @@ class StageSiennaResults(StagesExtensionsSidecar, StagedSource):
     def _stage_series_from_wide_csv(
         self, raw: bytes, staging_dir: Path, key: ResultSeriesKey
     ) -> pl.LazyFrame:
-        wide = pl.read_csv(io.BytesIO(raw))
+        wide = read_csv_tolerantly(raw)
         long = wide.unpivot(
             index=SNAPSHOT_COLUMN,
             variable_name=StagedTimeSeriesCol.COMPONENT,
@@ -126,7 +132,7 @@ class StageSiennaResults(StagesExtensionsSidecar, StagedSource):
         raw = self._read_first_existing(results_dir, (OPTIMIZER_STATS_CSV,))
         if raw is None:
             return None
-        stats = pl.read_csv(io.BytesIO(raw))
+        stats = read_csv_tolerantly(raw)
         if OBJECTIVE_VALUE_COLUMN not in stats.columns or stats.height == 0:
             return None
         value = float(stats[OBJECTIVE_VALUE_COLUMN][0])

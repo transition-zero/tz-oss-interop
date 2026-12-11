@@ -118,6 +118,40 @@ class PlexosDatedPropertyCol(PlexosPropertyCol):
     DATE_TO = "date_to"
 
 
+# The columns of each resolved table, so a table that staged no row still states them. A step
+# that reads a column must find it, rather than fail on a table of no columns.
+MEMBERSHIP_COLUMNS: tuple[str, ...] = (
+    PlexosMembershipCol.MEMBERSHIP_ID,
+    PlexosMembershipCol.PARENT_CLASS,
+    PlexosMembershipCol.PARENT_OBJECT,
+    PlexosMembershipCol.COLLECTION,
+    PlexosMembershipCol.CHILD_CLASS,
+    PlexosMembershipCol.CHILD_OBJECT,
+)
+
+PROPERTY_COLUMNS: tuple[str, ...] = (
+    PlexosPropertyCol.PARENT_CLASS,
+    PlexosPropertyCol.PARENT_OBJECT,
+    PlexosPropertyCol.COLLECTION,
+    PlexosPropertyCol.CHILD_CLASS,
+    PlexosPropertyCol.CHILD_OBJECT,
+    PlexosPropertyCol.PROPERTY,
+    PlexosPropertyCol.BAND,
+    PlexosPropertyCol.VALUE,
+    PlexosPropertyCol.UNIT,
+    PlexosPropertyCol.DATA_FILE,
+    PlexosPropertyCol.SCALING,
+    PlexosPropertyCol.ROW_NAME,
+    PlexosPropertyCol.ESCALATOR,
+)
+
+DATED_PROPERTY_COLUMNS: tuple[str, ...] = (
+    *PROPERTY_COLUMNS,
+    PlexosDatedPropertyCol.DATE_FROM,
+    PlexosDatedPropertyCol.DATE_TO,
+)
+
+
 class PlexosCsvCol:
     """Headers of a PLEXOS data file, in the spelling that the source reads them in.
 

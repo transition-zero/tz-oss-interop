@@ -1,0 +1,174 @@
+"""The faults a reader found in the bytes of an input, as validation findings.
+
+A reader never raises over the bytes of a model. It repairs the fault where the rules of
+the format allow one, skips the smallest unit it cannot read where they do not, and records
+each one here. The findings travel on ``State.validation_errors``, so ``validate`` reports
+them against the input and ``translate`` reports them and carries on.
+
+A finding never states the text of the line that holds the fault. That line holds the names
+of the objects of a model, which a user may not be free to share. The place, the character
+and the record are enough to act on.
+"""
+
+from __future__ import annotations
+
+import bisect
+import logging
+from dataclasses import dataclass
+from enum import StrEnum
+
+from interop.ports.outbound.validation import (
+    EnergyModelValidationError,
+    ValidationSeverity,
+)
+
+log = logging.getLogger(__name__)
+
+# A real export puts thousands of faults on one warning, which no console shows usefully.
+FAULTS_NAMED = 3
+
+
+class FaultKind(StrEnum):
+    """What a reader did about one fault, which is what a user needs to know first."""
+
+    REPAIRED = "repaired"
+    SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class ParseFault:
+    """One fault in the bytes of an input, and what the reader did about it.
+
+    ``place`` is where the fault is, written as the reader found it, such as
+    ``line 165432, column 23``. ``character`` names what the reader refused, such as
+    ``U+001B`` or ``0xA0``. ``unit`` names the record the fault sits in, such as
+    ``t_object``, and is the format's own word for its smallest readable unit.
+    """
+
+    place: str
+    character: str
+    reason: str
+    outcome: str
+    kind: FaultKind
+    unit: str
+
+
+class ParseFaults:
+    """Collects the faults one reader found in one file.
+
+    Each fault becomes a WARNING finding. A fault is never CRITICAL, whatever the count,
+    because a CRITICAL finding stops a translate run and a fault in the input must not.
+    """
+
+    def __init__(self, node: str, file_name: str) -> None:
+        self._node = node
+        self._file_name = file_name
+        self._faults: list[ParseFault] = []
+
+    @property
+    def file_name(self) -> str:
+        return self._file_name
+
+    @property
+    def errors(self) -> list[EnergyModelValidationError]:
+        return [self._build_error(fault) for fault in self._faults]
+
+    @property
+    def count(self) -> int:
+        return len(self._faults)
+
+    def record(self, fault: ParseFault) -> None:
+        """Keep one fault. The warning comes later, once the whole file is read."""
+        self._faults.append(fault)
+
+    def warn(self) -> None:
+        """Write one warning for the whole file, naming a few faults and counting the rest."""
+        if not self._faults:
+            return
+        named = ", ".join(
+            f"{fault.character} at {fault.place}" for fault in self._faults[:FAULTS_NAMED]
+        )
+        rest = len(self._faults) - FAULTS_NAMED
+        tail = f", and {rest} more" if rest > 0 else ""
+        log.warning(
+            "%s: %s holds %d fault(s) that the rules of its format forbid: %s%s. "
+            "Each one is in the validation report.",
+            self._node,
+            self._file_name,
+            len(self._faults),
+            named,
+            tail,
+        )
+
+    def _build_error(self, fault: ParseFault) -> EnergyModelValidationError:
+        return EnergyModelValidationError(
+            validator=self._node,
+            severity=ValidationSeverity.WARNING,
+            component=fault.unit,
+            name=self._file_name,
+            message=f"{fault.reason}, so {fault.outcome}",
+            attribute=fault.place,
+            value=fault.character,
+        )
+
+
+class ParseFaultLog:
+    """Every fault that one source found, over all the files that it read.
+
+    A source reads a model document, a sidecar and sometimes a manifest, and each file
+    needs a recorder of its own because a finding names the file that it came from.
+    """
+
+    def __init__(self, node: str) -> None:
+        self._node = node
+        self._by_file: dict[str, ParseFaults] = {}
+
+    @property
+    def errors(self) -> list[EnergyModelValidationError]:
+        return [error for faults in self._by_file.values() for error in faults.errors]
+
+    def build_faults(self, file_name: str) -> ParseFaults:
+        """The faults of one file of this source, which the log holds from here on.
+
+        The log keeps one recorder for each file name, so a second call for a file that it
+        already holds gives that recorder back and records nothing twice. ``file_name``
+        states the path, which tells one file of a source from another.
+        """
+        if file_name not in self._by_file:
+            self._by_file[file_name] = ParseFaults(self._node, file_name)
+        return self._by_file[file_name]
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a fault sits in a file. The line counts from 1 and the column from 0, which
+    is how every XML and JSON parser states a position.
+    """
+
+    line: int
+    column: int
+
+    @property
+    def stated(self) -> str:
+        return f"line {self.line}, column {self.column}"
+
+
+class LineIndex:
+    """Where every line of a file starts, so a byte offset gives a line and a column.
+
+    The offsets are indexed once. A reader that places a thousand faults would otherwise
+    count the newlines of the whole file a thousand times.
+    """
+
+    def __init__(self, data: bytes) -> None:
+        self._starts = [0]
+        at = data.find(b"\n")
+        while at != -1:
+            self._starts.append(at + 1)
+            at = data.find(b"\n", at + 1)
+
+    def build_place(self, offset: int) -> Place:
+        """The line and column of a byte offset, clamped to the start of the file."""
+        at = max(offset, 0)
+        line = bisect.bisect_right(self._starts, at)
+        return Place(line=line, column=at - self._starts[line - 1])

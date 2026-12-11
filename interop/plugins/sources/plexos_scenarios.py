@@ -8,6 +8,8 @@ read at all.
 
 from __future__ import annotations
 
+import logging
+import math
 from dataclasses import dataclass
 
 from interop.plugins.shared.plexos_constants import PlexosClass
@@ -38,6 +40,8 @@ _READ_ORDER_ATTRIBUTE = "Read Order"
 _BASE_RANK = 0
 _OVERRIDE_RANK = 1
 _UNRANKED_READ_ORDER = 0.0
+
+log = logging.getLogger(__name__)
 Priority = tuple[int, float]
 _BASE_PRIORITY: Priority = (_BASE_RANK, _UNRANKED_READ_ORDER)
 
@@ -96,17 +100,34 @@ def _list_active_scenarios(tables: RowsByTable, model: str | None) -> set[str]:
 
 
 def _build_read_orders(tables: RowsByTable) -> dict[str, float]:
-    """Map each Scenario object id to its Read Order attribute value (higher reads later)."""
+    """Map each Scenario object id to its Read Order attribute value (higher reads later).
+
+    A Read Order the export states as a blank or as text ranks with the Scenarios that
+    state none, because a value nobody can read must not stop the staging run.
+    """
     attribute_ids = {
         row[_ATTRIBUTE_ID]
         for row in tables.get(_ATTRIBUTE_TABLE, [])
         if row[NAME] == _READ_ORDER_ATTRIBUTE
     }
     return {
-        row[OBJECT_ID]: float(row[VALUE])
+        row[OBJECT_ID]: _read_order_of(row[VALUE])
         for row in tables.get(_ATTRIBUTE_DATA_TABLE, [])
         if row[_ATTRIBUTE_ID] in attribute_ids
     }
+
+
+def _read_order_of(stated: object) -> float:
+    """The Read Order a Scenario states, or the unranked value where it states no number."""
+    try:
+        read_order = float(str(stated))
+    except ValueError:
+        log.warning(
+            "plexos: scenario read order %r is no number, so the scenario ranks unranked",
+            stated,
+        )
+        return _UNRANKED_READ_ORDER
+    return _UNRANKED_READ_ORDER if math.isnan(read_order) else read_order
 
 
 def _build_scenario_tags(tables: RowsByTable) -> dict[str, list[str]]:

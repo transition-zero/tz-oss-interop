@@ -1,10 +1,11 @@
 Feature: a project lints its own plugins
-  A project that writes its own plugins installs interop and gets the two
+  A project that writes its own plugins installs interop and gets the three
   plugin-contract checks with it, as the console scripts
-  `interop-lint-plugin-inheritance` and `interop-lint-plugin-filesystem`. Both
-  default to `./plugins/<category>/`, which is where `interop init` puts a
-  project's plugins and where discovery looks for them, so a project wires them
-  into pre-commit with no arguments. These scenarios run them that way.
+  `interop-lint-plugin-inheritance`, `interop-lint-plugin-filesystem` and
+  `interop-lint-plugin-parsing`. Each one defaults to `./plugins/<category>/`,
+  which is where `interop init` puts a project's plugins and where discovery
+  looks for them, so a project wires them into pre-commit with no arguments.
+  These scenarios run them that way.
 
   Scenario: a sink that declares a name without inheriting Sink is rejected
     Given a project-local sink "count_buses" that declares a name but inherits nothing
@@ -26,4 +27,15 @@ Feature: a project lints its own plugins
   Scenario: a step that only transforms state passes the filesystem lint
     Given a project-local step "write_report" that only transforms state
     When I run the plugin-filesystem lint
+    Then the lint exit code is 0
+
+  Scenario: a source that reads a CSV with polars itself is rejected
+    Given a project-local source "stage_rows" that calls polars to read a CSV
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not call pl.read_csv"
+
+  Scenario: a source that reads through the tolerant reader passes the parsing lint
+    Given a project-local source "stage_rows" that reads through the tolerant reader
+    When I run the plugin-parsing lint
     Then the lint exit code is 0

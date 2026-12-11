@@ -18,7 +18,7 @@ from pytest_bdd import given, parsers, then, when
 
 from interop.adapters.inbound.interactive_cli.app import Command, _dispatch, run
 from interop.di.container import make_container
-from interop.lints import plugin_filesystem, plugin_inheritance
+from interop.lints import plugin_filesystem, plugin_inheritance, plugin_parsing
 from interop.main import app as run_main
 from interop.plugins.shared.plexos_sienna_user_mappings import PlexosSiennaCarrierMappings
 from interop.ports.inbound.init_project import InitProjectUseCase
@@ -751,6 +751,12 @@ def run_plugin_inheritance_lint(capsys: pytest.CaptureFixture[str]) -> LintResul
 @when("I run the plugin-filesystem lint", target_fixture="lint_result")
 def run_plugin_filesystem_lint(capsys: pytest.CaptureFixture[str]) -> LintResult:
     exit_code = plugin_filesystem.main([])
+    return LintResult(exit_code, capsys.readouterr().err)
+
+
+@when("I run the plugin-parsing lint", target_fixture="lint_result")
+def run_plugin_parsing_lint(capsys: pytest.CaptureFixture[str]) -> LintResult:
+    exit_code = plugin_parsing.main([])
     return LintResult(exit_code, capsys.readouterr().err)
 
 

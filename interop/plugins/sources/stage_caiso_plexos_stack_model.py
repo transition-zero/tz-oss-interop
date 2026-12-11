@@ -7,7 +7,6 @@ columns it must carry.
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 from typing import ClassVar
 
@@ -21,6 +20,7 @@ from interop.plugins.shared.caiso_plexos_constants import (
     CAISO_STACK_STAGING_PARQUET,
     CAISO_STACK_TABLE,
 )
+from interop.plugins.shared.csv_input import read_csv_tolerantly
 from interop.ports.outbound.filesystem import FilesystemPort, InputFile, Location
 
 _STAGING_SUBDIR = "caiso"
@@ -61,9 +61,7 @@ class StageCaisoPlexosStackModel(StagedSource):
 
     def _stage_csv(self, path: Location, parquet_name: str, staging_dir: Path) -> pl.LazyFrame:
         raw = self._fs.read_bytes(path)
-        # Infer from the whole file: the load and surplus columns look integer in the
-        # early rows and float later, so a bounded inference window mistypes them.
-        frame = pl.read_csv(io.BytesIO(raw), infer_schema_length=None)
+        frame = read_csv_tolerantly(raw)
         out = staging_dir / _STAGING_SUBDIR / parquet_name
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.write_parquet(out)

@@ -8,7 +8,6 @@ and each hour its weight.
 
 from __future__ import annotations
 
-import io
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +18,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.constants import SECONDS_PER_HOUR
+from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.json_input import read_json_object
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.power_systems_investments_results_constants import (
     HOUR_WEIGHTS_KEY,
     INVESTMENT_RESULT_CSVS,
@@ -48,7 +50,11 @@ from interop.ports.outbound.expansion import (
     OperationalSlice,
     PortfolioSeries,
 )
-from interop.ports.outbound.filesystem import FilesystemPort, InputDirectory, InputFile
+from interop.ports.outbound.filesystem import (
+    FilesystemPort,
+    InputDirectory,
+    InputFile,
+)
 
 _STAGING_SUBDIR = "power_systems_investments_results"
 _RESULTS_DIR_DESCRIPTION = "expansion results directory"
@@ -152,7 +158,8 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
                 f"{StagePowerSystemsInvestmentsResultsParams.__name__}, "
                 f"got {type(params).__name__}"
             )
-        series = self._read_series_document(params.series_json_path)
+        faults = ParseFaultLog(self.name)
+        series = self._read_series_document(params.series_json_path, faults)
         investment = self._read_results(
             params.results_dir, INVESTMENT_RESULT_CSVS, _reshape_investment_rows
         )
@@ -162,7 +169,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         if not investment and not operations:
             raise MissingInputError(self.name, _RESULTS_DIR_DESCRIPTION, f"{params.results_dir}")
         unit_sizes = (
-            _build_unit_sizes(self._read_portfolio(params.portfolio_json_path))
+            _build_unit_sizes(self._read_portfolio(params.portfolio_json_path, faults))
             if _has_unit_counts(investment)
             else []
         )
@@ -191,27 +198,32 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
                     operations, _OPERATIONS_SCHEMA, directory / "operations.parquet"
                 )
             },
+            validation_errors=faults.errors,
         )
 
-    def _read_series_document(self, path: Path | str) -> PortfolioSeries:
-        if not self._fs.can_read(path):
-            raise MissingInputError(self.name, _SERIES_DESCRIPTION, f"{path}")
+    def _read_series_document(self, path: Path | str, faults: ParseFaultLog) -> PortfolioSeries:
+        document = self._read_json(path, _SERIES_DESCRIPTION, faults)
         try:
-            return PortfolioSeries.model_validate_json(self._fs.read_bytes(path))
+            return PortfolioSeries.model_validate(document)
         except ValidationError as exc:
             raise UserInputError(
                 f"The file at {path} is not a {_SERIES_DESCRIPTION}:\n{exc}"
             ) from exc
 
-    def _read_portfolio(self, path: Path | str) -> _Portfolio:
-        if not self._fs.can_read(path):
-            raise MissingInputError(self.name, _PORTFOLIO_DESCRIPTION, f"{path}")
+    def _read_portfolio(self, path: Path | str, faults: ParseFaultLog) -> _Portfolio:
+        document = self._read_json(path, _PORTFOLIO_DESCRIPTION, faults)
         try:
-            return _Portfolio.model_validate_json(self._fs.read_bytes(path))
+            return _Portfolio.model_validate(document)
         except ValidationError as exc:
             raise UserInputError(
                 f"The file at {path} is not a {_PORTFOLIO_DESCRIPTION}:\n{exc}"
             ) from exc
+
+    def _read_json(self, path: Path | str, description: str, faults: ParseFaultLog) -> object:
+        if not self._fs.can_read(path):
+            raise MissingInputError(self.name, description, f"{path}")
+        with self._fs.open_read(path) as handle:
+            return read_json_object(handle, faults.build_faults(str(path)))
 
     def _read_results(
         self,
@@ -224,7 +236,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         for result_file in _list_result_files(csvs):
             path = results_dir / result_file.path
             if self._fs.can_read(path):
-                raw = pl.read_csv(io.BytesIO(self._fs.read_bytes(path)))
+                raw = read_csv_tolerantly(self._fs.read_bytes(path))
                 frames.append(read(raw, result_file))
         return frames
 
@@ -232,7 +244,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         path = results_dir / OPTIMIZER_STATS_CSV
         if not self._fs.can_read(path):
             return {}
-        stats = pl.read_csv(io.BytesIO(self._fs.read_bytes(path)))
+        stats = read_csv_tolerantly(self._fs.read_bytes(path))
         if OBJECTIVE_VALUE_COLUMN not in stats.columns or stats.is_empty():
             return {}
         objective = stats.select(pl.col(OBJECTIVE_VALUE_COLUMN).cast(pl.Float64).head(1))

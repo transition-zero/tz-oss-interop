@@ -11,6 +11,7 @@ from interop.plugins.shared.osemosys_canonical.canonical_stage import build_cano
 from interop.plugins.shared.osemosys_canonical.mappings import OsemosysCanonicalMappings
 from interop.plugins.shared.osemosys_canonical.raw_stage import RawTables, write_raw_stage
 from interop.plugins.shared.osemosys_canonical.raw_values import normalise_raw_tables
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.ports.outbound.filesystem import FilesystemPort
 
 Params = TypeVar("Params", bound=BaseModel)
@@ -29,11 +30,14 @@ class OsemosysCanonicalSource(StagedSource, Generic[Params]):
         self._fs = fs
         self._mappings = osemosys_mappings
         self._recorder = recorder
+        self._faults = ParseFaultLog(self.name)
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         raw_tables = self._build_raw_tables(self._require_params(params))
         raw = write_raw_stage(normalise_raw_tables(raw_tables, self._recorder), staging_dir)
-        return build_canonical_stage(raw, self._mappings.osemosys, self._recorder, staging_dir)
+        state = build_canonical_stage(raw, self._mappings.osemosys, self._recorder, staging_dir)
+        state.validation_errors.extend(self._faults.errors)
+        return state
 
     def _require_params(self, params: BaseModel | None) -> Params:
         expected = self.params_schema

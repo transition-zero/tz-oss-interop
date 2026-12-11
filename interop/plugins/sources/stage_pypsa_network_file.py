@@ -16,7 +16,9 @@ from interop.core.extensions import (
     append_extensions,
 )
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.binary_input import NETCDF_NETWORK, read_binary_container
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.pypsa_constants import (
     PYPSA_NETWORK_ATTR_PREFIX,
     PYPSA_SNAPSHOTS_GENERATORS_VAR,
@@ -25,7 +27,12 @@ from interop.plugins.shared.pypsa_constants import (
     PyPSATable,
     PyPSATimeSeriesCol,
 )
-from interop.ports.outbound.filesystem import FilesystemPort, InputFile, Location
+from interop.ports.outbound.filesystem import (
+    FilesystemPort,
+    InputFile,
+    Location,
+    location_name,
+)
 from interop.ports.outbound.netcdf import netcdf_engine
 
 # The identifier, which the file states as its own record name rather than an attribute.
@@ -66,9 +73,9 @@ class StagePypsaNetworkFile(StagesExtensionsSidecar, StagedSource):
                 f"{type(self).__name__} requires {StagePypsaNetworkFileParams.__name__}, "
                 f"got {type(params).__name__}"
             )
-        with self._fs.open_read(params.path) as network_file:
-            staged = stage_network(network_file, staging_dir)
-        extensions = self._stage_extensions_sidecar(params.extensions_json_path)
+        staged = self._stage_network(params.path, staging_dir)
+        faults = ParseFaultLog(self.name)
+        extensions = self._stage_extensions_sidecar(params.extensions_json_path, faults)
         if staged.network is not None:
             append_extensions(extensions, ExtensionKind.NETWORK, [staged.network])
         return State(
@@ -79,7 +86,16 @@ class StagePypsaNetworkFile(StagesExtensionsSidecar, StagedSource):
             source_extension_series=self._stage_extension_companions(
                 params.extensions_json_path, extensions
             ),
+            validation_errors=faults.errors,
         )
+
+    def _stage_network(self, network_path: Location, staging_dir: Path) -> StagedNetwork:
+        with self._fs.open_read(network_path) as network_file:
+            return read_binary_container(
+                lambda: stage_network(network_file, staging_dir),
+                location_name(network_path),
+                NETCDF_NETWORK,
+            )
 
 
 def stage_network(network_file: IO[bytes], staging_dir: Path) -> StagedNetwork:

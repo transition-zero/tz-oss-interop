@@ -12,6 +12,11 @@ from pathlib import Path
 
 from pytest_bdd import given, parsers, then
 
+from interop_testing.builders.faulty_files import (
+    FileFault,
+    truncate_file_inside,
+    write_fault_into_file,
+)
 from interop_testing.files import navigate_json, read_json
 
 
@@ -32,6 +37,17 @@ def given_file_containing_lines(path: str, datatable: list[list[str]]) -> None:
     """A single-column `| line |` table, written one row per line."""
     _header, *rows = datatable
     _write_file(path, "".join(f"{line}\n" for (line,) in rows))
+
+
+@given(parsers.parse('the file "{path}" holds {fault} inside "{inside}"'))
+def given_file_holds_fault(path: str, fault: str, inside: str) -> None:
+    """One fault in a file a builder already wrote, at the first occurrence of ``inside``."""
+    write_fault_into_file(Path(path), FileFault(fault), inside)
+
+
+@given(parsers.parse('the file "{path}" stops inside "{inside}"'))
+def given_file_stops_inside(path: str, inside: str) -> None:
+    truncate_file_inside(Path(path), inside)
 
 
 def _write_file(path: str, content: str) -> None:

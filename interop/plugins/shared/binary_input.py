@@ -1,0 +1,30 @@
+"""Read a binary container, and name the file when its bytes cannot be read.
+
+A netCDF file and an HDF5 store each hold an index that points at offsets all over the
+file, so a reader cannot start again after a fault and one fault costs the whole file.
+What a user needs then is the name of the file and what the reader found there, which the
+message of the library states neither of.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import TypeVar
+
+from interop.ports.errors import UserInputError
+
+Content = TypeVar("Content")
+
+# What each binary input of a source is, in the words a user of that format knows.
+NETCDF_NETWORK = "netCDF network"
+INFRASTORE_COMPANION = "SiennaSchemas InfraStore companion"
+
+
+def read_binary_container(read: Callable[[], Content], file_name: str, description: str) -> Content:
+    """What ``read`` gives back, or a fault that names the file that it read."""
+    try:
+        return read()
+    except (ValueError, OSError) as error:
+        raise UserInputError(
+            f"{file_name} is not a {description} that this reader can read: {error}"
+        ) from error
