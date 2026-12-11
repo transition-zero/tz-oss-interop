@@ -398,7 +398,7 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
-    And the log contains "run from a bus of no voltage"
+    And the log contains "run from a bus whose voltage states no base impedance"
 
   Scenario: a count of circuits out below zero gives the line no more flow than its rating
     A derate divides the circuits out by the circuits the line runs, so a count below zero
@@ -471,7 +471,7 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0
-    And the log contains "run from a bus of no voltage"
+    And the log contains "run from a bus whose voltage states no base impedance"
 
   Scenario: a reverse limit above the forward limit of a snapshot says so
     PyPSA reads both bounds of a link as a multiple of one rating, so a Min Flow above the
@@ -494,9 +494,9 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is 0.1
     And the log contains "state a Min Flow above the flow limit that a snapshot of the window leaves"
 
-  Scenario: a susceptance that changes inside the window keeps its highest value, and says so
-    No PyPSA column holds an impedance series, so the shunt susceptance reads the highest
-    value of the window as the series impedances do.
+  Scenario: a susceptance that changes inside the window keeps the value furthest from zero
+    No PyPSA column holds an impedance series, so the shunt susceptance reads the value of
+    the window that sits furthest from zero, as the series impedances do.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
@@ -511,3 +511,18 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0.000378072
     And the log contains "state an impedance that changes inside the window"
+
+  Scenario: a count of circuits the model never states names no value in the audit trail
+    One circuit is the translator default, so a model that states no Units states no count
+    and the audit trail must not read as though it did.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+    And the file "decisions.md" contains "`plexos.Line.North_South.Units`<br>`plexos.Line.North_South.Units Out` = 1.0"

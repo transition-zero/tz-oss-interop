@@ -574,3 +574,18 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" has 1 line
     And the PyPSA network "outputs/network.nc" has 0 links
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is -10.58
+
+  @slow @fork_unsafe
+  Scenario: a voltage that no base impedance follows never stops the hub route
+    The back leg multiplies a per unit impedance by the voltage squared, and a voltage of
+    1e200 squares past the largest number a computer holds, so the line keeps no impedance.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 1e200
+    And the model contains node "South" in region "Grid" with voltage 1e200
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 line
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0

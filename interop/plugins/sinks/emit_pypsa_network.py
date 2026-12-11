@@ -166,7 +166,8 @@ def _add_in_bulk(
     PyPSA rebuilds a component's frame on each ``add``, so adding a few hundred components
     one at a time is what dominates writing a network, and an ensemble writes one network
     per replication. Optional columns are applied afterwards over the rows that carry a
-    value, leaving PyPSA's own default in place for the rest.
+    value, leaving PyPSA's own default in place for the rest. A column the table does not
+    hold leaves that default too.
     """
     if frame.height == 0:
         return
@@ -181,6 +182,8 @@ def _add_in_bulk(
     network.add(component, names, **columns)  # type: ignore[arg-type]
     static = network.components[component].static
     for column in optional:
+        if column not in frame.columns:
+            continue
         carried = frame.filter(pl.col(column).is_not_null())
         if carried.height:
             rows = carried[name_column].to_list()

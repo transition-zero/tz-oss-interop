@@ -49,6 +49,14 @@ class LineService(NamedTuple):
             or self.units_out is not None
         )
 
+    def has_stated_circuits(self, properties: Mapping[str, float]) -> bool:
+        """Whether the model states how many circuits the line holds."""
+        return self.units is not None or PlexosProperty.UNITS in properties
+
+    def has_stated_outage(self, properties: Mapping[str, float]) -> bool:
+        """Whether the model states how many circuits of the line are out."""
+        return self.units_out is not None or PlexosProperty.UNITS_OUT in properties
+
     @property
     def is_steady(self) -> bool:
         """Whether the circuits in service hold one count for the whole window."""

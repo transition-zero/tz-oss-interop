@@ -15,6 +15,7 @@ memory.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import polars as pl
@@ -41,6 +42,7 @@ class LineSeries:
     peak_by_line: dict[tuple[str, str], float]
     lines_below_zero: frozenset[tuple[str, str]]
     sampled_lines: frozenset[tuple[str, str]]
+    unbounded_lines: frozenset[tuple[str, str]]
 
     def is_below_zero(self, name: str, plexos_property: str) -> bool:
         """Whether this property of the line falls below zero at some snapshot."""
@@ -49,6 +51,10 @@ class LineSeries:
     def is_sampled(self, name: str, plexos_property: str) -> bool:
         """Whether this property of the line states more than one replication."""
         return (name, plexos_property) in self.sampled_lines
+
+    def is_unbounded(self, name: str, plexos_property: str) -> bool:
+        """Whether this property of the line states no number at some snapshot."""
+        return (name, plexos_property) in self.unbounded_lines
 
     def find_peak(self, name: str, plexos_property: str) -> float | None:
         """The peak of one line in one property, or None where the model dates neither."""
@@ -107,6 +113,7 @@ NO_LINE_SERIES = LineSeries(
     peak_by_line={},
     lines_below_zero=frozenset(),
     sampled_lines=frozenset(),
+    unbounded_lines=frozenset(),
 )
 
 
@@ -118,15 +125,18 @@ def build_line_series(state: State) -> LineSeries:
     peak_by_line: dict[tuple[str, str], float] = {}
     below_zero: set[tuple[str, str]] = set()
     sampled: set[tuple[str, str]] = set()
+    unbounded: set[tuple[str, str]] = set()
     for plexos_property, staged in table_by_property.items():
         peak_by_line |= _build_peaks(staged, plexos_property)
         below_zero |= _build_keys(staged, plexos_property, _express_below_zero())
         sampled |= _build_sampled_keys(staged, plexos_property)
+        unbounded |= _build_keys(staged, plexos_property, _express_unbounded())
     return LineSeries(
         table_by_property=table_by_property,
         peak_by_line=peak_by_line,
         lines_below_zero=frozenset(below_zero),
         sampled_lines=frozenset(sampled),
+        unbounded_lines=frozenset(unbounded),
     )
 
 
@@ -148,7 +158,8 @@ def _build_peaks(staged: pl.LazyFrame, plexos_property: str) -> dict[tuple[str, 
 
     A peak of zero stays, because the model states that the line carries nothing, and a
     static value of its own would otherwise give the line back a rating. A peak below zero
-    is no rating a line can hold, so it takes zero and the line carries no flow.
+    is no rating a line can hold, so it takes zero and the line carries no flow. A peak that
+    states no number holds no share and reaches no field, so the line keeps no peak at all.
     """
     peaks = (
         staged.group_by(StagedTimeSeriesCol.COMPONENT)
@@ -160,13 +171,19 @@ def _build_peaks(staged: pl.LazyFrame, plexos_property: str) -> dict[tuple[str, 
         for name, peak in zip(
             peaks[StagedTimeSeriesCol.COMPONENT].to_list(), peaks[_PEAK].to_list(), strict=True
         )
-        if peak is not None
+        if peak is not None and math.isfinite(peak)
     }
 
 
 def _express_below_zero() -> pl.Expr:
     """Keeps a staged row whose value is no rating a line can hold."""
     return pl.col(StagedTimeSeriesCol.VALUE) < _NO_RATING
+
+
+def _express_unbounded() -> pl.Expr:
+    """Keeps a staged row whose value states no number that a share can divide by."""
+    value = pl.col(StagedTimeSeriesCol.VALUE)
+    return value.is_infinite() | value.is_nan()
 
 
 def _build_keys(staged: pl.LazyFrame, plexos_property: str, keep: pl.Expr) -> set[tuple[str, str]]:

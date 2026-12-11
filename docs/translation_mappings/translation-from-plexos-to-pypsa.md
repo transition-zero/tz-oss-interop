@@ -302,12 +302,12 @@ as a banded rating does. `decisions.md` names each line that loses that shape.
 
 The `network` section refuses an `impedance_base_mva` that is not a finite number above
 zero, because every per unit impedance divides by it. A per unit impedance converts against
-the base impedance of the from-bus voltage, so a bus that states a voltage of zero gives no
-base, the impedance reaches no field, and `decisions.md` names the line.
+the base impedance of the from-bus voltage. A voltage that squares to zero, or past the
+largest number a computer holds, states no base impedance, so the value reaches no field,
+the line keeps the translator default, and `decisions.md` names the line.
 
-A per unit impedance that no base impedance converts, because the from-bus voltage squares
-to zero or past the largest number a computer holds, reaches no field, and the line keeps
-the translator default.
+A dated flow limit that states no number at some snapshot holds no peak either, so the
+line carries no share series and keeps the limit that it states for the whole run.
 
 A `Min Flow` above the flow limit that one snapshot of the window leaves holds a lower
 bound above an upper bound, so `decisions.md` names the line and both values travel as the

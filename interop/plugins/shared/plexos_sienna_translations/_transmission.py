@@ -61,6 +61,7 @@ from interop.plugins.shared.plexos_line_window import (
     find_enforcement,
 )
 from interop.plugins.shared.plexos_pypsa_translations._transmission import (
+    IMPEDANCE_PROPERTIES,
     EndpointlessLine,
     StagedLine,
     is_bounded_either_way,
@@ -137,6 +138,10 @@ _PARTIAL_AVAILABILITY_DERIVATION = (
     "Units less Units Out at the snapshot where the most circuits stay in service, which "
     "is the circuits the line keeps for some part of the window"
 )
+_UNBOUNDED_RATING_NOTE = (
+    "the dated rating states no number at some snapshot of the window, so no peak and no "
+    "share of a peak holds it, and the rating keeps the static value of the line"
+)
 _SAMPLED_RATING_NOTE = (
     "a companion parquet names a snapshot and a component and no replication. So a dated "
     "rating of more than one replication holds the peak of the window."
@@ -191,6 +196,11 @@ _ZERO_RATING = SkipGroup(
     "Line(s)",
     "state a rating of 0.0 and an Enforce Limits of Never",
     "so each one carries no flow, because PyPSA states a limit as a multiple of the rating",
+)
+_UNBOUNDED_RATING = SkipGroup(
+    "Line(s)",
+    "state a dated rating of no number at some snapshot",
+    "so each one keeps the static rating that it states",
 )
 _SAMPLED_RATING = SkipGroup(
     "Line(s)",
@@ -264,6 +274,15 @@ _LOSS_NOTE = "a PLEXOS transport line is lossless; the loss curve is flat at zer
 _ENDPOINTS_DERIVATION = "Node From / Node To memberships -> the Arc endpoints"
 _OHM_DERIVATION = "{property} x the system base / the from-Node voltage squared"
 _PER_UNIT_DERIVATION = "{property} x the system base / the stated impedance base"
+_NO_BASE_IMPEDANCE_NOTE = (
+    "the model states its impedance in ohms, and the voltage of the from-Node states no "
+    "base impedance, so nothing converts the value and the per unit impedance takes 0.0"
+)
+_NO_BASE_IMPEDANCE = SkipGroup(
+    counted="Line(s)",
+    reason="state an ohm impedance and run from a Node whose voltage states no base impedance",
+    outcome="so the impedance of each one takes 0.0",
+)
 _RATING_DERIVATION = "Max Rating, else Max Flow, over the system base"
 _PEAK_RATING_DERIVATION = (
     "the highest dated Max Rating, else Max Flow, of the horizon, over the system base"
@@ -598,6 +617,11 @@ class _WindowValues(NamedTuple):
         return self.series.is_sampled(self.name, self.rating_property)
 
     @property
+    def is_unbounded(self) -> bool:
+        """Whether the dated rating of the line states no number at some snapshot."""
+        return self.series.is_unbounded(self.name, self.rating_property)
+
+    @property
     def service(self) -> LineService:
         """How many circuits the line keeps in service across the window."""
         return LineService(self.units, self.units_out, self.in_service)
@@ -694,7 +718,7 @@ def _report_dated_impedance(
     dated = [
         line
         for reporter, grouped in groups.items()
-        for line in record_dated_impedance(reporter, grouped, unit)
+        for line in record_dated_impedance(reporter, grouped, unit, IMPEDANCE_PROPERTIES)
     ]
     warn_about_dated_impedance(dated)
 
@@ -777,6 +801,21 @@ def _add_line(
     _record_dropped(reporter, line, _DROPPED_LINE_PROPERTIES)
     _add_line_extension(translated, line, window, mapping)
     _report_line_losses(translated, reporter, line, window, mapping)
+    _warn_about_no_base_impedance(translated, line, voltage, inputs.network)
+
+
+def _warn_about_no_base_impedance(
+    translated: TranslatedTransmission,
+    line: StagedLine,
+    voltage: float,
+    impedance: PlexosNetworkConvention,
+) -> None:
+    """Name one line whose ohm impedance the voltage of its from-Node cannot convert."""
+    if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT or _has_base_impedance(voltage):
+        return
+    if not any(name in line.properties for name in IMPEDANCE_PROPERTIES):
+        return
+    translated.warned_lines.append(_WarnedLine(_NO_BASE_IMPEDANCE, line.name))
 
 
 def _report_line_losses(
@@ -794,6 +833,7 @@ def _report_line_losses(
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
+    _report_unbounded_rating(translated, reporter, line, window)
     _report_sampled_rating(translated, reporter, line, window)
     _report_banded_rating(translated, reporter, line, window)
 
@@ -916,6 +956,9 @@ def _add_circuit(
     """Add the TransformerCircuit of one line, and give back the id it takes."""
     mapping = _build_circuit_mapping(line, inputs)
     reporter.record_mapping(line.name, mapping)
+    _warn_about_no_base_impedance(
+        translated, line, inputs.stated_voltage_by_node[line.endpoints.node_from], inputs.network
+    )
     circuit_id = first_id + translated.id_count
     reporter.record_id(line.name, SiennaTransformerCircuitCol.ID, circuit_id)
     translated.circuits.append(_build_circuit_row(mapping, line.name, circuit_id))
@@ -1182,15 +1225,25 @@ def _derive_availability(line: StagedLine, window: _WindowValues) -> Decision:
     )
     in_service = window.service.build_in_service(line.properties)
     return Decision.derived(
-        in_service.span.highest > NO_OUTAGE, _build_availability_sources(line, in_service), note
+        in_service.span.highest > NO_OUTAGE,
+        _build_availability_sources(line, window.service, in_service),
+        note,
     )
 
 
-def _build_availability_sources(line: StagedLine, in_service: DifferenceSpan) -> list[SourceValue]:
-    """The two counts the availability was read from, as one snapshot of the window states them."""
+def _build_availability_sources(
+    line: StagedLine, service: LineService, in_service: DifferenceSpan
+) -> list[SourceValue]:
+    """The two counts the availability was read from, as one snapshot of the window states them.
+
+    A count the model states nowhere names no value, because the translator default stands in
+    for it and the model said nothing.
+    """
+    circuits = in_service.minuend if service.has_stated_circuits(line.properties) else None
+    outage = in_service.subtrahend if service.has_stated_outage(line.properties) else None
     return [
-        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, in_service.minuend),
-        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, in_service.subtrahend),
+        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, circuits),
+        SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, outage),
     ]
 
 
@@ -1259,6 +1312,26 @@ def _report_unread_dated_limit(
             _UNREAD_DATED_LIMIT,
             _UNREAD_DATED_LIMIT_NOTE,
         )
+
+
+def _report_unbounded_rating(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+) -> None:
+    """Say so where a dated rating states no number that a peak or a share can hold."""
+    if not window.is_unbounded:
+        return
+    _record_against_line(
+        translated,
+        reporter,
+        _build_line_value(
+            line, window.rating_property, line.properties.get(window.rating_property)
+        ),
+        _UNBOUNDED_RATING,
+        _UNBOUNDED_RATING_NOTE,
+    )
 
 
 def _report_sampled_rating(
@@ -1371,6 +1444,7 @@ def _report_circuit_losses(
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_rating_series(translated, reporter, line, window)
+    _report_unbounded_rating(translated, reporter, line, window)
     _report_banded_rating(translated, reporter, line, window)
 
 
@@ -1390,6 +1464,7 @@ def _report_link_losses(
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_flow_bound(translated, reporter, line, window)
     _report_lost_reverse_bound(translated, reporter, line, window)
+    _report_unbounded_rating(translated, reporter, line, window)
     _report_banded_bound(translated, reporter, line, window)
 
 
@@ -1520,29 +1595,36 @@ def _derive_impedance(
     source = SourceValue(
         PlexosClass.LINE, line.name, plexos_property, stated, build_impedance_unit(impedance)
     )
+    converted = _find_per_unit_impedance(stated, voltage, impedance)
+    if converted is None:
+        return Decision.default(0.0, _NO_BASE_IMPEDANCE_NOTE)
     return Decision.derived(
-        _convert_impedance_to_per_unit(stated, voltage, impedance),
+        converted,
         [source],
         _choose_impedance_derivation(impedance).format(property=plexos_property),
     )
 
 
-def _convert_impedance_to_per_unit(
+def _find_per_unit_impedance(
     stated: float, voltage: float, impedance: PlexosNetworkConvention
-) -> float:
-    """One PLEXOS impedance, in per unit on the Sienna system base.
+) -> float | None:
+    """One PLEXOS impedance, in per unit on the Sienna system base, else None.
 
     A per unit value moves from the base the model states to the Sienna system base. An
     ohm value divides by the base impedance of the from-Node voltage. A voltage that squares
-    past the largest float, or down to zero, gives no base, and the impedance takes zero
-    rather than stopping the run.
+    past the largest float, or down to zero, states no base impedance, and the answer is None.
     """
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva
+    if not _has_base_impedance(voltage):
+        return None
+    return stated * SYSTEM_BASE_MVA / (voltage * voltage)
+
+
+def _has_base_impedance(voltage: float) -> bool:
+    """Whether the voltage of a Node states a base impedance that converts an ohm value."""
     squared = voltage * voltage
-    if not squared or not math.isfinite(squared):
-        return 0.0
-    return stated * SYSTEM_BASE_MVA / squared
+    return bool(squared) and math.isfinite(squared)
 
 
 def _choose_impedance_derivation(impedance: PlexosNetworkConvention) -> str:

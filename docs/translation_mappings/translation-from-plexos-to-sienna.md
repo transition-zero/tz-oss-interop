@@ -150,7 +150,14 @@ of them would be a guess.
 
 A per unit value rebases to the Sienna 100 MVA system base, which is the value times 100
 divided by `impedance_base_mva`. An ohm value divides by the base impedance of the
-`Node From` voltage, which is that voltage squared divided by 100.
+`Node From` voltage, which is that voltage squared divided by 100. A voltage that squares
+to zero, or past the largest number a computer holds, states no base impedance, so the
+impedance takes 0.0, `decisions.md` names the line, and the console counts it.
+
+A dated rating that states no number at some snapshot holds no peak, so the line keeps the
+rating that it states for the whole horizon and carries no share series. The audit trail
+names each count of circuits that the model states nowhere with no value, because the
+translator default of one circuit stands in for it.
 
 ---
 

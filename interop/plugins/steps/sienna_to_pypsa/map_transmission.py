@@ -106,6 +106,8 @@ _LINE_COMPANION_COLUMNS: tuple[CompanionColumn, ...] = (
     ),
 )
 
+# What a line states where no base impedance converts its per unit value.
+_NO_IMPEDANCE = 0.0
 # The Sienna type of every link that this step maps.
 _LINK_TYPE = SiennaComponent.TWO_TERMINAL_GENERIC_HVDC_LINE
 # The electrical data of a transformer sits on its circuit, so the events name that type.
@@ -305,6 +307,33 @@ class _LineImpedance:
     g_siemens: float
 
 
+def _build_base_impedance(v_nom: float, base_power: float) -> float:
+    """The base impedance of one line, which is zero where its bus states no voltage.
+
+    A voltage that squares past the largest float, or down to zero, states no base impedance,
+    and the impedance of the line takes zero rather than stopping the run.
+    """
+    squared = v_nom * v_nom
+    if not squared or not math.isfinite(squared) or not base_power:
+        return _NO_IMPEDANCE
+    return squared / base_power
+
+
+def _build_ohms(per_unit: float, z_base: float) -> float:
+    """One per unit impedance in ohms, which is zero where the line states no base impedance."""
+    return _build_finite_impedance(per_unit * z_base)
+
+
+def _build_siemens(per_unit: float, z_base: float) -> float:
+    """One per unit susceptance in siemens, which is zero where the line states no base."""
+    return _build_finite_impedance(per_unit / z_base) if z_base else _NO_IMPEDANCE
+
+
+def _build_finite_impedance(converted: float) -> float:
+    """One converted impedance, or no impedance where the conversion leaves the float range."""
+    return converted if math.isfinite(converted) else _NO_IMPEDANCE
+
+
 def _convert_line_impedance(
     reporter: LineReporter,
     sienna_type: SiennaComponent,
@@ -319,13 +348,13 @@ def _convert_line_impedance(
     # Sienna r/x are per-unit; PyPSA stores Ohms. Z_base = v_nom^2 / S_base.
     r_pu = float(row[SiennaLineCol.R])
     x_pu = float(row[SiennaLineCol.X])
-    r_ohm = r_pu * z_base
-    x_ohm = x_pu * z_base
+    r_ohm = _build_ohms(r_pu, z_base)
+    x_ohm = _build_ohms(x_pu, z_base)
     # Shunt b/g are per-unit FromTo (pi-model split per end); PyPSA stores total Siemens.
     b_pu = _from_to_total(row[SiennaLineCol.B])
     g_pu = _from_to_total(row[SiennaLineCol.G])
-    b_siemens = b_pu / z_base
-    g_siemens = g_pu / z_base
+    b_siemens = _build_siemens(b_pu, z_base)
+    g_siemens = _build_siemens(g_pu, z_base)
     reporter.record_s_nom(sienna_type, name, rating, s_nom)
     reporter.record_resistance(sienna_type, name, r_pu, r_ohm)
     reporter.record_reactance(sienna_type, name, x_pu, x_ohm)
@@ -661,7 +690,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             bus0 = bus_names[bus0_id]
             bus1 = bus_names[row[SiennaLineCol.BUS1]]
             available = bool(row[SiennaLineCol.AVAILABLE])
-            z_base = bus_v_nom[bus0_id] ** 2 / float(row[SiennaLineCol.BASE_POWER])
+            z_base = _build_base_impedance(bus_v_nom[bus0_id], float(row[SiennaLineCol.BASE_POWER]))
             ext = extensions.get_fields(name, LINE_MAPPED_FIELDS)
             if ext.rating_series:
                 series_names.append(name)

@@ -208,13 +208,13 @@ _BELOW_ZERO_LIMIT = SkipGroup(
     reason="state a dated flow limit below zero, which is no limit a line can hold",
     outcome="so each one keeps the peak of the window for all of it",
 )
-_NO_VOLTAGE_IMPEDANCE_NOTE = (
-    "the model states its impedance in per unit, and the bus this line runs from states a "
-    "voltage of 0.0, so no base impedance converts the value and it reaches no field"
+_NO_BASE_IMPEDANCE_NOTE = (
+    "the model states its impedance in per unit, and the voltage of the bus this line runs "
+    "from states no base impedance, so nothing converts the value and it reaches no field"
 )
-_NO_VOLTAGE_IMPEDANCE = SkipGroup(
+_NO_BASE_IMPEDANCE = SkipGroup(
     counted="Line(s)",
-    reason="state a per unit impedance and run from a bus of no voltage",
+    reason="state a per unit impedance and run from a bus whose voltage states no base impedance",
     outcome="so the impedance of each one reaches no field",
 )
 _ZERO_RATING_LIMIT_NOTE = (
@@ -340,6 +340,10 @@ _REVERSE_SHARE_DERIVATION = (
     "the reverse bound of the link times the share of its forward limit that each snapshot "
     "leaves, because PyPSA reads both bounds as a multiple of one rating"
 )
+_REVERSE_DERATE_DERIVATION = (
+    "the share of its circuits that each snapshot of the line keeps, which narrows the "
+    "reverse bound of the link with its forward limit"
+)
 _SHARE_DERIVATION = (
     "each snapshot of this property over the peak of the window, which is the share of the "
     "rating that the snapshot holds"
@@ -434,10 +438,14 @@ class _ImpedanceBase(NamedTuple):
             return _NO_IMPEDANCE
         return squared / self.network.impedance_base_mva
 
-    @property
-    def is_convertible(self) -> bool:
-        """Whether a per unit impedance of this line reaches the destination at all."""
-        return not self.is_per_unit or bool(self.ohms_per_unit)
+    def is_convertible(self, stated: float) -> bool:
+        """Whether one per unit impedance of this line reaches the destination at all."""
+        if not self.is_per_unit:
+            return True
+        base = self.ohms_per_unit
+        if not base:
+            return False
+        return isfinite(stated * base) and isfinite(stated / base)
 
     def build_ohms(self, stated: float) -> float:
         """One PLEXOS impedance, in the ohms a PyPSA line states.
@@ -447,7 +455,7 @@ class _ImpedanceBase(NamedTuple):
         """
         if not self.is_per_unit:
             return stated
-        return stated * self.ohms_per_unit
+        return _build_finite_impedance(stated * self.ohms_per_unit)
 
     def build_siemens(self, stated: float) -> float:
         """One PLEXOS susceptance, in the siemens a PyPSA line states.
@@ -457,7 +465,12 @@ class _ImpedanceBase(NamedTuple):
         if not self.is_per_unit:
             return stated
         base = self.ohms_per_unit
-        return stated / base if base else _NO_IMPEDANCE
+        return _build_finite_impedance(stated / base) if base else _NO_IMPEDANCE
+
+
+def _build_finite_impedance(converted: float) -> float:
+    """One converted impedance, or no impedance where the conversion leaves the float range."""
+    return converted if isfinite(converted) else _NO_IMPEDANCE
 
 
 class _LineWindow(NamedTuple):
@@ -484,12 +497,15 @@ class _LineWindow(NamedTuple):
         """The peak a dated limit reaches, where every snapshot can ride on it as a share.
 
         A limit that falls below zero gives a share below zero, which is no limit either,
-        so such a limit carries no series.
+        so such a limit carries no series. A peak that states no number carries none either,
+        because no share divides by it.
         """
         span = self.rating.get(plexos_property)
         if self.find_scalar_peak(line, plexos_property) is None or span is None:
             return None
-        return None if span.lowest < _UNRATED else span.highest
+        if span.lowest < _UNRATED or not isfinite(span.highest):
+            return None
+        return span.highest
 
     def has_stated_value(self, line: StagedLine, plexos_property: str) -> bool:
         """Whether the line states the limit, as one value or as a series of the window."""
@@ -641,22 +657,28 @@ def map_transmission(
     report_zero_impedance(reporters.link, mappable, unit)
     report_no_reactance(reporters.link, mappable, unit)
     report_dated_impedance(reporters.line, mappable, unit)
-    _report_no_voltage_impedance(reporters.line, _list_electrical(mappable), inputs, unit)
+    _report_no_base_impedance(reporters.line, _list_electrical(mappable), inputs, unit)
     _write_lines(state, reporters.line, _list_electrical(mappable), inputs)
     _write_links(state, reporters.link, _list_transport(mappable), inputs)
 
 
-def _report_no_voltage_impedance(
+def _report_no_base_impedance(
     reporter: DroppedValueRecorder, lines: list[StagedLine], inputs: _BranchInputs, unit: str
 ) -> None:
     """Record each per unit impedance that no base impedance converts, and warn once."""
-    unconverted = [line for line in lines if not inputs.build_impedance_base(line).is_convertible]
+    unconverted = [
+        line
+        for line in lines
+        if not inputs.build_impedance_base(line).is_convertible(
+            line.properties.get(PlexosProperty.REACTANCE, _NO_IMPEDANCE)
+        )
+    ]
     for line in unconverted:
         source = _build_line_source(
             line.name, PlexosProperty.REACTANCE, line.properties.get(PlexosProperty.REACTANCE), unit
         )
-        reporter.record_dropped(source, _NO_VOLTAGE_IMPEDANCE_NOTE)
-    warn_about_groups([(_NO_VOLTAGE_IMPEDANCE, line.name) for line in unconverted])
+        reporter.record_dropped(source, _NO_BASE_IMPEDANCE_NOTE)
+    warn_about_groups([(_NO_BASE_IMPEDANCE, line.name) for line in unconverted])
 
 
 def _list_electrical(lines: list[StagedLine]) -> list[StagedLine]:
@@ -888,7 +910,7 @@ def _build_staged_line(
     return StagedLine(
         name=name,
         endpoints=endpoints,
-        properties=_build_properties_at_largest_impedance(readable, spans),
+        properties=_build_properties_furthest_from_zero(readable, spans),
         dated_impedance=frozenset(spans),
         is_electrical=impedance is ImpedanceReading.ELECTRICAL,
         unstaged=unstaged,
@@ -915,7 +937,7 @@ def _build_impedance_reading(
     if PlexosProperty.REACTANCE in unstaged:
         return ImpedanceReading.ELECTRICAL
     stated = {
-        name: _build_largest_impedance(name, properties, spans)
+        name: _build_impedance_furthest_from_zero(name, properties, spans)
         for name in IMPEDANCE_PROPERTIES
         if name in properties or name in spans
     }
@@ -928,7 +950,7 @@ def _build_impedance_reading(
     return ImpedanceReading.NO_REACTANCE
 
 
-def _build_largest_impedance(
+def _build_impedance_furthest_from_zero(
     plexos_property: str, properties: dict[str, float], spans: Mapping[str, ValueSpan]
 ) -> float:
     """The value one impedance of the line reaches that sits furthest from zero."""
@@ -947,7 +969,7 @@ def _choose_furthest_from_zero(span: ValueSpan) -> float:
     return span.lowest if abs(span.lowest) > abs(span.highest) else span.highest
 
 
-def _build_properties_at_largest_impedance(
+def _build_properties_furthest_from_zero(
     properties: dict[str, float], spans: Mapping[str, ValueSpan]
 ) -> dict[str, float]:
     """The properties of the line, with each dated impedance furthest from zero.
@@ -1014,21 +1036,30 @@ def report_dated_impedance(
 
     ``unit`` is the unit the model states its impedance in.
     """
-    dated = record_dated_impedance(reporter, lines, unit)
+    dated = record_dated_impedance(reporter, lines, unit, DATED_IMPEDANCE_PROPERTIES)
     warn_about_dated_impedance(dated)
 
 
 def record_dated_impedance(
-    reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str
+    reporter: DroppedValueRecorder,
+    lines: list[StagedLine],
+    unit: str,
+    properties: tuple[str, ...],
 ) -> list[StagedLine]:
     """Record each dated impedance of these lines, and give back the lines that stated one.
 
-    A leg that groups its lines by the destination type they reached records each group
-    against its own reporter, and warns about every group at once.
+    ``properties`` names the impedance properties this leg reads, so a leg that has no field
+    for one of them reports nothing about it. A leg that groups its lines by the destination
+    type they reached records each group against its own reporter, and warns about every
+    group at once.
     """
-    dated = [line for line in lines if line.dated_impedance and line.is_electrical]
+    dated = [
+        line
+        for line in lines
+        if line.is_electrical and line.dated_impedance.intersection(properties)
+    ]
     for line in dated:
-        _record_dated_impedance(reporter, line, unit)
+        _record_dated_impedance(reporter, line, unit, properties)
     return dated
 
 
@@ -1037,8 +1068,10 @@ def warn_about_dated_impedance(lines: list[StagedLine]) -> None:
     warn_about_groups((DATED_IMPEDANCE_SKIP, line.name) for line in lines)
 
 
-def _record_dated_impedance(reporter: DroppedValueRecorder, line: StagedLine, unit: str) -> None:
-    for plexos_property in sorted(line.dated_impedance):
+def _record_dated_impedance(
+    reporter: DroppedValueRecorder, line: StagedLine, unit: str, properties: tuple[str, ...]
+) -> None:
+    for plexos_property in sorted(line.dated_impedance.intersection(properties)):
         reporter.record_dropped(
             SourceValue(
                 PlexosClass.LINE,
@@ -1201,15 +1234,25 @@ def _derive_active(line: StagedLine, window: _LineWindow) -> Decision:
     in_service = window.service.build_in_service(line.properties)
     note = _ACTIVE_DERIVATION if window.service.is_steady else _PARTIAL_ACTIVE_DERIVATION
     return Decision.derived(
-        in_service.span.highest > _NO_CIRCUIT, _build_service_sources(line, in_service), note
+        in_service.span.highest > _NO_CIRCUIT,
+        _build_service_sources(line, window.service, in_service),
+        note,
     )
 
 
-def _build_service_sources(line: StagedLine, in_service: DifferenceSpan) -> list[SourceValue]:
-    """The two counts the service was read from, as one snapshot of the window states them."""
+def _build_service_sources(
+    line: StagedLine, service: LineService, in_service: DifferenceSpan
+) -> list[SourceValue]:
+    """The two counts the service was read from, as one snapshot of the window states them.
+
+    A count the model states nowhere names no value, because the translator default stands in
+    for it and the model said nothing.
+    """
+    circuits = in_service.minuend if service.has_stated_circuits(line.properties) else None
+    outage = in_service.subtrahend if service.has_stated_outage(line.properties) else None
     return [
-        _build_line_source(line.name, PlexosProperty.UNITS, in_service.minuend),
-        _build_line_source(line.name, PlexosProperty.UNITS_OUT, in_service.subtrahend),
+        _build_line_source(line.name, PlexosProperty.UNITS, circuits),
+        _build_line_source(line.name, PlexosProperty.UNITS_OUT, outage),
     ]
 
 
@@ -1509,22 +1552,39 @@ def _report_reverse_series(
     inputs: _BranchInputs,
     reverse_by_line: dict[str, float],
 ) -> None:
-    """Record the reverse bound of each link that a dated forward limit moves with it."""
+    """Record each staged property that moves the reverse bound of a link with it."""
     mapped = MappedColumns((PyPSALinkCol.P_MIN_PU,))
     peak_by_line = _build_link_peaks(lines, inputs)
     rated_names = _build_rated_reverse_names(lines, inputs)
     circuits_by_line = _build_circuits_by_line(lines, inputs)
     readings = _build_staged_readings(state)
     for name in sorted(reverse_by_line):
-        rated = name in rated_names and name in peak_by_line
-        plexos_property = peak_by_line[name].plexos_property if rated else PlexosProperty.UNITS_OUT
-        if not rated and name not in circuits_by_line:
-            continue
-        if not _is_staged(readings, plexos_property, name):
-            continue
-        source = _build_line_source(name, plexos_property, reverse_by_line[name])
-        decision = Decision.derived(plexos_property, [source], _REVERSE_SHARE_DERIVATION)
-        reporter.record(name, mapped, decision)
+        steps = _list_reverse_steps(name, peak_by_line, rated_names, circuits_by_line)
+        for plexos_property, derivation in steps:
+            if not _is_staged(readings, plexos_property, name):
+                continue
+            source = _build_line_source(name, plexos_property, reverse_by_line[name])
+            decision = Decision.derived(plexos_property, [source], derivation)
+            reporter.record(name, mapped, decision)
+
+
+def _list_reverse_steps(
+    name: str,
+    peak_by_line: dict[str, _LinkPeak],
+    rated_names: frozenset[str],
+    circuits_by_line: dict[str, float],
+) -> list[tuple[str, str]]:
+    """Each property that narrows one link's reverse bound, with what its share means.
+
+    A link whose rating is its reverse bound takes both steps, because the sink multiplies
+    the rows of one attribute together.
+    """
+    steps = []
+    if name in rated_names and name in peak_by_line:
+        steps.append((peak_by_line[name].plexos_property, _REVERSE_SHARE_DERIVATION))
+    if name in circuits_by_line:
+        steps.append((PlexosProperty.UNITS_OUT, _REVERSE_DERATE_DERIVATION))
+    return steps
 
 
 def _list_rating_rows(
@@ -1852,8 +1912,13 @@ def _list_bound_conflict_reasons(
     if target is not _LINK_SERIES_TARGET:
         return []
     min_flow = _find_min_flow(line, window)
-    span = window.rating.get(_choose_bound_reading(line, window).plexos_property)
-    if min_flow is None or min_flow <= _UNRATED or span is None or span.lowest >= min_flow:
+    if min_flow is None or min_flow <= _UNRATED:
+        return []
+    reading = _choose_bound_reading(line, window)
+    if _choose_series_peak(line, window, reading) is None:
+        return []
+    span = window.rating.get(reading.plexos_property)
+    if span is None or span.lowest >= min_flow:
         return []
     source = _build_line_source(line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW)
     return [(_BOUND_CONFLICT, _BOUND_CONFLICT_NOTE, source)]
