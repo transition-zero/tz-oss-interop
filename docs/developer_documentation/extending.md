@@ -45,6 +45,7 @@ from pydantic import BaseModel
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.ports.outbound.filesystem import FilesystemPort
 
 
@@ -62,11 +63,18 @@ class CsvReader(StagedSource):
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         assert isinstance(params, CsvReaderParams)
-        frame = read_csv_tolerantly(self._fs.read_bytes(Path(params.path) / "buses.csv"))
+        # One run of a source is one report, so each run starts its own log.
+        faults = ParseFaultLog(self.name)
+        path = Path(params.path) / "buses.csv"
+        frame = read_csv_tolerantly(self._fs.read_bytes(path), faults.build_faults(str(path)))
         out = staging_dir / "topology" / "buses.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.write_parquet(out)
-        return State(staging_dir=staging_dir, source_topology={"buses": pl.scan_parquet(out)})
+        return State(
+            staging_dir=staging_dir,
+            source_topology={"buses": pl.scan_parquet(out)},
+            validation_errors=faults.errors,
+        )
 ```
 
 A fault in the bytes of a model never ends a translation, so a source parses its input
@@ -75,13 +83,16 @@ through a reader in `interop/plugins/shared/`, not through a library call of its
 CSV it holds in memory. Each one repairs what it can repair, such as a control character
 or a byte of cp1252, leaves out the smallest unit it cannot read, and records every fault
 as a WARNING finding in `validation-report.md` that names the file, the place and the
-character. A CSV too large to hold in memory goes to local scratch through
-`write_repaired_csv`, which repairs it in blocks, names each ragged row, and writes one
-line again, with each field of it quoted, where that line holds a quote the rules of the
-format do not allow. `scan_csv_tolerantly` then scans what it wrote, and `has_readable_row` says
-whether that file states a row at all, because Polars refuses a file of no row from inside
-the step that collects the scan. `interop-lint-plugin-parsing` fails a
-source that calls a parser itself; see [Plugin-contract lints](#plugin-contract-lints).
+character. The source puts `faults.errors` on the `State` it returns, because a finding
+that no `State` carries reaches no report.
+
+A CSV too large to hold in memory goes to local scratch through `write_repaired_csv`,
+which repairs it in blocks, names each ragged row, and writes one line again, with each
+field of it quoted, where that line holds a quote the rules of the format do not allow.
+`scan_csv_tolerantly` then scans what it wrote, and `has_readable_row` says whether that
+file states a row at all, because Polars refuses a file of no row from inside the step
+that collects the scan. `interop-lint-plugin-parsing` fails a source that calls a parser
+itself; see [Plugin-contract lints](#plugin-contract-lints).
 
 A Source's `__init__` may take a `fs: FilesystemPort` to read through the
 configured outbound adapter rather than touching the disk directly (it hands paths

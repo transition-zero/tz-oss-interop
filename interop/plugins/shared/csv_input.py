@@ -18,6 +18,10 @@ Polars also refuses a field that holds a quote where the rules of CSV allow none
 the rules state. A field of a model's CSV holds no line end, so a quote that its own line
 does not close is a fault of that line and not the start of a field that runs on. Reading
 it the other way would lose every row up to the next quote in the file.
+
+Polars reads no line end in a carriage return that no newline follows, so a file written
+that way gives one row that holds the whole file. Such a line end is a fault of its line
+too, and the repair writes a newline in its place.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import csv
 import io
 import sys
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, NamedTuple, Protocol
 
@@ -33,7 +38,6 @@ import polars as pl
 
 from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaults
 from interop.plugins.shared.text_repair import repair_text_bytes
-from interop.ports.errors import UserInputError
 
 # What one record of a CSV is, in the file's own terms.
 CSV_RECORD = "row"
@@ -44,11 +48,15 @@ _QUOTE = '"'
 _QUOTE_BYTE = b'"'
 
 # How a line of a CSV ends, all three ways, so a repair writes the line end that it read.
-_LINE_ENDS = ("\r\n", "\n", "\r")
+_NEWLINE = "\n"
+_CARRIAGE_RETURN = "\r"
+_CARRIAGE_RETURN_BYTE = b"\r"
+_LINE_ENDS = ("\r\n", _NEWLINE, _CARRIAGE_RETURN)
 
-# The two faults a quote of one line can be, as the report of a fault states them.
+# The faults one line of a CSV can hold, as the report of a fault states them.
 _QUOTE_INSIDE_FIELD = "a field holds a quote where the rules of the format allow none"
-_QUOTE_NOT_CLOSED = "a quote opens a field that the row does not close"
+_QUOTE_NOT_CLOSED = "a quote opens a field that no line of the file closes"
+_LINE_END_ALONE = "the row ends with a carriage return alone, which Polars reads as no line end"
 
 # A field of a trace can hold a whole profile, and the standard library refuses a field of
 # more than 131072 characters, so the pass that names the rows of a file reads any length.
@@ -96,12 +104,13 @@ class _Rows(Protocol):
 class _CopyReport(NamedTuple):
     """What a streaming copy of one CSV found in its bytes.
 
-    ``has_quote`` says whether any block holds a quote at all, which is what asks for the
-    pass that reads the quotes of each line.
+    ``has_quote`` and ``has_lone_return`` each ask for the pass that reads every line, and
+    a block test answers both, so a file that holds neither pays for no such pass.
     """
 
     has_forbidden_byte: bool
     has_quote: bool
+    has_lone_return: bool
 
 
 def read_csv_tolerantly(content: bytes, faults: ParseFaults) -> pl.DataFrame:
@@ -109,13 +118,25 @@ def read_csv_tolerantly(content: bytes, faults: ParseFaults) -> pl.DataFrame:
 
     The schema is inferred from the whole content for the same reason as
     ``scan_csv_tolerantly``: a column of a result file can look like an integer for its
-    first rows and turn fractional later.
+    first rows and turn fractional later. Content that states no row gives a table of no
+    column, which the report names, because a file of a model never stops a translation.
     """
-    repaired = repair_quotes_of_bytes(repair_text_bytes(content, faults, CSV_RECORD).data, faults)
+    repaired = repair_lines_of_bytes(repair_text_bytes(content, faults, CSV_RECORD).data, faults)
     record_ragged_rows_of_bytes(repaired, faults)
-    if _find_header(_build_rows(repaired)) is None:
-        raise UserInputError(f"{faults.file_name} states no row that this reader can read")
+    faults.warn()
+    if not _has_readable_row(repaired):
+        return pl.DataFrame()
     return pl.read_csv(io.BytesIO(repaired), infer_schema_length=None, truncate_ragged_lines=True)
+
+
+def _has_readable_row(content: bytes) -> bool:
+    """Whether the content states a row, because Polars refuses content that states none.
+
+    A file of a model that states no row is a download that gave nothing, which is the
+    model's own data, so the caller takes an empty table and the report names the file.
+    """
+    with _relaxed_field_limit():
+        return _find_header(_build_rows(content)) is not None
 
 
 def _build_rows(content: bytes) -> _Rows:
@@ -127,6 +148,9 @@ def _build_rows(content: bytes) -> _Rows:
 def write_repaired_csv(source: IO[bytes], target: Path, faults: ParseFaults) -> None:
     """Stage one CSV, with every byte-level fault repaired and every faulty row named.
 
+    The reader writes the warning itself, once the whole file is read, so no caller of it
+    can leave a fault out of the console.
+
     The copy runs in blocks, so a file of any size stages in bounded memory. Only a file
     that holds a byte the rules forbid pays for the repair pass after it, and only a file
     that holds a quote the rules forbid is written again.
@@ -134,9 +158,10 @@ def write_repaired_csv(source: IO[bytes], target: Path, faults: ParseFaults) -> 
     report = _write_in_blocks(source, target)
     if report.has_forbidden_byte:
         _repair_in_place(target, faults)
-    if report.has_quote:
-        repair_quotes_of_file(target, faults)
+    if report.has_quote or report.has_lone_return:
+        repair_lines_of_file(target, faults)
     record_ragged_rows_of_file(target, faults)
+    faults.warn()
 
 
 def has_readable_row(path: Path) -> bool:
@@ -170,78 +195,186 @@ def _write_in_blocks(source: IO[bytes], target: Path) -> _CopyReport:
     target.parent.mkdir(parents=True, exist_ok=True)
     has_forbidden_byte = False
     has_quote = False
+    line_ends = _LineEndScan()
     with open(target, "wb") as scratch:
         while block := source.read(_BLOCK_BYTES):
             has_forbidden_byte = has_forbidden_byte or _has_forbidden_byte(block)
             has_quote = has_quote or _QUOTE_BYTE in block
+            line_ends.add_block(block)
             scratch.write(block)
-    return _CopyReport(has_forbidden_byte, has_quote)
+    return _CopyReport(has_forbidden_byte, has_quote, line_ends.has_lone_return)
 
 
-def repair_quotes_of_file(path: Path, faults: ParseFaults) -> None:
-    """Write the file again with each line whose quotes the rules of CSV forbid repaired.
+class _LineEndScan:
+    """Whether one line of a file ends with a carriage return alone, over blocks of it.
+
+    A carriage return at the end of one block states nothing by itself, because the newline
+    that may follow it starts the next block, so the scan holds it over.
+    """
+
+    def __init__(self) -> None:
+        self._has_lone_return = False
+        self._is_held_over = False
+
+    @property
+    def has_lone_return(self) -> bool:
+        """Whether a carriage return of the file ends a line, which is a fault of that line."""
+        return self._has_lone_return or self._is_held_over
+
+    def add_block(self, block: bytes) -> None:
+        """Count the carriage returns of one block, with the one the block before held over."""
+        data = _CARRIAGE_RETURN_BYTE + block if self._is_held_over else block
+        self._is_held_over = data.endswith(_CARRIAGE_RETURN_BYTE)
+        counted = data[:-1] if self._is_held_over else data
+        self._has_lone_return = self._has_lone_return or counted.count(
+            _CARRIAGE_RETURN_BYTE
+        ) > counted.count(b"\r\n")
+
+
+def repair_lines_of_file(path: Path, faults: ParseFaults) -> None:
+    """Write the file again with each line that holds a fault of its own repaired.
 
     Each pass reads one line at a time, so a file of any size repairs in bounded memory. A
-    file whose quotes all obey the rules keeps its own bytes and pays for no write.
+    file whose lines all obey the rules keeps its own bytes and pays for no write.
     """
-    if not _has_faulty_line(path):
+    with _open_text(path) as source:
+        found = _build_line_faults(source)
+    if not found.has_fault:
         return
-    scratch = path.with_name(f"{path.name}.quoted")
-    with (
-        open(path, encoding="utf-8", errors="replace", newline="") as source,
-        open(scratch, "w", encoding="utf-8", newline="") as target,
-    ):
-        _write_repaired_lines(source, target, faults)
+    scratch = path.with_name(f"{path.name}.repaired")
+    with _open_text(path) as source, open(scratch, "w", encoding="utf-8", newline="") as target:
+        _write_repaired_lines(source, target, faults, found)
     scratch.replace(path)
 
 
-def repair_quotes_of_bytes(content: bytes, faults: ParseFaults) -> bytes:
-    """The same rows, with each line whose quotes the rules of CSV forbid repaired."""
-    if _QUOTE_BYTE not in content:
+def repair_lines_of_bytes(content: bytes, faults: ParseFaults) -> bytes:
+    """The same rows, with each line that holds a fault of its own repaired."""
+    if _QUOTE_BYTE not in content and _CARRIAGE_RETURN_BYTE not in content:
         return content
-    source = io.StringIO(content.decode("utf-8", errors="replace"), newline="")
+    found = _build_line_faults(_build_text(content))
+    if not found.has_fault:
+        return content
     target = io.StringIO(newline="")
-    _write_repaired_lines(source, target, faults)
+    _write_repaired_lines(_build_text(content), target, faults, found)
     return target.getvalue().encode()
 
 
-def _has_faulty_line(path: Path) -> bool:
-    """Whether one line of the file holds a quote that the rules of the format forbid."""
-    with open(path, encoding="utf-8", errors="replace", newline="") as source:
-        return any(_find_quote_fault(line) is not None for line in source)
+def _open_text(path: Path) -> IO[str]:
+    """The file as lines, where a carriage return alone ends a line as a newline does."""
+    return open(path, encoding="utf-8", errors="replace", newline="")
 
 
-def _write_repaired_lines(source: IO[str], target: IO[str], faults: ParseFaults) -> None:
-    """Write each line again, and record one fault for each line the repair changed.
+def _build_text(content: bytes) -> IO[str]:
+    """The content as lines, read as ``_open_text`` reads a file."""
+    return io.StringIO(content.decode("utf-8", errors="replace"), newline="")
 
-    A line whose quotes obey the rules keeps its own bytes, so a field that states "" keeps
+
+class _LineFaults(NamedTuple):
+    """Which lines of a CSV hold a fault of their own, and the reason for each one.
+
+    ``line_end_at`` is the first line that ends with a carriage return alone. That line end
+    is one fault of the whole file, so the report names that one line and the repair writes
+    a newline at the end of every such line.
+    """
+
+    reasons: dict[int, str]
+    line_end_at: int | None
+
+    @property
+    def has_fault(self) -> bool:
+        return bool(self.reasons) or self.line_end_at is not None
+
+
+def _build_line_faults(source: IO[str]) -> _LineFaults:
+    """Read every line, and say which of them hold a fault that the rules of CSV name."""
+    scan = _LineScan()
+    for number, line in enumerate(source, start=1):
+        scan.add_line(number, line)
+    return scan.build_faults()
+
+
+class _LineScan:
+    """Reads the lines of a CSV in order, and keeps the fault that each one holds.
+
+    A field that one line opens and a later line closes is one row over two lines, which
+    the rules of the format allow and Polars reads. A field that no line closes is a fault
+    of the line that opened it, because every row after it would travel inside that field.
+    """
+
+    def __init__(self) -> None:
+        self._reasons: dict[int, str] = {}
+        self._line_end_at: int | None = None
+        self._is_inside_field = False
+        self._opened_at = 0
+
+    def build_faults(self) -> _LineFaults:
+        """The fault of each line, with the field that no line closed named at its start."""
+        if self._is_inside_field:
+            self._reasons[self._opened_at] = _QUOTE_NOT_CLOSED
+        return _LineFaults(self._reasons, self._line_end_at)
+
+    def add_line(self, number: int, line: str) -> None:
+        """Read one line, which may continue a field that an earlier line opened."""
+        fields = self._build_fields(_build_line_content(line))
+        if fields.has_faulty_quote:
+            self._reasons[number] = _QUOTE_INSIDE_FIELD
+        self._add_line_end(number, line)
+        self._set_open_field(number, fields)
+
+    def _build_fields(self, content: str) -> _LineFields:
+        if self._is_inside_field:
+            return _build_continued_fields(content)
+        return _build_fields(content)
+
+    def _add_line_end(self, number: int, line: str) -> None:
+        if self._line_end_at is None and _build_line_end(line) == _CARRIAGE_RETURN:
+            self._line_end_at = number
+
+    def _set_open_field(self, number: int, fields: _LineFields) -> None:
+        """Keep whether a field is open, and where the line that opened it sits."""
+        if fields.is_closed:
+            self._is_inside_field = False
+            return
+        if not self._is_inside_field:
+            self._opened_at = number
+        self._is_inside_field = True
+
+
+def _write_repaired_lines(
+    source: IO[str], target: IO[str], faults: ParseFaults, found: _LineFaults
+) -> None:
+    """Write each line again, and record one fault for each fault that the scan found."""
+    for number, line in enumerate(source, start=1):
+        target.write(_build_written_line(line, found.reasons.get(number)))
+    for number, reason in sorted(found.reasons.items()):
+        faults.record(_build_line_fault(number, reason))
+    if found.line_end_at is not None:
+        faults.record(_build_line_fault(found.line_end_at, _LINE_END_ALONE))
+
+
+def _build_written_line(line: str, reason: str | None) -> str:
+    """The line as the repaired file states it, with a line end that Polars reads.
+
+    A line that holds no faulty quote keeps its own fields, so a field that states "" keeps
     the two quotes that make it the empty string.
     """
-    for number, line in enumerate(source, start=1):
-        reason = _find_quote_fault(line)
-        if reason is None:
-            target.write(line)
-            continue
-        target.write(_build_quoted_line(line))
-        faults.record(_build_quote_fault(number, reason))
-
-
-def _find_quote_fault(line: str) -> str | None:
-    """Why the line needs a repair, or None where its quotes obey the rules."""
-    fields = _build_fields(_build_line_content(line))
-    if fields.has_faulty_quote:
-        return _QUOTE_INSIDE_FIELD
-    if not fields.is_closed:
-        return _QUOTE_NOT_CLOSED
-    return None
+    if reason is None:
+        return _build_line_content(line) + _build_readable_line_end(line)
+    return _build_quoted_line(line)
 
 
 def _build_quoted_line(line: str) -> str:
-    """The line with each field of it quoted as the rules state, and the line end it had."""
+    """The line with each field of it quoted as the rules state, and a line end Polars reads."""
     fields = _build_fields(_build_line_content(line)).fields
     target = io.StringIO(newline="")
     csv.writer(target, delimiter=_DELIMITER, lineterminator="").writerow(fields)
-    return target.getvalue() + _build_line_end(line)
+    return target.getvalue() + _build_readable_line_end(line)
+
+
+def _build_readable_line_end(line: str) -> str:
+    """The line end the line states, with a carriage return alone written as a newline."""
+    end = _build_line_end(line)
+    return _NEWLINE if end == _CARRIAGE_RETURN else end
 
 
 def _build_line_content(line: str) -> str:
@@ -257,11 +390,19 @@ def _build_line_end(line: str) -> str:
     return ""
 
 
-def _build_fields(text: str) -> _LineFields:
-    """The fields of one line, read as a format whose field holds no line end."""
-    reader = _FieldReader()
-    for at, character in enumerate(text):
-        reader.add_character(character, text[at + 1 : at + 2])
+def _build_fields(content: str) -> _LineFields:
+    """The fields that one line states, where no field of it is already open."""
+    return _build_read_fields(_FieldReader(), content)
+
+
+def _build_continued_fields(content: str) -> _LineFields:
+    """The fields of one line that continues a field an earlier line opened."""
+    return _build_read_fields(_FieldReader.build_inside_field(), content)
+
+
+def _build_read_fields(reader: _FieldReader, content: str) -> _LineFields:
+    for at, character in enumerate(content):
+        reader.add_character(character, content[at + 1 : at + 2])
     return reader.build_fields()
 
 
@@ -278,6 +419,13 @@ class _FieldReader:
         self._is_quoted = False
         self._is_escaped = False
         self._has_faulty_quote = False
+
+    @classmethod
+    def build_inside_field(cls) -> _FieldReader:
+        """A reader for a line that sits inside a field which an earlier line opened."""
+        reader = cls()
+        reader._is_quoted = True
+        return reader
 
     def build_fields(self) -> _LineFields:
         """The fields the line states, with the last of them closed."""
@@ -300,7 +448,11 @@ class _FieldReader:
         self._field = []
 
     def _add_quote(self, next_character: str) -> None:
-        """Open a field, close it, keep a doubled quote, or name the quote a fault."""
+        """Open a field, close it, keep a doubled quote, or name the quote a fault.
+
+        A quote that the rules forbid closes the field it sits in, so the delimiter after
+        it still ends that field and the fields after it keep their own values.
+        """
         if not self._is_quoted and not self._field:
             self._is_quoted = True
         elif self._is_quoted and next_character == _QUOTE:
@@ -311,6 +463,7 @@ class _FieldReader:
         else:
             self._field.append(_QUOTE)
             self._has_faulty_quote = True
+            self._is_quoted = False
 
 
 def _has_forbidden_byte(block: bytes) -> bool:
@@ -332,12 +485,19 @@ def _repair_in_place(path: Path, faults: ParseFaults) -> None:
 def _record_ragged_lines(handle: IO[str], faults: ParseFaults) -> None:
     """One fault for each row of an open file that states more fields than its header.
 
-    ``line_num`` is the physical line the row ends on, so a quoted field holding a newline
-    does not shift every line the report names after it.
+    ``line_num`` is the physical line the row ends on, which the repair of the quotes keeps
+    in step with the lines of the file, because that repair reads each line as one row.
     """
+    with _relaxed_field_limit():
+        _record_rows(csv.reader(handle, delimiter=_DELIMITER), faults)
+
+
+@contextmanager
+def _relaxed_field_limit() -> Iterator[None]:
+    """Read a field of any length, which the standard library otherwise refuses."""
     limit = csv.field_size_limit(_FIELD_LIMIT)
     try:
-        _record_rows(csv.reader(handle, delimiter=_DELIMITER), faults)
+        yield
     finally:
         csv.field_size_limit(limit)
 
@@ -379,15 +539,25 @@ def _build_ragged_fault(line: int) -> ParseFault:
     )
 
 
-def _build_quote_fault(line: int, reason: str) -> ParseFault:
+def _build_line_fault(line: int, reason: str) -> ParseFault:
     return ParseFault(
         place=f"line {line}",
-        character=_QUOTE,
+        character=_build_fault_character(reason),
         reason=reason,
-        outcome="the row is written again with each field of it quoted as the rules state",
+        outcome=_build_line_outcome(reason),
         kind=FaultKind.REPAIRED,
         unit=CSV_RECORD,
     )
+
+
+def _build_fault_character(reason: str) -> str:
+    return "U+000D" if reason == _LINE_END_ALONE else _QUOTE
+
+
+def _build_line_outcome(reason: str) -> str:
+    if reason == _LINE_END_ALONE:
+        return "the row is written again, with a newline that Polars reads as a line end"
+    return "the row is written again with each field of it quoted as the rules state"
 
 
 def _build_no_row_fault() -> ParseFault:

@@ -4,8 +4,9 @@ A model tool writes a file that no parser has read since, so a real input holds 
 builder never makes on purpose: a control character in a name, a byte of cp1252 under a
 UTF-8 declaration, an ``&`` that starts no entity reference, a tag that closes the wrong
 element, a record that states no end tag, a file that stops in the middle of a record, a
-blank line before the declaration, a field of a CSV holding a bare quote, a CSV of no row,
-and a row of a CSV holding more fields than its header.
+blank line before the declaration, a field of a CSV holding a bare quote, a field of a CSV
+holding a line end inside its quotes, a CSV whose lines end with a carriage return alone, a
+CSV of no row, and a row of a CSV holding more fields than its header.
 
 A test states the fault against a file that is already correct, so the scenario reads as
 the model it means with one thing wrong, and the expected output is the rest of that model.
@@ -45,6 +46,7 @@ class FileFault(StrEnum):
     UNCLOSED_RECORD = "a record that never closes"
     RAW_TAB = "a raw tab"
     BARE_QUOTE = "a field holding a bare quote"
+    QUOTED_LINE_END = "a field holding a line end inside its quotes"
     RAGGED_ROW = "a row of too many fields"
 
 
@@ -70,8 +72,22 @@ def write_blank_first_line(path: Path) -> None:
     path.write_bytes(b"\n" + path.read_bytes())
 
 
+def write_carriage_return_line_ends(path: Path) -> None:
+    """Write the file again with a carriage return alone at the end of each line.
+
+    A tool of the classic Mac era writes a file this way, and Polars reads no line end in
+    such a byte, so the whole file states one row.
+    """
+    path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r"))
+
+
 def write_empty_file(path: Path) -> None:
-    """Write the file again with no byte in it, as a download that gave nothing leaves it."""
+    """Write the file with no byte in it, as a download that gave nothing leaves it.
+
+    The file need not exist, because a run that stopped early writes none of the files it
+    states.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"")
 
 
@@ -103,6 +119,16 @@ def _write_raw_tab(data: bytes, at: int, width: int) -> bytes:
 
 def _write_bare_quote(data: bytes, at: int, width: int) -> bytes:
     return _build_inserted(data, at + width, bytes([BARE_QUOTE]))
+
+
+def _write_quoted_line_end(data: bytes, at: int, width: int) -> bytes:
+    """Put the named text inside quotes, with a line end inside them.
+
+    The rules of the format allow a field to hold a line end inside its quotes, so the two
+    lines are one row and the reader must report no fault at all.
+    """
+    text = data[at : at + width]
+    return data[:at] + b'"' + text[:1] + b"\n" + text[1:] + b'"' + data[at + width :]
 
 
 def _write_bare_ampersand(data: bytes, at: int, width: int) -> bytes:
@@ -171,6 +197,7 @@ _WRITERS = {
     FileFault.INVALID_UTF8_BYTE: _write_invalid_utf8_byte,
     FileFault.RAW_TAB: _write_raw_tab,
     FileFault.BARE_QUOTE: _write_bare_quote,
+    FileFault.QUOTED_LINE_END: _write_quoted_line_end,
     FileFault.BARE_AMPERSAND: _write_bare_ampersand,
     FileFault.MISMATCHED_TAG: _write_mismatched_tag,
     FileFault.UNCLOSED_RECORD: _write_unclosed_record,

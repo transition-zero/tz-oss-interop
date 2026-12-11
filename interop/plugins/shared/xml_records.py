@@ -50,6 +50,10 @@ _ESCAPED_AMPERSAND = b"&amp;"
 # A document that states one declares entities of its own, so each of its & stays as it is.
 _DOCTYPE = b"<!DOCTYPE"
 
+# The bytes that hold the entity declarations of a document type declaration.
+_SUBSET_START = b"["
+_SUBSET_END = b"]"
+
 # The name of an XML element, as the rules of the format allow one to be written.
 _ELEMENT_NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_.:-]*")
 
@@ -173,16 +177,32 @@ def _build_ampersand_fault(origin: TextOrigin, at: int, unit: str) -> ParseFault
 
 
 def _list_literal_spans(data: bytes) -> list[tuple[int, int]]:
-    """Where each comment and each CDATA section starts and ends, in the order of the file."""
+    """Where each comment, CDATA section and processing instruction starts and ends.
+
+    The walk takes the earliest opener at each step, because an opener of one kind inside a
+    span of another kind is content and opens nothing. A scan of one kind at a time would
+    read the "<![CDATA[" of a comment as a section that holds the rest of the file.
+    """
     spans: list[tuple[int, int]] = []
-    for opener, closer in _LITERAL_MARKUP:
-        at = data.find(opener)
-        while at != -1:
-            end = data.find(closer, at + len(opener))
-            end = len(data) if end == -1 else end + len(closer)
-            spans.append((at, end))
-            at = data.find(opener, end)
-    return sorted(spans)
+    at = 0
+    while (span := _find_literal_span(data, at)) is not None:
+        spans.append(span)
+        at = span[1]
+    return spans
+
+
+def _find_literal_span(data: bytes, at: int) -> tuple[int, int] | None:
+    """The first comment, CDATA section or processing instruction at or after ``at``."""
+    found = [
+        (start, opener, closer)
+        for opener, closer in _LITERAL_MARKUP
+        if (start := data.find(opener, at)) != -1
+    ]
+    if not found:
+        return None
+    start, opener, closer = min(found)
+    end = data.find(closer, start + len(opener))
+    return (start, len(data) if end == -1 else end + len(closer))
 
 
 def _is_inside(at: int, spans: Sequence[tuple[int, int]]) -> bool:
@@ -229,7 +249,7 @@ class _RecordWalk:
 
     def __init__(self, name: str) -> None:
         self._name = name
-        self._depth = 0
+        self._open_names: list[str] = []
         self._field_at: int | None = None
 
     def find_end(self, tag: _Tag) -> _RecordEnd | None:
@@ -237,20 +257,33 @@ class _RecordWalk:
         if tag.kind is _TagKind.START:
             return self._find_unclosed_end(tag)
         if tag.kind is _TagKind.END:
-            self._depth -= 1
-            if self._depth <= 0:
-                return _RecordEnd(at=tag.end, is_closed=True)
+            return self._find_closed_end(tag)
         return None
 
     def _find_unclosed_end(self, tag: _Tag) -> _RecordEnd | None:
         """Where the record that never closed ends, or None where this tag proves nothing."""
-        self._depth += 1
-        if self._depth > _RECORD_LEVEL and tag.name == self._name:
+        self._open_names.append(tag.name)
+        depth = len(self._open_names)
+        if depth > _RECORD_LEVEL and tag.name == self._name:
             return _RecordEnd(at=tag.at, is_closed=False)
-        if self._depth > _FIELD_LEVEL and self._field_at is not None:
+        if depth > _FIELD_LEVEL and self._field_at is not None:
             return _RecordEnd(at=self._field_at, is_closed=False)
-        if self._depth == _FIELD_LEVEL:
+        if depth == _FIELD_LEVEL:
             self._field_at = tag.at
+        return None
+
+    def _find_closed_end(self, tag: _Tag) -> _RecordEnd | None:
+        """Where the record's own end tag ends it, or None where this tag closes nothing.
+
+        An end tag that names another element than the start tag it meets is the structural
+        fault itself, and it closes no element, so the walk steps over it. A walk that
+        counted it would end the record at the end tag of one of its fields.
+        """
+        if not self._open_names or self._open_names[-1] != tag.name:
+            return None
+        self._open_names.pop()
+        if not self._open_names:
+            return _RecordEnd(at=tag.end, is_closed=True)
         return None
 
 
@@ -269,6 +302,33 @@ class _Recovery(NamedTuple):
     unit: str
     is_unclosed: bool
     is_record_lost: bool
+
+
+def _find_doctype(data: bytes) -> bytes:
+    """The document type declaration, or no bytes where the document states none.
+
+    The declaration holds the entity declarations of the document, which a parser that
+    starts again after a fault needs as much as the first parser did.
+    """
+    at = data.find(_DOCTYPE)
+    if at == -1:
+        return b""
+    return data[at : _find_doctype_end(data, at)]
+
+
+def _find_doctype_end(data: bytes, at: int) -> int:
+    """Just after the declaration that starts at ``at``, with the subset it may hold."""
+    close = data.find(b">", at)
+    if close == -1:
+        return len(data)
+    subset = data.find(_SUBSET_START, at, close)
+    if subset == -1:
+        return close + 1
+    end = data.find(_SUBSET_END, subset)
+    if end == -1:
+        return close + 1
+    found = data.find(b">", end)
+    return len(data) if found == -1 else found + 1
 
 
 def find_root_name(data: bytes) -> str | None:
@@ -657,19 +717,22 @@ class _RecordReader:
     # --- the parser and its handlers -----------------------------------------
 
     def _build_root(self) -> bytes:
-        """A root start tag of the document's own root name, and no attribute of it.
+        """The document type declaration, and a root start tag of no attribute.
 
         A malformed attribute in the document's own root tag would otherwise stop every
         parser the reader builds. A root name that the rules of the format forbid gives the
         name ``root`` instead, because feeding that name back would raise out of the reader.
         Nothing reads the name, since a record sits one level inside the root.
+
+        The declaration goes first, because a record that names an entity the document
+        declares would otherwise cost every record after a fault, and not one record.
         """
         if self._root_name is None:
             return b""
         name = self._root_name.encode()
         if not _ELEMENT_NAME.fullmatch(name):
             name = _FALLBACK_ROOT_NAME
-        return b"<" + name + b">"
+        return _find_doctype(self._data) + b"<" + name + b">"
 
     def _find_root_end(self) -> int:
         """Where the root's own start tag ends, which no reader may start again before."""
@@ -687,12 +750,12 @@ class _RecordReader:
         parser.EndElementHandler = self._end
         parser.CharacterDataHandler = self._text
         self._parser = parser
-        self._reset(cursor, is_first=is_first)
+        self._set_record_state(cursor, is_first=is_first)
         if not is_first:
             parser.Parse(self._root, False)
         return parser
 
-    def _reset(self, cursor: int, *, is_first: bool) -> None:
+    def _set_record_state(self, cursor: int, *, is_first: bool) -> None:
         """Forget the record the last parser held open, and say where this one is fed from."""
         self._depth = 0
         self._open_record = None

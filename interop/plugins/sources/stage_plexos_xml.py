@@ -458,7 +458,6 @@ class _Spool:
         faults = self._faults.build_faults(relative)
         with self._fs.open_read(self._fs.resolve(self._xml_path, relative)) as source:
             write_repaired_csv(source, target, faults)
-        faults.warn()
 
 
 def _find_scan(path: Path) -> pl.LazyFrame | None:

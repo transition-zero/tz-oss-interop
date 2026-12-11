@@ -57,6 +57,21 @@ Feature: a project lints its own plugins
     Then the lint exit code is 1
     And the lint output contains "a source must not import * from json"
 
+  Scenario: a source that imports a parser from inside the library is rejected
+    A library re-exports the same function from a module inside it, so a check that read
+    the top-level name alone would pass this source.
+    Given a project-local source "stage_rows" that imports polars from inside the library
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not call polars.io.read_csv"
+
+  Scenario: a source that assigns a name to itself still gets a verdict
+    A check that followed such an assignment for ever would never return, and the hook
+    that runs it would never finish.
+    Given a project-local source "stage_rows" that assigns a name to itself
+    When I run the plugin-parsing lint
+    Then the lint exit code is 0
+
   Scenario: a source that reads through the tolerant reader passes the parsing lint
     Given a project-local source "stage_rows" that reads through the tolerant reader
     When I run the plugin-parsing lint

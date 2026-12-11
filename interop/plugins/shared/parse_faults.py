@@ -93,7 +93,7 @@ class ParseFaults:
         if not self._faults:
             return
         log.warning(
-            "%s: %s holds %d fault(s) that the rules of its format forbid: %s. "
+            "%s: %s holds %d fault(s) that this reader repaired or left out: %s. "
             "Each one is in the validation report.",
             self._node,
             self._file_name,
@@ -221,8 +221,10 @@ class TextOrigin:
 class LineIndex:
     """Where every line of a file starts, so a byte offset gives a line and a column.
 
-    The offsets are indexed once. A reader that places a thousand faults would otherwise
-    count the line ends of the whole file a thousand times.
+    The offsets are indexed once, and only where a caller asks for a place. A reader that
+    places a thousand faults would otherwise count the line ends of the whole file a
+    thousand times, and a file that holds no fault would pay for an index that nothing
+    reads.
 
     The column counts characters and not bytes, because an editor counts characters. One
     accented name earlier on the line would otherwise move every column after it.
@@ -230,7 +232,7 @@ class LineIndex:
 
     def __init__(self, data: bytes) -> None:
         self._data = data
-        self._starts = [0, *(match.end() for match in _LINE_END.finditer(data))]
+        self._line_starts: list[int] | None = None
         self._counted_start = -1
         self._counted_at = 0
         self._counted = 0
@@ -239,9 +241,20 @@ class LineIndex:
         """The line and column of a byte offset, clamped to the file itself."""
         at = min(max(offset, 0), len(self._data))
         line = bisect.bisect_right(self._starts, at)
-        return Place(line=line, column=self._count_characters(self._starts[line - 1], at))
+        return Place(line=line, column=self._build_column(self._starts[line - 1], at))
 
-    def _count_characters(self, start: int, at: int) -> int:
+    @property
+    def _starts(self) -> list[int]:
+        """Where each line starts, indexed on the first place that a caller asks for.
+
+        A file that holds no fault asks for no place, and the index of a file of millions
+        of lines holds one integer for each line of it.
+        """
+        if self._line_starts is None:
+            self._line_starts = [0, *(match.end() for match in _LINE_END.finditer(self._data))]
+        return self._line_starts
+
+    def _build_column(self, start: int, at: int) -> int:
         """The characters between two offsets, counted on from the last count of this line.
 
         A file of a thousand faults on one long line would otherwise count the line again
@@ -250,12 +263,12 @@ class LineIndex:
         """
         if self._counted_start != start or self._counted_at > at:
             self._counted_start, self._counted_at, self._counted = start, start, 0
-        self._counted += _count_characters(self._data[self._counted_at : at])
+        self._counted += _build_character_count(self._data[self._counted_at : at])
         self._counted_at = at
         return self._counted
 
 
-def _count_characters(data: bytes) -> int:
+def _build_character_count(data: bytes) -> int:
     """How many characters the bytes state, counting one UTF-8 sequence as one character.
 
     A byte that starts no sequence counts as one character too, because a reader repairs
