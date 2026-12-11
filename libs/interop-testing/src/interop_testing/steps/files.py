@@ -17,10 +17,16 @@ from interop_testing.builders.faulty_files import (
     truncate_file_inside,
     write_blank_first_line,
     write_carriage_return_line_ends,
+    write_declared_encoding,
     write_empty_file,
     write_fault_into_file,
 )
 from interop_testing.files import build_place_of_byte, navigate_json, read_json
+
+
+@given(parsers.parse('the file "{path}" declares the encoding "{name}"'))
+def given_declared_encoding(path: str, name: str) -> None:
+    write_declared_encoding(Path(path), name)
 
 
 @given(parsers.parse('a file "{path}" exists'))

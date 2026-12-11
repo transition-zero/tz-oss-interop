@@ -25,8 +25,12 @@ def read_binary_container(read: Callable[[], Content], file_name: str, descripti
 
     The message states that the read stopped and not that the file is wrong, because
     ``read`` stages the whole file and a fault in the staging raises the same types.
+
+    Every fault of the read reaches the message, whatever its type, because a library of a
+    container states a type of its own and a user who reads only that type sees the name of
+    a scratch file in place of the name of the input. The original fault stays the cause.
     """
     try:
         return read()
-    except (ValueError, OSError) as error:
+    except Exception as error:
         raise UserInputError(f"{file_name} did not read as a {description}: {error}") from error

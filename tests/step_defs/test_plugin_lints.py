@@ -149,6 +149,22 @@ def given_source_keeping_a_parser(name: str) -> None:
 
 
 @given(
+    parsers.parse(
+        'a project-local source "{name}" that keeps a parser in a name that states a type'
+    )
+)
+def given_source_keeping_a_typed_parser(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="parse").replace(
+            "import polars as pl",
+            "import json\nfrom collections.abc import Callable\n\nparse: Callable = json.loads",
+        ),
+    )
+
+
+@given(
     parsers.parse('a project-local source "{name}" that imports everything from a parser module')
 )
 def given_source_importing_everything(name: str) -> None:

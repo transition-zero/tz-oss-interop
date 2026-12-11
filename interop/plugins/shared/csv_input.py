@@ -15,9 +15,10 @@ whole file over it, so these readers repair the bytes first.
 
 Polars also refuses a field that holds a quote where the rules of CSV allow none, such as
 ``"8.0"MW``, so a reader here writes that one line again with each field of it quoted as
-the rules state. A field of a model's CSV holds no line end, so a quote that its own line
-does not close is a fault of that line and not the start of a field that runs on. Reading
-it the other way would lose every row up to the next quote in the file.
+the rules state. A quote that opens a field which a later line closes is one row over two
+lines, which the rules allow and Polars reads. A quote that no line of the file closes is
+a fault of the line that opened it, because every row after it would otherwise travel
+inside that one field.
 
 Polars reads no line end in a carriage return that no newline follows, so a file written
 that way gives one row that holds the whole file. Such a line end is a fault of its line
@@ -170,7 +171,7 @@ def has_readable_row(path: Path) -> bool:
     The read stops at the first row that states a field, so a file of any size costs one
     block of it.
     """
-    with open(path, encoding="utf-8", errors="replace", newline="") as handle:
+    with _open_text(path) as handle, _relaxed_field_limit():
         return _find_header(csv.reader(handle, delimiter=_DELIMITER)) is not None
 
 
@@ -259,6 +260,11 @@ def repair_lines_of_bytes(content: bytes, faults: ParseFaults) -> bytes:
     return target.getvalue().encode()
 
 
+def has_readable_column(table: pl.DataFrame) -> bool:
+    """Whether the table states a column, which a file that states no row does not."""
+    return bool(table.columns)
+
+
 def _open_text(path: Path) -> IO[str]:
     """The file as lines, where a carriage return alone ends a line as a newline does."""
     return open(path, encoding="utf-8", errors="replace", newline="")
@@ -315,19 +321,44 @@ class _LineScan:
 
     def add_line(self, number: int, line: str) -> None:
         """Read one line, which may continue a field that an earlier line opened."""
-        fields = self._build_fields(_build_line_content(line))
+        content = _build_line_content(line)
+        if self._is_inside_field:
+            self._add_continued_line(number, content)
+        else:
+            self._add_fresh_line(number, content)
+        self._add_line_end(number, line)
+
+    def _add_continued_line(self, number: int, content: str) -> None:
+        """Read a line that sits inside a field which an earlier line opened.
+
+        A faulty quote in such a line proves that the field was no field at all, so the
+        line that opened it holds the fault and this line reads again on its own. The pass
+        that writes the file reads each faulty line on its own, so both passes agree.
+        """
+        fields = _build_continued_fields(content)
+        if not fields.has_faulty_quote:
+            self._set_open_field(number, fields)
+            return
+        self._reasons[self._opened_at] = _QUOTE_NOT_CLOSED
+        self._is_inside_field = False
+        self._add_fresh_line(number, content)
+
+    def _add_fresh_line(self, number: int, content: str) -> None:
+        """Read a line that opens its own first field."""
+        fields = _build_fields(content)
         if fields.has_faulty_quote:
             self._reasons[number] = _QUOTE_INSIDE_FIELD
-        self._add_line_end(number, line)
         self._set_open_field(number, fields)
 
-    def _build_fields(self, content: str) -> _LineFields:
-        if self._is_inside_field:
-            return _build_continued_fields(content)
-        return _build_fields(content)
-
     def _add_line_end(self, number: int, line: str) -> None:
-        if self._line_end_at is None and _build_line_end(line) == _CARRIAGE_RETURN:
+        """Keep the first line that ends with a carriage return alone, outside a field.
+
+        The rules of the format allow a field to hold any character inside its quotes, so a
+        carriage return there is the value of the field and no fault of the line.
+        """
+        if self._is_inside_field or self._line_end_at is not None:
+            return
+        if _build_line_end(line) == _CARRIAGE_RETURN:
             self._line_end_at = number
 
     def _set_open_field(self, number: int, fields: _LineFields) -> None:
@@ -485,8 +516,8 @@ def _repair_in_place(path: Path, faults: ParseFaults) -> None:
 def _record_ragged_lines(handle: IO[str], faults: ParseFaults) -> None:
     """One fault for each row of an open file that states more fields than its header.
 
-    ``line_num`` is the physical line the row ends on, which the repair of the quotes keeps
-    in step with the lines of the file, because that repair reads each line as one row.
+    ``line_num`` is the physical line the row ends on, so a field that holds a line end
+    inside its quotes does not shift every line that the report names after it.
     """
     with _relaxed_field_limit():
         _record_rows(csv.reader(handle, delimiter=_DELIMITER), faults)
@@ -520,10 +551,11 @@ def _find_header(rows: Iterable[list[str]]) -> list[str] | None:
     """The first row that states a field, or None where the file states no such row.
 
     Polars reads the blank lines before the header as no line at all, so a file that opens
-    with one still names its columns on the row after them.
+    with one still names its columns on the row after them. A row of empty names is a
+    header all the same, because Polars counts its fields as the columns of the file.
     """
     for row in rows:
-        if any(field for field in row):
+        if row:
             return row
     return None
 

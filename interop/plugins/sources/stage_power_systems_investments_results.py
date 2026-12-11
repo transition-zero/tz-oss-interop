@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.constants import SECONDS_PER_HOUR
-from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.csv_input import has_readable_column, read_csv_tolerantly
 from interop.plugins.shared.json_input import read_json_object
 from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.power_systems_investments_results_constants import (
@@ -237,8 +237,11 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         frames: list[pl.DataFrame] = []
         for result_file in _list_result_files(csvs):
             path = results_dir / result_file.path
-            if self._fs.can_read(path):
-                frames.append(read(self._read_csv(path), result_file))
+            if not self._fs.can_read(path):
+                continue
+            raw = self._read_csv(path)
+            if has_readable_column(raw):
+                frames.append(read(raw, result_file))
         return frames
 
     def _read_csv(self, path: Path) -> pl.DataFrame:

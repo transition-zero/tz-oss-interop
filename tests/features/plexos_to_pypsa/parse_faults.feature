@@ -69,6 +69,15 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "CaféNode"
     And the file "validation-report.md" contains "the byte 0xE9 starts no valid UTF-8 sequence, so it is read as cp1252 instead"
 
+  Scenario: a model that declares a narrow encoding but UTF-8 translates, and the report says so
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" declares the encoding "ISO-8859-1"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the declaration states the encoding ISO-8859-1, and this reader reads UTF-8"
+
   Scenario: an ampersand that starts no entity reference reads as an ampersand
     Given a Plexos model
     And the model contains generator "Turbine" with "node=GasOil, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
