@@ -81,6 +81,19 @@ def write_carriage_return_line_ends(path: Path) -> None:
     path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r"))
 
 
+def write_declared_encoding(path: Path, name: str) -> None:
+    """Write the file again with ``name`` as the encoding its declaration states.
+
+    A model that one tool of a region writes declares the narrow encoding of that region,
+    and the readers here read every byte as UTF-8.
+    """
+    data = path.read_bytes()
+    start = data.index(b"encoding=")
+    quote = data[start + len(b"encoding=") : start + len(b"encoding=") + 1]
+    end = data.index(quote, start + len(b"encoding=") + 1)
+    path.write_bytes(data[:start] + b"encoding=" + quote + name.encode() + data[end:])
+
+
 def write_empty_file(path: Path) -> None:
     """Write the file with no byte in it, as a download that gave nothing leaves it.
 

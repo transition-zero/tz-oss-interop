@@ -8,7 +8,7 @@ from pydantic import BaseModel, DirectoryPath
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.constants import StagedTimeSeriesCol
-from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.csv_input import has_readable_column, read_csv_tolerantly
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
 from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.results_constants import ResultsUnit
@@ -98,9 +98,9 @@ class StageSiennaResults(StagesExtensionsSidecar, StagedSource):
             found = self._find_first_existing(results_dir, series.candidate_csvs)
             if found is None:
                 continue
-            frames[series.key] = self._stage_series_from_wide_csv(
-                found, staging_dir, series.key, faults
-            )
+            staged = self._stage_series_from_wide_csv(found, staging_dir, series.key, faults)
+            if staged is not None:
+                frames[series.key] = staged
         return frames
 
     def _find_first_existing(
@@ -115,8 +115,11 @@ class StageSiennaResults(StagesExtensionsSidecar, StagedSource):
 
     def _stage_series_from_wide_csv(
         self, found: _ResultCsv, staging_dir: Path, key: ResultSeriesKey, faults: ParseFaultLog
-    ) -> pl.LazyFrame:
+    ) -> pl.LazyFrame | None:
+        """The series the file states, or None where the file states no row at all."""
         wide = read_csv_tolerantly(found.content, faults.build_faults(found.name))
+        if not has_readable_column(wide):
+            return None
         long = wide.unpivot(
             index=SNAPSHOT_COLUMN,
             variable_name=StagedTimeSeriesCol.COMPONENT,

@@ -24,6 +24,7 @@ import ast
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 DEFAULT_PLUGIN_ROOT = Path("plugins")
 
@@ -98,6 +99,13 @@ def check_plugin_parsing(plugin_roots: Iterable[Path]) -> list[str]:
 _Checked = ast.Call | ast.Import | ast.ImportFrom
 
 
+class _Assignment(NamedTuple):
+    """One assignment of a module: what it binds, and the names it binds it to."""
+
+    value: ast.expr
+    targets: list[str]
+
+
 def _list_file_reasons(path: Path) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     origins = _build_import_origins(tree)
@@ -143,24 +151,42 @@ def _add_assigned_names(tree: ast.Module, origins: dict[str, set[str]]) -> None:
     module states. A module states no chain longer than that, and the bound ends a module
     that assigns a name to itself, such as ``path = path.parent``.
     """
-    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)]
+    assignments = _list_assignments(tree)
     for _ in assignments:
         if not _add_one_round_of_names(assignments, origins):
             return
 
 
+def _list_assignments(tree: ast.Module) -> list[_Assignment]:
+    """Each assignment of the module, with the type that one of them may state.
+
+    A name that states a type, such as ``reader: Callable = pl.read_csv``, binds the name
+    as a plain assignment does, and the check reads both the same way.
+    """
+    return [
+        _Assignment(node.value, [target for target in _list_targets(node)])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None
+    ]
+
+
+def _list_targets(node: ast.Assign | ast.AnnAssign) -> list[str]:
+    """Each plain name that one assignment binds."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    return [target.id for target in targets if isinstance(target, ast.Name)]
+
+
 def _add_one_round_of_names(
-    assignments: Sequence[ast.Assign], origins: dict[str, set[str]]
+    assignments: Sequence[_Assignment], origins: dict[str, set[str]]
 ) -> bool:
     """Add the origins of each assigned name, and say whether that added anything."""
     added = False
-    for node in assignments:
-        found = _list_assigned_origins(node.value, origins)
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                known = origins.setdefault(target.id, set())
-                added = added or not found <= known
-                known.update(found)
+    for assignment in assignments:
+        found = _list_assigned_origins(assignment.value, origins)
+        for target in assignment.targets:
+            known = origins.setdefault(target, set())
+            added = added or not found <= known
+            known.update(found)
     return added
 
 

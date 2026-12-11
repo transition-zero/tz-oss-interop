@@ -47,6 +47,13 @@ _BARE_AMPERSAND = re.compile(rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_][A-Za-z0-
 _UNDECLARED_ENTITY = re.compile(rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|lt|gt|amp|apos|quot);)")
 _ESCAPED_AMPERSAND = b"&amp;"
 
+# The encoding that the declaration of a document states, which must start the document.
+_DECLARED_ENCODING = re.compile(rb"""<\?xml[^>]*?encoding\s*=\s*["']([^"']+)["']""")
+_DECLARATION_BYTES = 1024
+
+# The encodings that the readers here read, and the wide ones that the repair converts.
+_READ_ENCODINGS = ("utf-8", "utf8", "us-ascii", "ascii", "utf-16", "utf-32")
+
 # A document that states one declares entities of its own, so each of its & stays as it is.
 _DOCTYPE = b"<!DOCTYPE"
 
@@ -109,8 +116,42 @@ class XmlRecord(NamedTuple):
 def repair_xml_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedText:
     """The same document, with every byte-level fault of XML corrected and recorded."""
     text = repair_text_bytes(data, faults, unit)
+    _record_declared_encoding(text.data, text.origin, faults, unit)
     repaired, shifts = _repair_bare_ampersands(text.data, text.origin, faults, unit)
     return RepairedText(repaired, TextOrigin.build_over(text.origin, shifts))
+
+
+def _record_declared_encoding(
+    data: bytes, origin: TextOrigin, faults: ParseFaults, unit: str
+) -> None:
+    """One fault where the declaration of the document names a narrow encoding but UTF-8.
+
+    The readers here read every byte as UTF-8, and a byte that no UTF-8 sequence states as
+    the character cp1252 states for it. A document that declares another narrow encoding
+    still reads, and a name of two bytes that the two encodings state differently reads as
+    the characters that UTF-8 states, so the report names the declaration.
+
+    A wide encoding takes no fault here, because the repair of the bytes converts such a
+    document and records that conversion itself.
+    """
+    match = _DECLARED_ENCODING.search(data[:_DECLARATION_BYTES])
+    if match is None:
+        return
+    name = match.group(1).decode("utf-8", errors="replace")
+    if name.lower().replace("_", "-").startswith(_READ_ENCODINGS):
+        return
+    faults.record(_build_encoding_fault(origin, match.start(1), name, unit))
+
+
+def _build_encoding_fault(origin: TextOrigin, at: int, name: str, unit: str) -> ParseFault:
+    return ParseFault(
+        place=origin.build_place(at).stated,
+        character=name,
+        reason=f"the declaration states the encoding {name}, and this reader reads UTF-8",
+        outcome="a byte that the two encodings state differently reads as UTF-8 states it",
+        kind=FaultKind.REPAIRED,
+        unit=unit,
+    )
 
 
 def read_xml_records(repaired: RepairedText, faults: ParseFaults) -> Iterator[XmlRecord]:
@@ -275,13 +316,15 @@ class _RecordWalk:
     def _find_closed_end(self, tag: _Tag) -> _RecordEnd | None:
         """Where the record's own end tag ends it, or None where this tag closes nothing.
 
-        An end tag that names another element than the start tag it meets is the structural
-        fault itself, and it closes no element, so the walk steps over it. A walk that
-        counted it would end the record at the end tag of one of its fields.
+        An end tag closes the element of its own name, and every element that the document
+        opened inside it states no end tag of its own. An end tag that names no open
+        element closes nothing, such as the "</nam>" of a misspelt end tag, so the walk
+        steps over it and the record still ends at its own end tag.
         """
-        if not self._open_names or self._open_names[-1] != tag.name:
+        if tag.name not in self._open_names:
             return None
-        self._open_names.pop()
+        while self._open_names.pop() != tag.name:
+            pass
         if not self._open_names:
             return _RecordEnd(at=tag.end, is_closed=True)
         return None
@@ -317,18 +360,45 @@ def _find_doctype(data: bytes) -> bytes:
 
 
 def _find_doctype_end(data: bytes, at: int) -> int:
-    """Just after the declaration that starts at ``at``, with the subset it may hold."""
-    close = data.find(b">", at)
-    if close == -1:
-        return len(data)
-    subset = data.find(_SUBSET_START, at, close)
+    """Just after the declaration that starts at ``at``, with the subset it may hold.
+
+    An entity of the subset can state a ] or a > inside its quotes, so the walk steps over
+    each quoted value. A declaration cut short at the first of them would state an entity
+    that no quote closes.
+    """
+    close = _find_declaration_end(data, at)
+    subset = data.find(_SUBSET_START, at, close if close != -1 else len(data))
     if subset == -1:
-        return close + 1
-    end = data.find(_SUBSET_END, subset)
+        return len(data) if close == -1 else close + 1
+    end = _find_subset_end(data, subset)
     if end == -1:
-        return close + 1
-    found = data.find(b">", end)
+        return len(data) if close == -1 else close + 1
+    found = _find_declaration_end(data, end)
     return len(data) if found == -1 else found + 1
+
+
+def _find_declaration_end(data: bytes, at: int) -> int:
+    """The first > at or after ``at`` that no quoted value holds, or -1 where none is."""
+    return _find_outside_quotes(data, at, b">")
+
+
+def _find_subset_end(data: bytes, at: int) -> int:
+    """The first ] at or after ``at`` that no quoted value holds, or -1 where none is."""
+    return _find_outside_quotes(data, at, _SUBSET_END)
+
+
+def _find_outside_quotes(data: bytes, at: int, wanted: bytes) -> int:
+    """The first ``wanted`` at or after ``at`` that sits outside every quoted value."""
+    cursor = at
+    while cursor < len(data):
+        byte = data[cursor : cursor + 1]
+        if byte in _QUOTE_BYTES:
+            cursor = _find_quote_end(data, cursor)
+            continue
+        if byte == wanted:
+            return cursor
+        cursor += 1
+    return -1
 
 
 def find_root_name(data: bytes) -> str | None:
@@ -473,7 +543,8 @@ class _RecordReader:
         self._origin = repaired.origin
         self._faults = faults
         self._root_name = find_root_name(self._data)
-        self._root = self._build_root()
+        self._root_tag = self._build_root_tag()
+        self._root = _find_doctype(self._data) + self._root_tag
         self._root_end = self._find_root_end()
         self._records: list[XmlRecord] = []
         self._depth = 0
@@ -716,23 +787,20 @@ class _RecordReader:
 
     # --- the parser and its handlers -----------------------------------------
 
-    def _build_root(self) -> bytes:
-        """The document type declaration, and a root start tag of no attribute.
+    def _build_root_tag(self) -> bytes:
+        """A root start tag of the document's own root name, and no attribute of it.
 
         A malformed attribute in the document's own root tag would otherwise stop every
         parser the reader builds. A root name that the rules of the format forbid gives the
         name ``root`` instead, because feeding that name back would raise out of the reader.
         Nothing reads the name, since a record sits one level inside the root.
-
-        The declaration goes first, because a record that names an entity the document
-        declares would otherwise cost every record after a fault, and not one record.
         """
         if self._root_name is None:
             return b""
         name = self._root_name.encode()
         if not _ELEMENT_NAME.fullmatch(name):
             name = _FALLBACK_ROOT_NAME
-        return _find_doctype(self._data) + b"<" + name + b">"
+        return b"<" + name + b">"
 
     def _find_root_end(self) -> int:
         """Where the root's own start tag ends, which no reader may start again before."""
@@ -742,7 +810,23 @@ class _RecordReader:
         return 0
 
     def _build_parser(self, cursor: int, *, is_first: bool) -> expat.XMLParserType:
-        """A parser for the bytes from ``cursor``, under a root tag where that is not byte 0."""
+        """A parser for the bytes from ``cursor``, under a root tag where that is not byte 0.
+
+        The prologue holds the document's own declaration, which the bytes of the document
+        state, so a declaration that is itself not well formed would raise out of the
+        reader. Such a document gives the root tag alone, and the records of it still read.
+        """
+        if is_first:
+            return self._build_fed_parser(cursor, b"", is_first=True)
+        try:
+            return self._build_fed_parser(cursor, self._root, is_first=False)
+        except expat.ExpatError:
+            return self._build_fed_parser(cursor, self._root_tag, is_first=False)
+
+    def _build_fed_parser(
+        self, cursor: int, prologue: bytes, *, is_first: bool
+    ) -> expat.XMLParserType:
+        """A parser with the handlers of this reader, fed the prologue it starts under."""
         # The bytes are already UTF-8 whatever the declaration states, and an encoding no
         # codec knows would otherwise raise.
         parser = expat.ParserCreate(encoding="utf-8")
@@ -750,19 +834,23 @@ class _RecordReader:
         parser.EndElementHandler = self._end
         parser.CharacterDataHandler = self._text
         self._parser = parser
-        self._set_record_state(cursor, is_first=is_first)
-        if not is_first:
-            parser.Parse(self._root, False)
+        self._set_record_state(cursor, len(prologue), is_first=is_first)
+        if prologue:
+            parser.Parse(prologue, False)
         return parser
 
-    def _set_record_state(self, cursor: int, *, is_first: bool) -> None:
-        """Forget the record the last parser held open, and say where this one is fed from."""
+    def _set_record_state(self, cursor: int, prologue: int, *, is_first: bool) -> None:
+        """Forget the record the last parser held open, and say where this one is fed from.
+
+        ``prologue`` is how many bytes the parser takes before the bytes of the document,
+        so an offset the parser states gives a place in the document itself.
+        """
         self._depth = 0
         self._open_record = None
         self._record_at = None
         self._fields = {}
         self._text_parts = []
-        self._fed_at = cursor if is_first else cursor - len(self._root)
+        self._fed_at = cursor if is_first else cursor - prologue
 
     def _start(self, name: str, attributes: dict[str, str]) -> None:
         self._depth += 1

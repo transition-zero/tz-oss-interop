@@ -49,6 +49,12 @@ Feature: a project lints its own plugins
     Then the lint exit code is 1
     And the lint output contains "a source must not call json.loads"
 
+  Scenario: a source that keeps a parser in a name that states a type is rejected
+    Given a project-local source "stage_rows" that keeps a parser in a name that states a type
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not call json.loads"
+
   Scenario: a source that imports everything from a parser module is rejected
     Such an import binds names that no import statement lists, so the check cannot name
     what the call after it stands for.
