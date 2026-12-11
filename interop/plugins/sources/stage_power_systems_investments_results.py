@@ -159,6 +159,8 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
                 f"{StagePowerSystemsInvestmentsResultsParams.__name__}, "
                 f"got {type(params).__name__}"
             )
+        # One run of a source is one report, so each run starts its own log.
+        self._faults = ParseFaultLog(self.name)
         series = self._read_series_document(params.series_json_path, self._faults)
         investment = self._read_results(
             params.results_dir, INVESTMENT_RESULT_CSVS, _reshape_investment_rows

@@ -16,6 +16,7 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     Then the PyPSA network "outputs/network.nc" has 1 bus
     And the PyPSA network "outputs/network.nc" bus "node _a" attribute "v_nom" is 380.0
     And the file "validation-report.md" contains "| WARNING | document | inputs/system.json | line "
+    And the file "validation-report.md" names the place of the byte 0x1B in "inputs/system.json"
     And the file "validation-report.md" contains "the control character U+001B is one the rules of the format forbid, so a space stands in its place"
 
   Scenario: a byte of cp1252 in a name is read as the character its author typed
@@ -35,7 +36,9 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     And the file "inputs/system.json" holds a raw tab inside "node"
     When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 bus
-    And the file "validation-report.md" contains "a control character sits inside a string, which the rules of JSON forbid"
+    And the PyPSA network "outputs/network.nc" has no bus "node_a"
+    And the file "validation-report.md" contains "a control character sits inside a string, which the rules of JSON forbid, so it is read as the character itself"
+    And the file "validation-report.md" names the place of the byte 0x09 in "inputs/system.json"
 
   Scenario: a document that stops part way names the place that it stops at
     Given a Sienna system
@@ -43,5 +46,6 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     And the system is saved as "inputs/system.json"
     And the file "inputs/system.json" stops inside "node_a"
     When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
-    Then the printed output contains "inputs/system.json states no JSON at line"
-    And the printed output contains "The character there is"
+    Then the printed output contains "inputs/system.json states no JSON at line 8, column 16"
+    And the printed output contains "Unterminated string starting at"
+    And the printed output contains "The character there is U+0022"

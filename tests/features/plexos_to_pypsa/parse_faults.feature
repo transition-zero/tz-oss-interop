@@ -41,7 +41,7 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "inputs/model.xml" holds a control character inside "SecretNode"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the file "validation-report.md" contains "U+001B"
-    And the file "validation-report.md" contains ", column "
+    And the file "validation-report.md" names the place of the byte 0x1B in "inputs/model.xml"
     And the file "validation-report.md" does not contain "SecretNode"
     And the file "validation-report.md" does not contain "Turbine"
 
@@ -105,7 +105,9 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "inputs/model.xml" holds a record that never closes inside "CoalUnit"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
     And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" has no generator "CoalUnit"
     And the file "validation-report.md" contains "states no end tag before the next one starts"
 
   Scenario: a fault before the root element costs no record at all
@@ -144,6 +146,41 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     Then the PyPSA network "outputs/network.nc" generator "Solar1" has a p_max_pu time series 0.5 0.75 1.0
     And the file "validation-report.md" contains "| WARNING | row | profiles/solar.csv | line 3 |"
     And the file "validation-report.md" contains "the row states more fields than the header of the file names"
+
+  Scenario: a field of a data file holding a quote the rules forbid costs that field alone
+    Polars refuses a whole file over one such field, and it refuses it from inside a later
+    step, so the row of the other generator would be lost with it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind2 | 2026 | 1     | 1   | 90    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a bare quote inside "Wind1"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind2" attribute "p_nom" is 90
+    And the file "validation-report.md" contains "a quote opens a field that no quote of the file closes"
+    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 2 |"
+
+  Scenario: a data file that states no row leaves out that one profile
+    A download that gave nothing leaves the file empty, and Polars refuses a file of no row
+    from inside the step that collects it.
+    Given a Plexos model
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with hourly values "100, 150, 200"
+    And the model contains generator "Solar1" with "node=GridNode, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/profiles/solar.csv" holds no row
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the file states no row at all"
 
   Scenario: a byte of cp1252 in a data file reads as the character its author typed
     A trace file comes out of a Windows tool and the XML out of another, so one states

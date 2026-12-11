@@ -56,13 +56,14 @@ _ENCODING_MARKS = (
     (codecs.BOM_UTF16_BE, "utf-16-be"),
 )
 
-# A Windows tool writes UTF-16 with no mark, so a pattern states each byte of the first
-# element, and one NUL at the start of a single-byte file is then no wide encoding.
+# A Windows tool writes UTF-16 with no mark, so a pattern states which of the first four
+# bytes are NUL, where True means NUL and None means either. The first character of a text
+# input is ASCII, so one NUL at the start of a file of single bytes is no wide encoding.
 _WIDE_STARTS = (
-    ((0x3C, 0x00, 0x00, 0x00), "utf-32-le"),
-    ((0x00, 0x00, 0x00, 0x3C), "utf-32-be"),
-    ((0x3C, 0x00, None, 0x00), "utf-16-le"),
-    ((0x00, 0x3C, 0x00, None), "utf-16-be"),
+    ((False, True, True, True), "utf-32-le"),
+    ((True, True, True, False), "utf-32-be"),
+    ((False, True, None, True), "utf-16-le"),
+    ((True, False, True, None), "utf-16-be"),
 )
 
 
@@ -80,14 +81,14 @@ def repair_text_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedTe
     ``unit`` is the format's own word for the record a fault sits in, which the finding
     names, such as ``t_object`` for a PLEXOS XML.
     """
-    text = _build_utf8_bytes(data)
+    text = _build_utf8_bytes(data, faults, unit)
     index = LineIndex(text)
     repair = _EncodingRepair(_repair_control_bytes(text, index, faults, unit), index, faults, unit)
     repaired = repair.build_bytes()
     return RepairedText(repaired, TextOrigin(text, repair.shifts))
 
 
-def _build_utf8_bytes(data: bytes) -> bytes:
+def _build_utf8_bytes(data: bytes, faults: ParseFaults, unit: str) -> bytes:
     """The file as UTF-8, where a mark or a first element says that it states another encoding.
 
     A UTF-16 file is valid XML and valid JSON, so this is no fault and nothing records it.
@@ -99,10 +100,39 @@ def _build_utf8_bytes(data: bytes) -> bytes:
     encoding = _find_wide_encoding(data)
     if encoding is None:
         return data
+    return _build_narrow_bytes(data, encoding, faults, unit)
+
+
+def _build_narrow_bytes(data: bytes, encoding: str, faults: ParseFaults, unit: str) -> bytes:
+    """A wide file as UTF-8, with the mark it opens with dropped and each bad unit named.
+
+    A file of a wide encoding that holds a unit the encoding does not allow, such as one
+    half of a surrogate pair, reads with the replacement character in that one place. The
+    bytes themselves would otherwise reach a parser, which reads every NUL of them as a
+    fault and the markup between them as text.
+    """
     try:
-        return data.decode(encoding).encode("utf-8")
-    except (UnicodeDecodeError, UnicodeEncodeError, LookupError):
-        return data
+        return _build_encoded(data.decode(encoding))
+    except (UnicodeDecodeError, LookupError):
+        pass
+    faults.record(_build_encoding_fault(encoding, unit))
+    return _build_encoded(data.decode(encoding, errors="replace"))
+
+
+def _build_encoded(text: str) -> bytes:
+    """The text as UTF-8, with the mark that states a wide encoding dropped."""
+    return text.removeprefix("\ufeff").encode("utf-8", errors="replace")
+
+
+def _build_encoding_fault(encoding: str, unit: str) -> ParseFault:
+    return ParseFault(
+        place="line 1, column 0",
+        character=encoding,
+        reason=f"the file states {encoding} and holds a unit that {encoding} does not allow",
+        outcome="the replacement character U+FFFD stands in each place the file states wrong",
+        kind=FaultKind.REPAIRED,
+        unit=unit,
+    )
 
 
 def _find_wide_encoding(data: bytes) -> str | None:
@@ -119,24 +149,29 @@ def _find_wide_encoding(data: bytes) -> str | None:
     return None
 
 
-def _is_wide_start(pattern: tuple[int | None, ...], head: tuple[int, ...]) -> bool:
-    return all(wanted is None or wanted == byte for wanted, byte in zip(pattern, head, strict=True))
+def _is_wide_start(pattern: tuple[bool | None, ...], head: tuple[int, ...]) -> bool:
+    return all(
+        wanted is None or wanted == (byte == 0) for wanted, byte in zip(pattern, head, strict=True)
+    )
 
 
 def _repair_control_bytes(data: bytes, index: LineIndex, faults: ParseFaults, unit: str) -> bytes:
     """Every control character the rules forbid, as a space."""
     repaired = data.translate(_TO_SPACES)
     if repaired != data:
-        # Sorted, because the search runs one byte value at a time and the report states
-        # the faults of a file in the order the file states them.
-        for at in sorted(_find_control_bytes(data)):
+        for at in list_byte_offsets(data, _FORBIDDEN_CONTROL_BYTES):
             faults.record(_build_control_fault(data[at], index.build_place(at), unit))
     return repaired
 
 
-def _find_control_bytes(data: bytes) -> Iterator[int]:
-    """Every offset holding a control character the rules forbid, one value at a time."""
-    for byte in _FORBIDDEN_CONTROL_BYTES:
+def list_byte_offsets(data: bytes, wanted: bytes) -> list[int]:
+    """Every offset of the bytes in ``wanted``, in the order the data states them."""
+    return sorted(_find_byte_offsets(data, wanted))
+
+
+def _find_byte_offsets(data: bytes, wanted: bytes) -> Iterator[int]:
+    """Every offset of one of the wanted bytes, searching one value at a time."""
+    for byte in wanted:
         at = data.find(bytes([byte]))
         while at != -1:
             yield at
@@ -196,14 +231,14 @@ class _EncodingRepair:
             _, consumed = codecs.utf_8_decode(block, "strict", end >= len(self._data))
         except UnicodeDecodeError as fault:
             at = cursor + fault.start
-            self._keep(self._data[cursor:at])
-            self._keep(self._convert_byte(at))
+            self._add_piece(self._data[cursor:at])
+            self._add_piece(self._convert_byte(at))
             self.shifts.append(Shift(end=self._written, origin=at + 1))
             return at + 1
-        self._keep(self._data[cursor : cursor + consumed])
+        self._add_piece(self._data[cursor : cursor + consumed])
         return cursor + consumed
 
-    def _keep(self, piece: bytes) -> None:
+    def _add_piece(self, piece: bytes) -> None:
         self._pieces.append(piece)
         self._written += len(piece)
 

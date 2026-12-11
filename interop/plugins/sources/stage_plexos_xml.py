@@ -41,7 +41,11 @@ import polars as pl
 from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
-from interop.plugins.shared.csv_input import scan_csv_tolerantly, write_repaired_csv
+from interop.plugins.shared.csv_input import (
+    has_readable_row,
+    scan_csv_tolerantly,
+    write_repaired_csv,
+)
 from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaultLog
 from interop.plugins.shared.plexos_constants import (
     DATED_PROPERTY_COLUMNS,
@@ -60,7 +64,7 @@ from interop.plugins.shared.plexos_units import (
     stated_units,
 )
 from interop.plugins.shared.warning_text import name_a_few
-from interop.plugins.shared.xml_records import read_xml_records, repair_xml_bytes
+from interop.plugins.shared.xml_records import XmlRecord, read_xml_records, repair_xml_bytes
 from interop.plugins.sources.plexos_csv_layouts import (
     LayoutContext,
     SampleScope,
@@ -290,7 +294,7 @@ class StagePlexosXml(StagedSource):
         tables: RowsByTable = {}
         for record in read_xml_records(repair_xml_bytes(data, faults, _XML_RECORD), faults):
             if not record.fields:
-                faults.record(_build_empty_record_fault(record.name))
+                faults.record(_build_empty_record_fault(record))
                 continue
             tables.setdefault(record.name, []).append(dict(record.fields))
         faults.warn()
@@ -446,7 +450,7 @@ class _Spool:
             except OSError:
                 self._scans[relative] = None
             else:
-                self._scans[relative] = _scan_csv(target)
+                self._scans[relative] = _find_scan(target)
         return self._scans[relative]
 
     def _stage_csv(self, relative: str, target: Path) -> None:
@@ -457,7 +461,14 @@ class _Spool:
         faults.warn()
 
 
-def _scan_csv(path: Path) -> pl.LazyFrame:
+def _find_scan(path: Path) -> pl.LazyFrame | None:
+    """The scanned data file, or None where it states no row that a scan can read.
+
+    Polars refuses a file of no row, and it refuses it from inside the step that collects
+    the scan rather than here.
+    """
+    if not has_readable_row(path):
+        return None
     return normalise_header(scan_csv_tolerantly(path))
 
 
@@ -477,14 +488,14 @@ def _build_column_type(table: str, column: str) -> pl.DataType:
     return pl.Float64() if is_numeric else pl.String()
 
 
-def _build_empty_record_fault(name: str) -> ParseFault:
+def _build_empty_record_fault(record: XmlRecord) -> ParseFault:
     return ParseFault(
-        place="the record itself",
-        character=f"<{name}/>",
+        place=record.place or "the record itself",
+        character=f"<{record.name}/>",
         reason="the record states no field",
         outcome="the record is left out, because no later step can resolve it",
         kind=FaultKind.SKIPPED,
-        unit=name,
+        unit=record.name,
     )
 
 

@@ -76,8 +76,11 @@ CSV it holds in memory. Each one repairs what it can repair, such as a control c
 or a byte of cp1252, leaves out the smallest unit it cannot read, and records every fault
 as a WARNING finding in `validation-report.md` that names the file, the place and the
 character. A CSV too large to hold in memory goes to local scratch through
-`write_repaired_csv`, which repairs it in blocks and names each ragged row, and
-`scan_csv_tolerantly` then scans what it wrote. `interop-lint-plugin-parsing` fails a
+`write_repaired_csv`, which repairs it in blocks, names each ragged row, and writes the
+file again with every field quoted where one field holds a quote the rules of the format
+do not allow. `scan_csv_tolerantly` then scans what it wrote, and `has_readable_row` says
+whether that file states a row at all, because Polars refuses a file of no row from inside
+the step that collects the scan. `interop-lint-plugin-parsing` fails a
 source that calls a parser itself; see [Plugin-contract lints](#plugin-contract-lints).
 
 A Source's `__init__` may take a `fs: FilesystemPort` to read through the

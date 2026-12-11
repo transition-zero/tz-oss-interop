@@ -33,6 +33,7 @@ SOURCE_CATEGORY = "sources"
 _JSON_READER = "read_json_object from interop.plugins.shared.json_input"
 _XML_READER = "read_xml_records from interop.plugins.shared.xml_records"
 _CSV_READER = "scan_csv_tolerantly or read_csv_tolerantly from interop.plugins.shared.csv_input"
+_BINARY_READER = "read_binary_container from interop.plugins.shared.binary_input"
 
 # The call as the library states it, and the reader that holds the rule instead. The check
 # resolves what a module imports, so an alias such as ``pl`` or a plain ``loads`` is the
@@ -41,13 +42,17 @@ FORBIDDEN_CALLS: dict[str, str] = {
     "json.load": _JSON_READER,
     "json.loads": _JSON_READER,
     "polars.read_csv": _CSV_READER,
+    "polars.read_csv_batched": _CSV_READER,
     "polars.scan_csv": _CSV_READER,
-    "polars.read_excel": _CSV_READER,
+    "polars.read_excel": _BINARY_READER,
     "polars.read_json": _JSON_READER,
     "polars.read_ndjson": _JSON_READER,
+    "polars.scan_ndjson": _JSON_READER,
     "pandas.read_csv": _CSV_READER,
-    "pandas.read_excel": _CSV_READER,
+    "pandas.read_table": _CSV_READER,
+    "pandas.read_excel": _BINARY_READER,
     "pandas.read_json": _JSON_READER,
+    "pandas.read_xml": _XML_READER,
 }
 
 # A method of an object, whose receiver the check cannot name.
@@ -98,33 +103,72 @@ def _list_file_reasons(path: Path) -> list[str]:
     ]
 
 
-def _build_import_origins(tree: ast.Module) -> dict[str, str]:
-    """What each name a module imports stands for, so an alias names the same call.
+def _build_import_origins(tree: ast.Module) -> dict[str, set[str]]:
+    """What each name of a module stands for, so an alias names the same call.
 
     ``import polars as pl`` makes ``pl`` stand for ``polars`` and ``from json import loads``
-    makes ``loads`` stand for ``json.loads``.
+    makes ``loads`` stand for ``json.loads``. A name takes every origin that the module
+    gives it anywhere, because one function can import a name that another one already
+    holds, and a check that kept the last of them would read past the first.
     """
-    origins: dict[str, str] = {}
+    origins: dict[str, set[str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                origins[alias.asname or alias.name] = alias.name
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            for alias in node.names:
-                origins[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        for name, origin in _list_bindings(node):
+            origins.setdefault(name, set()).add(origin)
+    _add_assigned_names(tree, origins)
     return origins
 
 
-def _list_reasons(node: _Checked, origins: dict[str, str]) -> list[str]:
+def _list_bindings(node: ast.AST) -> list[tuple[str, str]]:
+    """Each name one import binds, and the module path that the name stands for."""
+    if isinstance(node, ast.Import):
+        return [(alias.asname or alias.name, alias.name) for alias in node.names]
+    if isinstance(node, ast.ImportFrom) and node.module:
+        return [(alias.asname or alias.name, f"{node.module}.{alias.name}") for alias in node.names]
+    return []
+
+
+def _add_assigned_names(tree: ast.Module, origins: dict[str, set[str]]) -> None:
+    """Follow a plain assignment of one name to another, such as ``parse = loads``.
+
+    The pass runs until it adds nothing, so a chain of two assignments resolves too.
+    """
+    while _add_one_round_of_names(tree, origins):
+        pass
+
+
+def _add_one_round_of_names(tree: ast.Module, origins: dict[str, set[str]]) -> bool:
+    """Add the origins of each assigned name, and say whether that added anything."""
+    added = False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Name):
+            continue
+        found = origins.get(node.value.id, set())
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                known = origins.setdefault(target.id, set())
+                added = added or not found <= known
+                known.update(found)
+    return added
+
+
+def _list_reasons(node: _Checked, origins: dict[str, set[str]]) -> list[str]:
     if isinstance(node, ast.Call):
         return _list_call_reasons(node, origins)
     return _list_import_reasons(node)
 
 
-def _list_call_reasons(node: ast.Call, origins: dict[str, str]) -> list[str]:
-    called = _build_origin(ast.unparse(node.func), origins)
-    if called in FORBIDDEN_CALLS:
-        return [f"a source must not call {called}; read the file with {FORBIDDEN_CALLS[called]}"]
+def _list_call_reasons(node: ast.Call, origins: dict[str, set[str]]) -> list[str]:
+    for called in _list_origins(ast.unparse(node.func), origins):
+        if called in FORBIDDEN_CALLS:
+            return [
+                f"a source must not call {called}; read the file with {FORBIDDEN_CALLS[called]}"
+            ]
+        module = _find_forbidden_module(called)
+        if module is not None:
+            return [
+                f"a source must not call {called}; read the file with {FORBIDDEN_MODULES[module]}"
+            ]
     if isinstance(node.func, ast.Attribute) and node.func.attr in FORBIDDEN_METHODS:
         reader = FORBIDDEN_METHODS[node.func.attr]
         return [
@@ -134,11 +178,26 @@ def _list_call_reasons(node: ast.Call, origins: dict[str, str]) -> list[str]:
     return []
 
 
-def _build_origin(called: str, origins: dict[str, str]) -> str:
-    """The call as the library states it, with the name the module imported resolved."""
+def _list_origins(called: str, origins: dict[str, set[str]]) -> list[str]:
+    """The call as the library states it, once for each origin that its first name holds."""
     head, _, rest = called.partition(".")
-    origin = origins.get(head, head)
-    return f"{origin}.{rest}" if rest else origin
+    found = sorted(origins.get(head, {head}))
+    return [f"{origin}.{rest}" if rest else origin for origin in found]
+
+
+def _find_forbidden_module(called: str) -> str | None:
+    """The module of a call that reaches into a parser module, such as ``xml.etree``.
+
+    An ``import xml`` names no module the check forbids, and the call that follows it names
+    the parser one name at a time.
+    """
+    parts = called.split(".")
+    found = [
+        module
+        for count in range(1, len(parts))
+        if (module := ".".join(parts[:count])) in FORBIDDEN_MODULES
+    ]
+    return max(found, key=len) if found else None
 
 
 def _list_import_reasons(node: ast.Import | ast.ImportFrom) -> list[str]:

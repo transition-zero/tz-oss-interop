@@ -11,6 +11,25 @@ from pathlib import Path
 from typing import Any
 
 
+def build_place_of_byte(path: str | Path, byte: int) -> str:
+    """Where the file states that byte, written as a reader of the file names the place.
+
+    The column counts characters and not bytes, because an editor counts characters. A
+    scenario states the place this way rather than a number of its own, so a reader that
+    made the place up cannot pass.
+    """
+    data = Path(path).read_bytes()
+    at = data.index(bytes([byte]))
+    return _build_place(data, at)
+
+
+def _build_place(data: bytes, at: int) -> str:
+    start = data.rfind(b"\n", 0, at) + 1
+    line = data.count(b"\n", 0, at) + 1
+    column = len(data[start:at].decode("utf-8", errors="replace"))
+    return f"line {line}, column {column}"
+
+
 def read_json(path: str | Path) -> Any:
     """Parse a JSON file, failing with the path in the message if it is not there."""
     return json.loads(Path(path).read_text(encoding="utf-8"))
