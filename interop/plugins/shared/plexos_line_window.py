@@ -57,11 +57,15 @@ class LineService(NamedTuple):
         )
 
     def build_in_service(self, properties: Mapping[str, float]) -> DifferenceSpan:
-        """The circuits in service across the window, and the two counts at its best snapshot."""
+        """The circuits in service across the window, and the two counts at its best snapshot.
+
+        A count of circuits out below zero would put more circuits in service than the line
+        runs, so it reads as no outage.
+        """
         if self.in_service is not None:
             return self.in_service
         circuits = build_circuits(properties)
-        outage = properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE
+        outage = max(properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE, NO_OUTAGE)
         in_service = circuits - outage
         return DifferenceSpan(ValueSpan(in_service, in_service, in_service), circuits, outage)
 
@@ -73,8 +77,15 @@ class LineService(NamedTuple):
         return ValueSpan(circuits, circuits, circuits)
 
     def build_outage_span(self, properties: Mapping[str, float]) -> ValueSpan:
-        """How many circuits of the line are out across the window, which Units Out states."""
-        return build_span(self.units_out, properties.get(PlexosProperty.UNITS_OUT))
+        """How many circuits of the line are out across the window, which Units Out states.
+
+        A span the model dates keeps every count it states, including one below zero, so a
+        report can name it. A static count below zero reads as no outage.
+        """
+        if self.units_out is not None:
+            return self.units_out
+        stated = properties.get(PlexosProperty.UNITS_OUT)
+        return build_span(None, max(stated, NO_OUTAGE) if stated is not None else None)
 
     def is_derated(self, properties: Mapping[str, float]) -> bool:
         """Whether circuits of the line are out of service and one circuit stays in."""

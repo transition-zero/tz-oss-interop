@@ -249,6 +249,24 @@ _STATIC_OUTAGE = SkipGroup(
     reason="run with some circuits out of service for the whole run",
     outcome="so each one carries the flow of all its circuits",
 )
+_UNREAD_DATED_LIMIT_NOTE = (
+    "the branch of this line reads its other flow limit, so the values that the model dates "
+    "against this one reach no column"
+)
+_UNREAD_DATED_LIMIT = SkipGroup(
+    counted="Line(s)",
+    reason="date the flow limit that their branch does not read",
+    outcome="so each one keeps the limit that it is read by",
+)
+_OUTAGE_BELOW_ZERO_NOTE = (
+    "the model takes fewer than no circuits out of this line, which would give the line "
+    "more flow than its rating, so the outage reaches no column"
+)
+_OUTAGE_BELOW_ZERO = SkipGroup(
+    counted="Line(s)",
+    reason="state a count of circuits out below zero",
+    outcome="so each one carries the flow of all its circuits",
+)
 _OVER_SUBSCRIBED_OUTAGE_NOTE = (
     "the model takes more circuits out of this line than it runs, which derates the line "
     "below zero, so the outage reaches no column"
@@ -301,6 +319,10 @@ _SIEMENS_FROM_PER_UNIT = "{property} x the stated impedance base / the from-bus 
 _SIEMENS_AS_STATED = "{property}, which the model states in siemens"
 _ENDPOINTS_DERIVATION = "Node From / Node To memberships -> bus0 / bus1"
 _S_NOM_DERIVATION = "Max Rating, else Max Flow"
+_REVERSE_SHARE_DERIVATION = (
+    "the reverse bound of the link times the share of its forward limit that each snapshot "
+    "leaves, because PyPSA reads both bounds as a multiple of one rating"
+)
 _SHARE_DERIVATION = (
     "each snapshot of this property over the peak of the window, which is the share of the "
     "rating that the snapshot holds"
@@ -659,7 +681,8 @@ def _build_in_service_spans(state: State, lines: list[StagedLine]) -> dict[str, 
 def _build_static_service(line: StagedLine) -> StaticPair:
     """The two counts a line states without a date, which fill the gaps of a dated pair."""
     return StaticPair(
-        build_circuits(line.properties), line.properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE
+        build_circuits(line.properties),
+        max(line.properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE, NO_OUTAGE),
     )
 
 
@@ -745,7 +768,9 @@ def _write_links(
         LINKS_DESTINATION_SCHEMA,
     )
     _append_series(state, lines, inputs, _LINK_SERIES_TARGET)
-    _append_reverse_series(state, lines, inputs, _build_reverse_by_line(mappings))
+    reverse_by_line = _build_reverse_by_line(mappings)
+    _report_reverse_series(reporter, lines, inputs, reverse_by_line)
+    _append_reverse_series(state, lines, inputs, reverse_by_line)
 
 
 def _build_reverse_by_line(mappings: list[_LinkMapping]) -> dict[str, float]:
@@ -942,10 +967,27 @@ def report_dated_impedance(
 
     ``unit`` is the unit the model states its impedance in.
     """
+    dated = record_dated_impedance(reporter, lines, unit)
+    warn_about_dated_impedance(dated)
+
+
+def record_dated_impedance(
+    reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str
+) -> list[StagedLine]:
+    """Record each dated impedance of these lines, and give back the lines that stated one.
+
+    A leg that groups its lines by the destination type they reached records each group
+    against its own reporter, and warns about every group at once.
+    """
     dated = [line for line in lines if line.dated_impedance and line.is_electrical]
     for line in dated:
         _record_dated_impedance(reporter, line, unit)
-    warn_about_groups((DATED_IMPEDANCE_SKIP, line.name) for line in dated)
+    return dated
+
+
+def warn_about_dated_impedance(lines: list[StagedLine]) -> None:
+    """Write the one warning that counts every line whose impedance the model dates."""
+    warn_about_groups((DATED_IMPEDANCE_SKIP, line.name) for line in lines)
 
 
 def _record_dated_impedance(reporter: DroppedValueRecorder, line: StagedLine, unit: str) -> None:
@@ -1388,6 +1430,27 @@ def _report_series(
         reporter.record(line.name, mapped, decision)
 
 
+def _report_reverse_series(
+    reporter: ComponentReporter,
+    lines: list[StagedLine],
+    inputs: _BranchInputs,
+    reverse_by_line: dict[str, float],
+) -> None:
+    """Record the reverse bound of each link that a dated forward limit moves with it."""
+    mapped = MappedColumns((PyPSALinkCol.P_MIN_PU,))
+    peak_by_line = _build_link_peaks(lines, inputs)
+    rated_names = _build_rated_reverse_names(lines, inputs)
+    circuits_by_line = _build_circuits_by_line(lines, inputs)
+    for name in sorted(reverse_by_line):
+        rated = name in rated_names and name in peak_by_line
+        if not rated and name not in circuits_by_line:
+            continue
+        plexos_property = peak_by_line[name].plexos_property if rated else PlexosProperty.UNITS_OUT
+        source = _build_line_source(name, plexos_property, reverse_by_line[name])
+        decision = Decision.derived(plexos_property, [source], _REVERSE_SHARE_DERIVATION)
+        reporter.record(name, mapped, decision)
+
+
 def _list_rating_rows(
     state: State, lines: list[StagedLine], inputs: _BranchInputs, target: _SeriesTarget
 ) -> list[dict[str, Any]]:
@@ -1450,16 +1513,41 @@ def _append_reverse_series(
     peak_by_line = _build_link_peaks(lines, inputs)
     circuits_by_line = _build_circuits_by_line(lines, inputs)
     rated_names = _build_rated_reverse_names(lines, inputs)
+    readings = _build_staged_readings(state)
     for name, reverse in sorted(reverse_by_line.items()):
         peak = peak_by_line.get(name) if name in rated_names else None
-        rated = _list_reverse_rating_rows(state, name, reverse, peak)
+        rated = _list_reverse_rating_rows(readings, name, reverse, peak)
         rows.extend(rated)
         rows.extend(
             _list_reverse_outage_rows(
-                state, name, circuits_by_line.get(name), reverse if not rated else None
+                readings, name, circuits_by_line.get(name), reverse if not rated else None
             )
         )
     append_metadata(state, rows)
+
+
+class _StagedReading(NamedTuple):
+    """Which lines one staged property names, and the timing every row of it takes.
+
+    One read of the staged table answers for every line, so the walk over the links reads
+    no table of its own.
+    """
+
+    components: frozenset[str]
+    timing: tuple[int, str, int]
+
+
+def _build_staged_readings(state: State) -> dict[str, _StagedReading]:
+    """One reading of each staged property that a reverse bound rides on."""
+    readings = {}
+    for plexos_property in (*_RATED_PROPERTIES, PlexosProperty.UNITS_OUT):
+        staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
+        if staged is None:
+            continue
+        readings[plexos_property] = _StagedReading(
+            frozenset(series_components(staged)), series_timing(staged)
+        )
+    return readings
 
 
 def _build_rated_reverse_names(lines: list[StagedLine], inputs: _BranchInputs) -> frozenset[str]:
@@ -1488,13 +1576,13 @@ def _build_link_peaks(lines: list[StagedLine], inputs: _BranchInputs) -> dict[st
 
 
 def _list_reverse_rating_rows(
-    state: State, name: str, reverse: float, rated: _LinkPeak | None
+    readings: dict[str, _StagedReading], name: str, reverse: float, rated: _LinkPeak | None
 ) -> list[dict[str, Any]]:
     """The share of its peak that one link's dated bound leaves, against its reverse flow."""
     if rated is None:
         return []
-    staged = state.source_time_series.get((PlexosClass.LINE, rated.plexos_property))
-    if staged is None or name not in set(series_components(staged)):
+    reading = readings.get(rated.plexos_property)
+    if reading is None or name not in reading.components:
         return []
     return [
         metadata_row(
@@ -1504,13 +1592,16 @@ def _list_reverse_rating_rows(
             source_owner_type=PlexosClass.LINE,
             source_series_name=rated.plexos_property,
             scaling_factor=reverse / rated.peak,
-            timing=series_timing(staged),
+            timing=reading.timing,
         )
     ]
 
 
 def _list_reverse_outage_rows(
-    state: State, name: str, circuits: float | None, reverse: float | None
+    readings: dict[str, _StagedReading],
+    name: str,
+    circuits: float | None,
+    reverse: float | None,
 ) -> list[dict[str, Any]]:
     """The share of its circuits that one link keeps, against its reverse flow.
 
@@ -1519,8 +1610,8 @@ def _list_reverse_outage_rows(
     """
     if not circuits:
         return []
-    staged = state.source_time_series.get((PlexosClass.LINE, PlexosProperty.UNITS_OUT))
-    if staged is None or name not in set(series_components(staged)):
+    reading = readings.get(PlexosProperty.UNITS_OUT)
+    if reading is None or name not in reading.components:
         return []
     scale = FULL_AVAILABILITY if reverse is None else reverse
     return [
@@ -1532,7 +1623,7 @@ def _list_reverse_outage_rows(
             source_series_name=PlexosProperty.UNITS_OUT,
             scaling_factor=-scale / circuits,
             offset=scale,
-            timing=series_timing(staged),
+            timing=reading.timing,
         )
     ]
 
@@ -1587,7 +1678,7 @@ def _is_derate_usable(line: StagedLine, window: _LineWindow) -> bool:
     """Whether the circuits out of the line reach a column as a share of the circuits it runs."""
     circuits = window.service.build_circuit_span(line.properties)
     outage = window.service.build_outage_span(line.properties)
-    return circuits.is_steady and outage.highest <= circuits.lowest
+    return circuits.is_steady and outage.lowest >= NO_OUTAGE and outage.highest <= circuits.lowest
 
 
 def _report_window_losses(
@@ -1634,6 +1725,7 @@ def _list_loss_reasons(
     reasons.extend(_list_service_reasons(line, window))
     reasons.extend(_list_reverse_reasons(line, window, target))
     reading = target.choose_reading(line, window)
+    reasons.extend(_list_unread_limit_reasons(line, window, reading))
     reasons.extend(_list_zero_rating_reasons(line, window, reading))
     reasons.extend(_list_rating_reasons(line, window, reading))
     return reasons
@@ -1654,6 +1746,9 @@ def _list_service_reasons(
         source = _build_line_source(line.name, PlexosProperty.UNITS, circuits.highest)
         return [(_DATED_CIRCUITS, _DATED_CIRCUITS_NOTE, source)]
     outage = window.service.build_outage_span(line.properties)
+    if outage.lowest < NO_OUTAGE:
+        source = _build_line_source(line.name, PlexosProperty.UNITS_OUT, outage.lowest)
+        return [(_OUTAGE_BELOW_ZERO, _OUTAGE_BELOW_ZERO_NOTE, source)]
     source = _build_line_source(line.name, PlexosProperty.UNITS_OUT, outage.highest)
     return [(_OVER_SUBSCRIBED_OUTAGE, _OVER_SUBSCRIBED_OUTAGE_NOTE, source)]
 
@@ -1661,8 +1756,12 @@ def _list_service_reasons(
 def _list_static_outage_reasons(
     line: StagedLine, window: _LineWindow
 ) -> list[tuple[SkipGroup, str, SourceValue]]:
-    """Why an outage the model states for the whole run reaches no share of the limit."""
-    if not window.service.is_derated(line.properties):
+    """Why an outage the model states for the whole run reaches no share of the limit.
+
+    A staged outage reaches a column however steady it is, so a line that carries one is
+    derated and takes no report.
+    """
+    if window.service.units_out is not None or not window.service.is_derated(line.properties):
         return []
     outage = window.service.build_outage_span(line.properties)
     source = _build_line_source(line.name, PlexosProperty.UNITS_OUT, outage.highest)
@@ -1687,6 +1786,21 @@ def _is_outage_lost(line: StagedLine, window: _LineWindow) -> bool:
     return not window.service.is_steady and (
         choose_limit_multiple(line.properties, window.limit) is not None
     )
+
+
+def _list_unread_limit_reasons(
+    line: StagedLine, window: _LineWindow, reading: _LimitReading
+) -> list[tuple[SkipGroup, str, SourceValue]]:
+    """Why a flow limit the model dates reaches no column, because the branch reads the other."""
+    return [
+        (
+            _UNREAD_DATED_LIMIT,
+            _UNREAD_DATED_LIMIT_NOTE,
+            _build_line_source(line.name, plexos_property, span.highest, UNIT_MW),
+        )
+        for plexos_property, span in window.rating.items()
+        if plexos_property != reading.plexos_property
+    ]
 
 
 def _list_zero_rating_reasons(

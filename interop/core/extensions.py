@@ -577,6 +577,9 @@ class ReserveCompanionCol(StrEnum):
 # The sidecar field that names the companion parquet a component carries.
 RATING_SERIES_FIELD = "rating_series"
 
+# The sidecar field that states the flow limit of a branch, as a multiple of its rating.
+LIMIT_MULTIPLE_FIELD = "s_max_pu"
+
 
 class Companion(NamedTuple):
     """The parquet a kind's series live in, and the value column of each field that names it.

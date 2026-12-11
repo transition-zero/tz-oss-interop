@@ -398,3 +398,59 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
     And the log contains "run from a bus of no voltage"
+
+  Scenario: a count of circuits out below zero gives the line no more flow than its rating
+    A derate divides the circuits out by the circuits the line runs, so a count below zero
+    would lift the limit above the rating.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units Out" of -1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the log contains "state a count of circuits out below zero"
+
+  Scenario: a staged outage that holds one count derates the line and takes no report
+    A staged series reaches a column however steady it is, so the line carries the share its
+    circuits leave and no report says the outage was lost.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 2 on line "North_South"
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units Out" of 1 from "2026-01-01"
+    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.5 0.5
+    And the log does not contain "run with some circuits out of service for the whole run"
+
+  Scenario: a dated limit that the branch does not read says so
+    A line that states a Max Rating is bounded by it, so the Max Flow that the model dates
+    reaches no column.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 500
+    And the model contains property "Max Flow" of 400 on line "North_South"
+    And line "North_South" states "Max Flow" of 0 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 500
+    And the log contains "date the flow limit that their branch does not read"

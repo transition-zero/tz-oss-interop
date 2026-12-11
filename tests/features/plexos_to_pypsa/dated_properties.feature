@@ -850,3 +850,19 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
     And the log contains "state a flow limit below zero for the whole window"
+
+  Scenario: a Max Flow below zero leaves the Max Rating that bounds the line
+    The limit that no branch reads bounds nothing, so a line of a Max Rating above zero
+    carries flow whatever its Max Flow says.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 500
+    And the model contains property "Max Flow" of -10 on line "North_South"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 500
+    And the log does not contain "state a flow limit below zero for the whole window"

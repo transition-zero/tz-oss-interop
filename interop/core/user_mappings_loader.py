@@ -187,13 +187,13 @@ class UserMappingsLoader:
         for schema in schemas:
             file = files.get(schema)
             if file is None:
-                result[schema] = self._build_without_a_file(schema, when_missing)
+                result[schema] = self._require_defaults(schema, when_missing)
                 continue
             result[schema] = self._validate_as(schema, file)
         return result
 
     @staticmethod
-    def _build_without_a_file(schema: type[UserMappings], when_missing: str) -> UserMappings:
+    def _require_defaults(schema: type[UserMappings], when_missing: str) -> UserMappings:
         """An optional schema takes its defaults; any other one stops the run."""
         if schema.is_optional:
             return schema()

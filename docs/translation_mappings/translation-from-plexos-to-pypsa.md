@@ -206,11 +206,13 @@ no impedance series on a line, and `decisions.md` names the line. The branch the
 reads that same number, so a line that the window makes electrical never writes the zero
 reactance that would send it down the transport path.
 
-A line that names one impedance above zero stays a `Line`, whatever its other impedance
-says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0. A
-reactance of a millionth of an ohm is above zero, so a near-zero coupler stays a `Line`
-too. A line whose impedance the model dates reads the highest value of the window, so a tie
-that steps from 0 to 0.02 is a `Line` for the whole window.
+A line that names a `Reactance` above zero stays a `Line`, whatever its `Resistance` says,
+because PyPSA builds the admittance of a line from one over the reactance. So a line of
+`Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A reactance of a millionth of
+an ohm is above zero, so a near-zero coupler stays a `Line` too. A line whose impedance the
+model dates reads the highest value of the window, so a tie that steps from 0 to 0.02 is a
+`Line` for the whole window.
 
 `Wheeling Charge` becomes the `marginal_cost` of the link. Thus one MWh of flow across the
 link costs the value that PLEXOS gives. A line that has impedance becomes a PyPSA `Line`. A

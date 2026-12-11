@@ -433,8 +433,10 @@ reactance is a short, and a power flow over it has no solution, so such a line b
 each stated zero as `NOT_MAPPED` against the HVDC line, and one warning counts the lines
 that moved.
 
-A line that names one impedance above zero stays a `Line`, whatever its other impedance
-says. So a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0. A line
+A line that names a `Reactance` above zero stays a `Line`, whatever its `Resistance` says,
+because a power flow builds the admittance of a line from one over the reactance. So a line
+of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A line
 whose impedance the model dates reads the highest value of the window, so a tie that steps
 from 0 to 0.02 is a `Line` for the whole window.
 
