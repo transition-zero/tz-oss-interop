@@ -34,6 +34,9 @@ FAULTS_NAMED = 3
 # would otherwise state every fault of it on line 1.
 _LINE_END = re.compile(rb"\r\n|\r|\n")
 
+# A byte of UTF-8 that continues the character before it, and so is no character of its own.
+_CONTINUATION_BYTES = bytes(range(0x80, 0xC0))
+
 
 class FaultKind(StrEnum):
     """What a reader did about one fault, which is what a user needs to know first."""
@@ -223,13 +226,37 @@ class LineIndex:
 
     The offsets are indexed once. A reader that places a thousand faults would otherwise
     count the line ends of the whole file a thousand times.
+
+    The column counts characters and not bytes, because an editor counts characters. One
+    accented name earlier on the line would otherwise move every column after it.
     """
 
     def __init__(self, data: bytes) -> None:
+        self._data = data
         self._starts = [0, *(match.end() for match in _LINE_END.finditer(data))]
+        self._counted_start = -1
+        self._counted_at = 0
+        self._counted = 0
 
     def build_place(self, offset: int) -> Place:
-        """The line and column of a byte offset, clamped to the start of the file."""
-        at = max(offset, 0)
+        """The line and column of a byte offset, clamped to the file itself."""
+        at = min(max(offset, 0), len(self._data))
         line = bisect.bisect_right(self._starts, at)
-        return Place(line=line, column=at - self._starts[line - 1])
+        return Place(line=line, column=self._count_characters(self._starts[line - 1], at))
+
+    def _count_characters(self, start: int, at: int) -> int:
+        """The characters between two offsets, counted on from the last count of this line.
+
+        A file of a thousand faults on one long line would otherwise count the line again
+        for each one of them.
+        """
+        if self._counted_start != start or self._counted_at > at:
+            self._counted_start, self._counted_at, self._counted = start, start, 0
+        self._counted += _count_characters(self._data[self._counted_at : at])
+        self._counted_at = at
+        return self._counted
+
+
+def _count_characters(data: bytes) -> int:
+    """How many characters the bytes state, counting one UTF-8 sequence as one character."""
+    return len(data.translate(None, delete=_CONTINUATION_BYTES))

@@ -51,6 +51,8 @@ class StageCaisoPlexosStackModel(StagedSource):
                 f"{type(self).__name__} requires {StageCaisoPlexosStackModelParams.__name__}, "
                 f"got {type(params).__name__}"
             )
+        # One run of a source is one report, so each run starts its own log.
+        self._faults = ParseFaultLog(self.name)
         topology = {
             CAISO_STACK_TABLE: self._stage_csv(
                 params.stack_model_path, CAISO_STACK_STAGING_PARQUET, staging_dir

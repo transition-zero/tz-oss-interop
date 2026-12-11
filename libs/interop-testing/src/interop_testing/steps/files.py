@@ -16,9 +16,10 @@ from interop_testing.builders.faulty_files import (
     FileFault,
     truncate_file_inside,
     write_blank_first_line,
+    write_empty_file,
     write_fault_into_file,
 )
-from interop_testing.files import navigate_json, read_json
+from interop_testing.files import build_place_of_byte, navigate_json, read_json
 
 
 @given(parsers.parse('a file "{path}" exists'))
@@ -49,6 +50,11 @@ def given_file_holds_fault(path: str, fault: str, inside: str) -> None:
 @given(parsers.parse('the file "{path}" stops inside "{inside}"'))
 def given_file_stops_inside(path: str, inside: str) -> None:
     truncate_file_inside(Path(path), inside)
+
+
+@given(parsers.parse('the file "{path}" holds no row'))
+def given_file_holds_no_row(path: str) -> None:
+    write_empty_file(Path(path))
 
 
 @given(parsers.parse('the file "{path}" starts with a blank line'))
@@ -82,6 +88,14 @@ def assert_file_reads_back_as(path: str, expected: str) -> None:
 def assert_file_contains(path: str, expected: str) -> None:
     actual = Path(path).read_text(encoding="utf-8")
     assert expected in actual, f"expected {path} to contain {expected!r}, got {actual!r}"
+
+
+@then(parsers.parse('the file "{report}" names the place of the byte 0x{code} in "{path}"'))
+def assert_report_names_place_of_byte(report: str, code: str, path: str) -> None:
+    """The report states the line and the column that the file itself holds the byte at."""
+    place = build_place_of_byte(path, int(code, 16))
+    actual = Path(report).read_text(encoding="utf-8")
+    assert place in actual, f"expected {report} to name {place!r}, got {actual!r}"
 
 
 @then(parsers.parse('the file "{path}" does not contain "{unexpected}"'))

@@ -50,6 +50,8 @@ class StagePypsaCsv(StagedSource):
                 f"{type(self).__name__} requires {StagePypsaCsvParams.__name__}, "
                 f"got {type(params).__name__}"
             )
+        # One run of a source is one report, so each run starts its own log.
+        self._faults = ParseFaultLog(self.name)
         folder = params.path
         snapshots = self._read_snapshots(folder)
 

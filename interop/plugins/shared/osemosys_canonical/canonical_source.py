@@ -33,6 +33,8 @@ class OsemosysCanonicalSource(StagedSource, Generic[Params]):
         self._faults = ParseFaultLog(self.name)
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
+        # One run of a source is one report, so each run starts its own log.
+        self._faults = ParseFaultLog(self.name)
         raw_tables = self._build_raw_tables(self._require_params(params))
         raw = write_raw_stage(normalise_raw_tables(raw_tables, self._recorder), staging_dir)
         state = build_canonical_stage(raw, self._mappings.osemosys, self._recorder, staging_dir)
