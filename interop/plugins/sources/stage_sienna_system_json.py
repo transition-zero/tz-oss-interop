@@ -14,8 +14,10 @@ from numpy.typing import NDArray
 from pydantic import BaseModel
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.binary_input import INFRASTORE_COMPANION, read_binary_container
 from interop.plugins.shared.constants import StagedTimeSeriesCol
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.sienna_constants import (
     SIENNA_ID_COLUMN,
     SIENNA_NAME_COLUMN,
@@ -45,7 +47,12 @@ from interop.plugins.shared.sienna_document import read_system_document
 from interop.plugins.shared.sienna_time_series import build_capacity_by_owner, has_series_capacity
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.errors import MissingInputError
-from interop.ports.outbound.filesystem import FilesystemPort, InputFile
+from interop.ports.outbound.filesystem import (
+    FilesystemPort,
+    InputFile,
+    Location,
+    location_name,
+)
 
 log = logging.getLogger(__name__)
 
@@ -134,11 +141,10 @@ class StageSiennaSystemJson(StagesExtensionsSidecar, StagedSource):
             raise MissingInputError(self.name, "system JSON", f"{params.system_json_path}")
         if not self._fs.can_read(params.time_series_h5_path):
             raise MissingInputError(self.name, "HDF5 companion", f"{params.time_series_h5_path}")
-        with self._fs.open_read(params.system_json_path) as system_file:
-            system = read_system_document(system_file)
-        with self._fs.open_read(params.time_series_h5_path) as h5_file:
-            staged = stage_system(system, h5_file, staging_dir)
-        extensions = self._stage_extensions_sidecar(params.extensions_json_path)
+        faults = ParseFaultLog(self.name)
+        system = self._read_system(params.system_json_path, faults)
+        staged = self._stage_system(system, params.time_series_h5_path, staging_dir)
+        extensions = self._stage_extensions_sidecar(params.extensions_json_path, faults)
         return State(
             staging_dir=staging_dir,
             source_topology=staged.topology,
@@ -147,7 +153,22 @@ class StageSiennaSystemJson(StagesExtensionsSidecar, StagedSource):
             source_extension_series=self._stage_extension_companions(
                 params.extensions_json_path, extensions
             ),
+            validation_errors=faults.errors,
         )
+
+    def _read_system(self, system_path: Location, faults: ParseFaultLog) -> dict[str, Any]:
+        with self._fs.open_read(system_path) as system_file:
+            return read_system_document(system_file, faults.build_faults(str(system_path)))
+
+    def _stage_system(
+        self, system: dict[str, Any], h5_path: Location, staging_dir: Path
+    ) -> StagedSystem:
+        with self._fs.open_read(h5_path) as h5_file:
+            return read_binary_container(
+                lambda: stage_system(system, h5_file, staging_dir),
+                location_name(h5_path),
+                INFRASTORE_COMPANION,
+            )
 
 
 class StagedSystem(NamedTuple):

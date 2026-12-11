@@ -192,7 +192,7 @@ class TranslateUsingPipeline(TranslateUseCase):
                 self._run_plan(plan, run)
             finally:
                 reporter.render(run.event_log.events)
-            return TranslateResult(writes=list(run.writes))
+            return TranslateResult(writes=list(run.writes), errors=list(run.errors))
 
     def _run_plan(self, plan: TranslationPlan, run: _Run) -> None:
         # Folded before any leg runs, so two legs writing one schema stop the run at the start.

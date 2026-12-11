@@ -58,6 +58,7 @@ Discussions = "https://github.com/transition-zero/tz-oss-interop/discussions"
 interop = "interop.main:app"
 interop-lint-plugin-inheritance = "interop.lints.plugin_inheritance:main"
 interop-lint-plugin-filesystem = "interop.lints.plugin_filesystem:main"
+interop-lint-plugin-parsing = "interop.lints.plugin_parsing:main"
 
 [dependency-groups]
 dev = [

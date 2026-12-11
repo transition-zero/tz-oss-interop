@@ -19,6 +19,7 @@ import polars as pl
 from pydantic import BaseModel, DirectoryPath
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.csv_input import read_csv_tolerantly
 from interop.ports.outbound.filesystem import FilesystemPort
 
 _COMPONENTS = ("buses", "generators", "loads", "carriers")
@@ -88,7 +89,9 @@ class StagePypsaCsv(StagedSource):
             data = self._fs.read_bytes(path)
         except FileNotFoundError:
             return None
-        return pl.read_csv(data)
+        # Every source reads through a tolerant reader: a row of the wrong width costs its
+        # own fields and never the whole file.
+        return read_csv_tolerantly(data)
 
     def _read_snapshots(self, folder: Path) -> pl.Series:
         frame = self._read_csv(folder / "snapshots.csv")

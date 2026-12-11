@@ -64,6 +64,36 @@ class WriteReport(TranslationStep):
 """
 
 
+_SOURCE_TEMPLATE = """\
+from pathlib import Path
+from typing import ClassVar
+
+import polars as pl
+from pydantic import BaseModel
+
+from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.ports.outbound.filesystem import FilesystemPort, InputFile
+
+
+class StageRowsParams(BaseModel):
+    path: InputFile
+
+
+class StageRows(StagedSource):
+    name: ClassVar[str] = "{name}"
+    params_schema: ClassVar[type[BaseModel] | None] = StageRowsParams
+
+    def __init__(self, fs: FilesystemPort) -> None:
+        self._fs = fs
+
+    def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
+        assert isinstance(params, StageRowsParams)
+        table = {read}(self._fs.read_bytes(params.path))
+        return State(staging_dir=staging_dir, source_topology={{"rows": table.lazy()}})
+"""
+
+
 @given(parsers.parse('a project-local sink "{name}" that declares a name but inherits nothing'))
 def given_non_inheriting_sink(name: str) -> None:
     write_project_plugin("sinks", name, _SINK_TEMPLATE.format(bases="", name=name))
@@ -82,3 +112,15 @@ def given_filesystem_touching_step(name: str) -> None:
 @given(parsers.parse('a project-local step "{name}" that only transforms state'))
 def given_in_memory_step(name: str) -> None:
     write_project_plugin("steps", name, _IN_MEMORY_STEP.format(name=name))
+
+
+@given(parsers.parse('a project-local source "{name}" that calls polars to read a CSV'))
+def given_source_reading_with_polars(name: str) -> None:
+    write_project_plugin("sources", name, _SOURCE_TEMPLATE.format(name=name, read="pl.read_csv"))
+
+
+@given(parsers.parse('a project-local source "{name}" that reads through the tolerant reader'))
+def given_source_reading_tolerantly(name: str) -> None:
+    write_project_plugin(
+        "sources", name, _SOURCE_TEMPLATE.format(name=name, read="read_csv_tolerantly")
+    )

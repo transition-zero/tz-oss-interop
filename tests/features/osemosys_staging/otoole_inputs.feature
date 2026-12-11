@@ -49,10 +49,10 @@ Feature: stage_osemosys_csv enforces the input contract of an otoole model
     And the log contains "CapitalCost"
     And the file "decisions.md" contains "the file header is REGION, TECHNOLOGY, YEAR"
 
-  Scenario: A CSV file whose rows have different numbers of fields leaves out the table
+  Scenario: A CSV row that states too many fields costs its own fields alone
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "GAS"
-    And the otoole set "YEAR" holds "2030"
+    And the otoole set "YEAR" holds "2030 2031"
     And the otoole parameter "CapitalCost" keyed by "REGION TECHNOLOGY YEAR" with default 0 has the rows:
       | REGION | TECHNOLOGY | YEAR | VALUE  |
       | R1     | GAS        | 2030 | 689.84 |
@@ -64,15 +64,14 @@ Feature: stage_osemosys_csv enforces the input contract of an otoole model
       | line                         |
       | REGION,TECHNOLOGY,YEAR,VALUE |
       | R1,GAS,2030,689.84           |
-      | R1,GAS,2030,1,2,3            |
+      | R1,GAS,2031,1,2,3            |
     When I run the pipeline "osemosys-csv-to-canonical" with overrides "source.config_path=model/config.yaml source.csv_dir=model/csv sink[0].output_dir=canonical" with user mappings "user_mappings.yaml"
     Then the pipeline exit code is 0
-    And the parquet file "canonical/parameters/capital_cost.parquet" has 0 rows
+    And the parquet file "canonical/parameters/capital_cost.parquet" has 2 rows
     And the parquet file "canonical/parameters/fixed_cost.parquet" has 1 rows
-    And the log contains "CapitalCost"
-    And the file "decisions.md" contains "the file cannot be read as CSV"
+    And the log contains "CapitalCost.csv holds 1 fault(s)"
 
-  Scenario: A set file whose rows have different numbers of fields stages an empty set
+  Scenario: A set row that states too many fields keeps the member the header names
     Given the otoole set "REGION" holds "R1"
     And the otoole set "TECHNOLOGY" holds "GAS"
     And the otoole model is written to config "model/config.yaml" and directory "model/csv"
@@ -83,10 +82,9 @@ Feature: stage_osemosys_csv enforces the input contract of an otoole model
       | GAS,1,2    |
     When I run the pipeline "osemosys-csv-to-canonical" with overrides "source.config_path=model/config.yaml source.csv_dir=model/csv sink[0].output_dir=canonical" with user mappings "user_mappings.yaml"
     Then the pipeline exit code is 0
-    And the parquet file "canonical/sets/technology.parquet" has 0 rows
+    And the parquet file "canonical/sets/technology.parquet" has 1 rows
     And the parquet file "canonical/sets/region.parquet" has 1 rows
-    And the log contains "TECHNOLOGY"
-    And the file "decisions.md" contains "the file cannot be read as CSV"
+    And the log contains "TECHNOLOGY.csv holds 1 fault(s)"
 
   Scenario: A result entry is not read
     Given the otoole set "REGION" holds "R1"

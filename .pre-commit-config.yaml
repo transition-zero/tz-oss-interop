@@ -111,6 +111,15 @@ repos:
         pass_filenames: false
         types: [python]
 
+      - id: plugin-parsing
+        name: sources parse an input through the tolerant readers
+        entry: >-
+          uv run interop-lint-plugin-parsing plugins interop/plugins
+          interop/templates/init/plugins interop/templates/examples/pypsa/plugins
+        language: system
+        pass_filenames: false
+        types: [python]
+
       - id: feature-tags
         name: feature files carry the mutation-budget tags
         entry: uv run python scripts/lint_feature_tags.py
