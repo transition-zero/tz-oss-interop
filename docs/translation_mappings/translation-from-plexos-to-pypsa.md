@@ -19,10 +19,12 @@ It gives the source of each field.
 > outage differently: the direct route writes the derate of a partial outage as an
 > `s_max_pu` series, and the route through Sienna keeps the line available and names the
 > lost outage, because no Sienna field carries that shape. A dated flow limit reads the
-> same way: the direct route writes the shape of the limit as an `s_max_pu` series or as the
+> same way on a branch that no power flow solves: the direct route writes the shape as the
 > bounds of a link, and the route through Sienna keeps one number for the window and names
-> the lost shape. Each statement below about an outage series or a limit series is the
-> behaviour of the direct route.
+> the lost shape. An electrical line keeps the shape of its rating on both routes, because
+> the route through Sienna carries the share of each snapshot in the companion beside the
+> sidecar and the back leg reads it as `s_max_pu`. A transformer keeps one number on both
+> routes. Each statement below about an outage series is the behaviour of the direct route.
 
 ---
 
@@ -223,9 +225,10 @@ one warning counts the lines that moved.
 
 An impedance that the model dates keeps the value of the window that sits furthest from
 zero, because PyPSA holds no impedance series on a line, and `decisions.md` names the line.
-The shunt `Susceptance` reads the same way. The branch the line becomes reads that same
-number, so a line that the window makes electrical never writes the zero reactance that
-would send it down the transport path.
+The shunt `Susceptance` reads the same way on the direct route, and the route through
+Sienna writes 0.0 for it. The branch the line becomes reads that same number, so a line
+that the window makes electrical never writes the zero reactance that would send it down
+the transport path.
 
 A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
 says, because PyPSA builds the admittance of a line from one over the reactance. So a line
@@ -248,7 +251,7 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
 | `r` | Ω | `Resistance` x the from-bus voltage squared, over the stated base | `derived` |
 | `x` | Ω | `Reactance` x the from-bus voltage squared, over the stated base | `derived` |
-| `b` | S | `Susceptance` x the stated base, over the from-bus voltage squared | `derived` |
+| `b` | S | `Susceptance` x the stated base, over the from-bus voltage squared, on the direct route alone. The route through Sienna writes 0.0, because a Sienna `Line` takes no `Susceptance` of the model. | `derived` or `default` |
 | `g` | S | `0.0` | `default` |
 | `s_nom` | MVA | `Max Rating`, else `Max Flow`, at its peak of the window | `derived` |
 | `s_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
@@ -326,8 +329,8 @@ multiple of `p_nom` and a `Min Flow` that the model states holds its own megawat
 snapshot. A `Min Flow` that changes inside the window keeps the deepest
 reverse flow of the window, and a `Min Flow` of several bands keeps the band that governs,
 as a banded rating does. `decisions.md` names each line that loses that shape. The route
-through Sienna states both bounds of a link in megawatts, so it keeps the peak of the
-limit and the deepest reverse flow of the window, and it writes no series for either.
+through Sienna states both bounds of a link in megawatts, so for a link it keeps the peak
+of the limit and the deepest reverse flow of the window and writes no series for either.
 
 The `network` section refuses an `impedance_base_mva` that is not a finite number above
 zero, because every per unit impedance divides by it. A per unit impedance converts against

@@ -258,8 +258,8 @@ def unit_converted_from(canonical_unit: str, stated_unit: str | None) -> str | N
 # The parsed XML as its own tables, which is all this half needs of it.
 RowsByTable = dict[str, list[dict[str, Any]]]
 
-_UNIT_TABLE = "t_unit"
-_UNIT_ID = "unit_id"
+UNIT_TABLE = "t_unit"
+UNIT_ID = "unit_id"
 _PROPERTY_TABLE = "t_property"
 _PROPERTY_ID = "property_id"
 _CONFIG_TABLE = "t_config"
@@ -285,10 +285,10 @@ class StatedValue(NamedTuple):
 
 def stated_units(tables: RowsByTable) -> dict[str, str]:
     """The unit each property is stated in, keyed by its ``property_id``."""
-    units = {row[_UNIT_ID]: row.get(_VALUE) for row in tables.get(_UNIT_TABLE, [])}
+    units = {row[UNIT_ID]: row.get(_VALUE) for row in tables.get(UNIT_TABLE, [])}
     setting = _units_setting(tables)
     stated = (
-        (row[_PROPERTY_ID], units.get(row.get(_UNIT_ID))) for row in tables.get(_PROPERTY_TABLE, [])
+        (row[_PROPERTY_ID], units.get(row.get(UNIT_ID))) for row in tables.get(_PROPERTY_TABLE, [])
     )
     return {
         property_id: resolve_generic_energy_unit(unit, setting)

@@ -426,11 +426,14 @@ def _build_quoted_line(number: int, line: str) -> str:
     """The line with each field of it quoted as the rules state, and a line end Polars reads.
 
     The byte order mark of the first line stays in front of the fields, because it belongs
-    to the file and not to the first field.
+    to the file and not to the first field. Every field takes its quotes, because Polars
+    reads an unquoted empty field as a null and a quoted one as the empty string.
     """
     fields = _build_fields(_build_scanned_content(number, line)).fields
     target = io.StringIO(newline="")
-    csv.writer(target, delimiter=_DELIMITER, lineterminator="").writerow(fields)
+    csv.writer(target, delimiter=_DELIMITER, lineterminator="", quoting=csv.QUOTE_ALL).writerow(
+        fields
+    )
     mark = _BOM if number == 1 and _build_line_content(line).startswith(_BOM) else ""
     return mark + target.getvalue() + _build_readable_line_end(line)
 

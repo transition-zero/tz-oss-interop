@@ -283,6 +283,15 @@ _UNREPRESENTABLE_IMPEDANCE = SkipGroup(
     reason="state an impedance that the conversion onto the system base cannot represent",
     outcome="so the impedance of each one takes 0.0",
 )
+_UNSOLVABLE_REACTANCE_NOTE = (
+    "the conversion of Reactance onto the system base reaches no value a power flow can "
+    "solve, so the branch moves power on its rating alone"
+)
+_UNSOLVABLE_REACTANCE = SkipGroup(
+    counted="Line(s)",
+    reason="state a Reactance that reaches no per unit value a power flow can solve",
+    outcome="so each one moves power on its rating alone",
+)
 _NO_BASE_IMPEDANCE = SkipGroup(
     counted="Line(s)",
     reason="state an ohm impedance and run from a Node whose voltage states no base impedance",
@@ -737,6 +746,8 @@ def _add_branch(
     a line moves power on its rating alone, as a line that states no reactance does.
     """
     if not line.is_electrical or not _has_solvable_reactance(line, inputs):
+        if line.is_electrical:
+            _report_unsolvable_reactance(translated, line, inputs, reporters.link)
         _add_link(translated, line, inputs, reporters.link, first_id)
     elif _is_voltage_step(line, inputs.stated_voltage_by_node):
         _add_transformer(translated, line, inputs, reporters, first_id)
@@ -744,13 +755,42 @@ def _add_branch(
         _add_line(translated, line, inputs, reporters.line, first_id)
 
 
+def _report_unsolvable_reactance(
+    translated: TranslatedTransmission,
+    line: StagedLine,
+    inputs: _BranchInputs,
+    reporter: SiennaComponentReporter,
+) -> None:
+    """Name the Reactance that sent one electrical line down the transport path."""
+    stated = line.properties.get(PlexosProperty.REACTANCE)
+    if stated is not None:
+        reporter.record_dropped(
+            SourceValue(
+                PlexosClass.LINE,
+                line.name,
+                PlexosProperty.REACTANCE,
+                stated,
+                build_impedance_unit(inputs.network),
+            ),
+            _UNSOLVABLE_REACTANCE_NOTE,
+        )
+    translated.warned_lines.append(_WarnedLine(_UNSOLVABLE_REACTANCE, line.name))
+
+
 def _has_solvable_reactance(line: StagedLine, inputs: _BranchInputs) -> bool:
-    """Whether the Reactance of the line reaches a per unit value a power flow can solve."""
+    """Whether the Reactance of the line reaches a per unit value a power flow can solve.
+
+    A stated reactance that the conversion drives to zero solves no power flow either, so
+    such a line takes the transport path as one that no base impedance converts does.
+    """
     if PlexosProperty.REACTANCE in line.unstaged:
         return True
     stated = line.properties.get(PlexosProperty.REACTANCE, 0.0)
     voltage = inputs.voltage_by_bus[line.endpoints.node_from]
-    return _find_per_unit_impedance(stated, voltage, inputs.network) is not None
+    converted = _find_per_unit_impedance(stated, voltage, inputs.network)
+    if converted is None:
+        return False
+    return bool(converted) or not stated
 
 
 def _report_dated_impedance(

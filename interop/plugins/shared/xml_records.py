@@ -172,12 +172,12 @@ def _repair_bare_ampersands(
     """Every & that starts no entity reference, escaped, and what that moved."""
     if b"&" not in data:
         return data, []
-    literals = _list_literal_spans(data)
+    literals = _LiteralCursor(_list_literal_spans(data))
     pattern = _BARE_AMPERSAND if _DOCTYPE in data else _UNDECLARED_ENTITY
     repair = _AmpersandRepair(data)
     for match in pattern.finditer(data):
         at = match.start()
-        if _is_inside(at, literals):
+        if literals.is_inside(at):
             continue
         repair.add_escape(at)
         faults.record(_build_ampersand_fault(origin, at, unit))
@@ -226,28 +226,61 @@ def _list_literal_spans(data: bytes) -> list[tuple[int, int]]:
     """
     spans: list[tuple[int, int]] = []
     at = 0
-    while (span := _find_literal_span(data, at)) is not None:
+    openers = _OpenerScan(data)
+    while (span := openers.find_span(at)) is not None:
         spans.append(span)
         at = span[1]
     return spans
 
 
-def _find_literal_span(data: bytes, at: int) -> tuple[int, int] | None:
-    """The first comment, CDATA section or processing instruction at or after ``at``."""
-    found = [
-        (start, opener, closer)
-        for opener, closer in _LITERAL_MARKUP
-        if (start := data.find(opener, at)) != -1
-    ]
-    if not found:
-        return None
-    start, opener, closer = min(found)
-    end = data.find(closer, start + len(opener))
-    return (start, len(data) if end == -1 else end + len(closer))
+class _OpenerScan:
+    """Where the next opener of each kind sits, for one forward walk of a document.
+
+    A document of many comments would search the whole of its remaining bytes for every
+    opener at every step, so each search result stays until the walk passes it.
+    """
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self._next_at = {opener: data.find(opener) for opener, _ in _LITERAL_MARKUP}
+
+    def find_span(self, at: int) -> tuple[int, int] | None:
+        """The first comment, CDATA section or processing instruction at or after ``at``."""
+        found = [
+            (start, opener, closer)
+            for opener, closer in _LITERAL_MARKUP
+            if (start := self._find_opener(opener, at)) != -1
+        ]
+        if not found:
+            return None
+        start, opener, closer = min(found)
+        end = self._data.find(closer, start + len(opener))
+        return (start, len(self._data) if end == -1 else end + len(closer))
+
+    def _find_opener(self, opener: bytes, at: int) -> int:
+        """Where this opener sits at or after ``at``, searching again where the walk passed it."""
+        if self._next_at[opener] != -1 and self._next_at[opener] < at:
+            self._next_at[opener] = self._data.find(opener, at)
+        return self._next_at[opener]
 
 
-def _is_inside(at: int, spans: Sequence[tuple[int, int]]) -> bool:
-    return any(start <= at < end for start, end in spans)
+class _LiteralCursor:
+    """Whether each offset of a forward walk sits inside a comment, CDATA or instruction.
+
+    The spans and the offsets both rise, so one cursor through the spans answers every
+    offset. A document of many spans and many offsets would otherwise read every span
+    for every offset.
+    """
+
+    def __init__(self, spans: Sequence[tuple[int, int]]) -> None:
+        self._spans = spans
+        self._at = 0
+
+    def is_inside(self, at: int) -> bool:
+        """Whether ``at`` sits in a span. Each call states an ``at`` no lower than the last."""
+        while self._at < len(self._spans) and self._spans[self._at][1] <= at:
+            self._at += 1
+        return self._at < len(self._spans) and self._spans[self._at][0] <= at
 
 
 # --- reading the markup of a document a parser already refused -----------------

@@ -79,10 +79,10 @@ Feature: stage_osemosys_csv enforces the input contract of an otoole model
       | line       |
       | VALUE      |
       | GAS        |
-      | GAS,1,2    |
+      | COAL,1,2   |
     When I run the pipeline "osemosys-csv-to-canonical" with overrides "source.config_path=model/config.yaml source.csv_dir=model/csv sink[0].output_dir=canonical" with user mappings "user_mappings.yaml"
     Then the pipeline exit code is 0
-    And the parquet file "canonical/sets/technology.parquet" has 1 rows
+    And the parquet file "canonical/sets/technology.parquet" has 2 rows
     And the parquet file "canonical/sets/region.parquet" has 1 rows
     And the log contains "TECHNOLOGY.csv holds 1 fault(s)"
 

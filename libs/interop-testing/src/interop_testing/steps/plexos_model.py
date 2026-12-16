@@ -109,6 +109,11 @@ def given_model_states_property_unit(
     plexos_model_builder.state_property_unit(property_name, unit)
 
 
+@given("the export omits the unit id of each unit record")
+def given_export_omits_unit_ids(plexos_model_builder: PlexosModelBuilder) -> None:
+    plexos_model_builder.omit_unit_ids()
+
+
 @given(parsers.parse('the model measures in "{units_setting}"'))
 def given_model_measures_in(plexos_model_builder: PlexosModelBuilder, units_setting: str) -> None:
     plexos_model_builder.measure_in(units_setting)

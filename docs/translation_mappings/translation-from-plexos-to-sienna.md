@@ -152,7 +152,10 @@ A per unit value rebases to the Sienna 100 MVA system base, which is the value t
 divided by `impedance_base_mva`. An ohm value divides by the base impedance of the
 `Node From` voltage, which is that voltage squared divided by 100. A voltage that squares
 to zero, or past the largest number a computer holds, states no base impedance, so the
-impedance takes 0.0, `decisions.md` names the line, and the console counts it.
+impedance takes 0.0, `decisions.md` names the line, and the console counts it. A line
+whose `Reactance` no base impedance converts becomes a `TwoTerminalGenericHVDCLine`
+instead, because Sienna solves no power flow over a `Line` of zero reactance, and the
+other impedance fields of such a branch take 0.0.
 
 A dated rating that states no number at some snapshot holds no peak, so the line keeps the
 rating that it states for the whole horizon and carries no share series. The audit trail
@@ -425,7 +428,7 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
 | `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
-| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way, else `0.0` | `derived` |
+| `operational_flow_limit.to_from_max` | MW | `0.0` where `from_to_max` is 0.0, whatever the `Min Flow`, because no flow passes a forward limit of zero. Otherwise `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way, else `0.0`. | `derived` |
 | `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
@@ -749,8 +752,9 @@ Sienna type.
 A generator that burns more than one fuel keeps its first fuel. The rest are `dropped`, and
 `decisions.md` names each one.
 
-Three readings of a model leave a generator at its `VO&M Charge` alone, and each one looks
-the same in the cost. The validator `plexos_fuel_costs` names them apart:
+Three readings of a model take a cost term off a generator, and each one looks the same in
+the cost. Only the first reading leaves the generator at its `VO&M Charge` alone. The
+validator `plexos_fuel_costs` names the three apart:
 
 - The generator names a fuel and states neither `Heat Rate Incr` nor `Heat Rate` above 0,
   so the fuel term and the carbon term both drop out.

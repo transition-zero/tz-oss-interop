@@ -807,7 +807,7 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
     And the model contains node "South" in region "Grid" with voltage 230
-    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 0
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 100
     And line "North_South" has property "Max Rating" bands "100, 80"
     And line "North_South" states "Max Rating" of 150 from "2026-01-02"
     And the model contains model "Plan"
@@ -815,6 +815,7 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 80
     And the log contains "carry a dated rating of several bands"
 
   Scenario: a line that loses one circuit of two keeps the rating of both, and says so

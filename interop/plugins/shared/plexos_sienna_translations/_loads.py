@@ -44,7 +44,6 @@ from interop.plugins.shared.plexos_sienna_translations._shared import (
     skipped,
 )
 from interop.plugins.shared.pypsa_constants import PYPSA_LOAD_SIGN
-from interop.plugins.shared.pypsa_time_series import series_components
 from interop.plugins.shared.series_earliest import build_earliest_values
 from interop.plugins.shared.sienna_constants import (
     LOAD_CONFORMITY_DTYPE,
@@ -297,7 +296,7 @@ def _build_region_load_rows(state: State, recorder: ScopedRecorder) -> list[dict
     regions = sorted((set(demand_by_region) | profile_regions) - profiles.unread)
     node_by_region = _node_by_region(state, set(regions), recorder)
     buses = _bus_names(state)
-    stats = _series_stats(state, REGION_LOAD_SERIES_KEY)
+    stats = profiles.stats
     rows = []
     for region in regions:
         node = node_by_region.get(region)
@@ -325,7 +324,7 @@ def _build_node_load_rows(state: State, recorder: ScopedRecorder) -> list[dict[s
     )
     profile_nodes = profiles.staged
     buses = _bus_names(state)
-    stats = _series_stats(state, NODE_LOAD_SERIES_KEY)
+    stats = profiles.stats
     rows = []
     for node in sorted((set(demand_by_node) | profile_nodes) - profiles.unread):
         if node not in buses:
@@ -362,7 +361,7 @@ def _build_load_object_rows(
         SkipRule(~pl.col(LOAD_NAME).is_in(sorted(taken_names)), _LOAD_OBJECT_DUPLICATE_REPORT),
     )
     kept = drop_skipped(candidates, rules, recorder)
-    stats = _series_stats(state, LOAD_OBJECT_SERIES_KEY)
+    stats = profiles.stats
     return [
         _load_row(
             name=row[LOAD_NAME],
@@ -476,6 +475,7 @@ class _LoadProfiles(NamedTuple):
 
     staged: set[str]
     unread: set[str]
+    stats: dict[str, _ProfileStats]
 
 
 def _read_load_profiles(
@@ -491,11 +491,11 @@ def _read_load_profiles(
         for owner, file_backed in read_file_backed_properties(properties, owner_class).items()
         if PlexosProperty.LOAD in file_backed
     }
-    frame = state.source_time_series.get(series_key)
-    staged = set[str]() if frame is None else declared & set(series_components(frame))
+    stats = _series_stats(state, series_key)
+    staged = declared & set(stats)
     unread = declared - staged
     _report_unread_load_files(properties, recorder, owner_class, unread)
-    return _LoadProfiles(staged=staged, unread=unread)
+    return _LoadProfiles(staged=staged, unread=unread, stats=stats)
 
 
 def _report_unread_load_files(

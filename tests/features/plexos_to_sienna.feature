@@ -404,6 +404,26 @@ Feature: PLEXOS to Sienna, in one hop
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "rating" set to 0.0
 
+  Scenario: a reactance that the base impedance divides to zero becomes an HVDC line
+    An ohm reactance divides by the base impedance of the from-Node voltage, and a voltage
+    of 1e150 gives a base that drives a reactance of 1e-30 below the smallest number a
+    computer holds. Sienna solves no power flow over a Line of zero reactance, so the
+    branch becomes a TwoTerminalGenericHVDCLine.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 1e150
+    And the model contains node "South_Node" in region "Grid" with voltage 1e150
+    And the model contains electrical line "North_South" from "North_Node" to "South_Node" resistance 0.5 reactance 1e-30 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    And the PLEXOS mappings file states impedance in "ohm" on a base of 100 MVA
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "rating" set to 900.0
+    And the file "decisions.md" contains "reaches no value a power flow can solve"
+    And the log contains "reaches no per unit value a power flow can solve"
+
   Scenario: the units basis of each Sienna type is stated
     Given a Plexos model
     And the model contains region "North"

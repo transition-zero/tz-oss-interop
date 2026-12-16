@@ -164,6 +164,22 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And the file "validation-report.md" contains "the record states no"
     And the log contains "state too few fields for a later step to resolve them"
 
+  Scenario: a unit record that states no unit id is left out, not the model
+    The units reader keys each unit on its id, so a record without one would stop the run.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains load "Grid_Node" with peak 100
+    And the model states "Load" in "MW"
+    And the export omits the unit id of each unit record
+    And the model is saved as "inputs/no_unit_id.xml"
+    And a step plugin "dump_table" that writes a source_topology table to JSON
+    And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
+    When I stage "inputs/no_unit_id.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
+    Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 100
+    And the file "validation-report.md" contains "| WARNING | t_unit |"
+    And the log contains "state too few fields for a later step to resolve them"
+
   Scenario: a value whose own tag states too few fields is left out, not read as a base value
     A tag names the Scenario its value belongs to. A value that kept such a tag would read
     as a value of the base model and win over the base value the model states.

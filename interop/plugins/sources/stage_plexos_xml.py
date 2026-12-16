@@ -32,10 +32,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
-from typing import Any, ClassVar, NamedTuple
+from typing import IO, Any, ClassVar, NamedTuple
 
 import polars as pl
 from pydantic import BaseModel, Field
@@ -58,6 +59,8 @@ from interop.plugins.shared.plexos_constants import (
 )
 from interop.plugins.shared.plexos_dates import UNDATED, DateBand
 from interop.plugins.shared.plexos_units import (
+    UNIT_ID,
+    UNIT_TABLE,
     StatedValue,
     UnitConversions,
     is_percent,
@@ -213,6 +216,7 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     _ATTRIBUTE_DATA_TABLE: (_ATTRIBUTE_ID, OBJECT_ID, VALUE),
     _DATE_FROM_TABLE: (DATA_ID,),
     _DATE_TO_TABLE: (DATA_ID,),
+    UNIT_TABLE: (UNIT_ID,),
 }
 
 # What the source found where it looked for a Data File, as the validation report words it.
@@ -562,10 +566,12 @@ class _Spool:
         target = self._scratch_dir / f"{len(self._scans)}.csv"
         for attempt in self._list_attempts(relative):
             self._attempts[relative] = attempt
-            try:
-                self._stage_csv(attempt, target)
-            except OSError:
-                continue
+            with ExitStack() as open_file:
+                try:
+                    source = open_file.enter_context(self._fs.open_read(attempt.location))
+                except OSError:
+                    continue
+                self._stage_csv(source, attempt.relative, target)
             scan = _find_scan(target)
             if scan is None:
                 self._without_a_row.add(relative)
@@ -586,11 +592,13 @@ class _Spool:
             attempts.append(_FileAttempt(relative, location, True))
         return attempts
 
-    def _stage_csv(self, attempt: _FileAttempt, target: Path) -> None:
-        """Stage the data file to scratch, repaired. Raises ``OSError`` where it is absent."""
-        faults = self._faults.build_faults(attempt.relative)
-        with self._fs.open_read(attempt.location) as source:
-            write_repaired_csv(source, target, faults)
+    def _stage_csv(self, source: IO[bytes], relative: str, target: Path) -> None:
+        """Stage the open data file to scratch, repaired.
+
+        The caller opens the file, so an absent file raises there and a failure of the
+        scratch write raises here, where no reader reads it as an absent file.
+        """
+        write_repaired_csv(source, target, self._faults.build_faults(relative))
 
 
 def _find_scan(path: Path) -> pl.LazyFrame | None:

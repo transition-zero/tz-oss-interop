@@ -215,6 +215,14 @@ class PlexosModelBuilder(ResourceBuilder):
         self._add_system_object(DATA_FILE_CLASS, name, DATA_FILES_COLLECTION)
         self._add_filename(name, path)
 
+    def omit_unit_ids(self) -> None:
+        """Drop the unit id of every ``t_unit`` row, keeping the unit name.
+
+        A hand-edited export can carry a unit row that names no id for a property to read.
+        """
+        self._check_not_saved("omission of each unit id")
+        self._omits_unit_id = True
+
     def omit_object_row(self, class_name: str, name: str) -> None:
         """Drop an object's ``t_object`` row, leaving every row that references it in place.
 
