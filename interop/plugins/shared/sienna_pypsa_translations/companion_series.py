@@ -8,6 +8,7 @@ column like any source series, so the sink streams it the way it streams every p
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,12 +17,19 @@ import polars as pl
 from interop.core.extensions import CompanionSeriesCol, ExtensionKind
 from interop.core.pipeline import State
 from interop.plugins.shared.constants import StagedTimeSeriesCol
+from interop.plugins.shared.pypsa_constants import ReverseTimeSeriesMetadataCol
 from interop.plugins.shared.pypsa_time_series import (
     append_metadata,
     metadata_row,
     series_components,
     series_timing,
 )
+from interop.ports.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
+
+# The fewest snapshots a column needs before its step can skip one.
+_TWO_SNAPSHOTS = 2
 
 # The owner every staged companion column takes. No Sienna component names these values, so
 # the key is the reading hop's own.
@@ -47,18 +55,59 @@ def stage_companion_columns(
     kind: ExtensionKind,
     columns: tuple[CompanionColumn, ...],
     written: dict[str, float],
-) -> None:
-    """Stage each companion column, for each written component, times its scaling factor."""
+) -> frozenset[str]:
+    """Stage each companion column, for each written component, times its scaling factor.
+
+    The components that a staged column answers for come back, so a caller sees which of the
+    components that named a series read no value from one.
+    """
     frame = state.source_extension_series.get(kind)
     if frame is None:
-        return
+        return frozenset()
     held = set(frame.collect_schema().names())
+    read: set[str] = set()
     for one in columns:
         if one.column not in held:
             continue
         staged = _staged_column(frame, one.column)
+        if not _is_evenly_spaced(staged):
+            _warn_unevenly_spaced(one, staged)
+            continue
         state.source_time_series[one.key] = staged
-        append_metadata(state, _companion_metadata(staged, one, written))
+        rows = _companion_metadata(staged, one, written)
+        read.update(row[ReverseTimeSeriesMetadataCol.COMPONENT_NAME] for row in rows)
+        append_metadata(state, rows)
+    return frozenset(read)
+
+
+def _is_evenly_spaced(staged: pl.LazyFrame) -> bool:
+    """Whether one step separates every two snapshots of the column.
+
+    The network holds one snapshot index, which a first snapshot, a step and a length state,
+    so a column whose snapshots skip a step would reach the network on the wrong dates.
+    """
+    snapshots = (
+        staged.select(StagedTimeSeriesCol.SNAPSHOT)
+        .drop_nulls()
+        .unique()
+        .sort(StagedTimeSeriesCol.SNAPSHOT)
+        .collect(engine="streaming")[StagedTimeSeriesCol.SNAPSHOT]
+    )
+    if snapshots.len() < _TWO_SNAPSHOTS:
+        return True
+    steps = snapshots.diff().drop_nulls().unique()
+    return steps.len() == 1
+
+
+def _warn_unevenly_spaced(one: CompanionColumn, staged: pl.LazyFrame) -> None:
+    """Say that a column of uneven snapshots reaches no component of the network."""
+    log.warning(
+        "sienna-to-pypsa: the %s column of the companion series skips a snapshot, and a PyPSA "
+        "column holds one step for the whole run, so each component it names keeps its static "
+        "value instead. Each one: %s",
+        one.column,
+        name_a_few(sorted(series_components(staged))),
+    )
 
 
 def _staged_column(frame: pl.LazyFrame, column: str) -> pl.LazyFrame:

@@ -10,6 +10,7 @@ from power_openapi_models.operations.models import TransformerCircuit
 from pydantic import BaseModel
 
 from interop.core.extensions import (
+    RATING_SERIES_FIELD,
     ControllableLineCompanionCol,
     ControllableLineExtension,
     ExtensionKind,
@@ -709,7 +710,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
         extensions = self._extensions.read(LineExtension)
         reporter = LineReporter(self._recorder)
         rows: list[dict[str, Any]] = []
-        series_names: list[str] = []
+        series_names: dict[str, str] = {}
         supported, _ = filter_component(
             source.collect(),
             express_power_units_kept(SiennaUnitSystem.COMPONENT_BASE),
@@ -736,7 +737,7 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             z_base = _build_base_impedance(bus_v_nom[bus0_id], float(row[SiennaLineCol.BASE_POWER]))
             ext = extensions.get_fields(name, LINE_MAPPED_FIELDS)
             if ext.rating_series:
-                series_names.append(name)
+                series_names[name] = sienna_type
             reporter.record_endpoints(sienna_type, name, row[SiennaLineCol.ARC], bus0, bus1)
             reporter.record_available(sienna_type, name, available, available)
             impedance = _convert_line_impedance(reporter, sienna_type, name, row, z_base)
@@ -774,12 +775,13 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             )
             # A line that names no companion file reads no row of one, so a row that names
             # such a line writes nothing.
-            stage_companion_columns(
+            read = stage_companion_columns(
                 state,
                 ExtensionKind.LINE,
                 _LINE_COMPANION_COLUMNS,
                 dict.fromkeys(series_names, UNSCALED),
             )
+            _report_unread_rating_series(reporter, series_names, read)
         relay_records(state, extensions, [row[PyPSALineCol.NAME] for row in rows], self._recorder)
 
     def _map_links(self, state: State, bus_names: dict[int, str]) -> None:
@@ -813,6 +815,32 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             _build_series_scaling(split.rows),
         )
         add_reverse_series(state, split.splits)
+
+
+_UNREAD_RATING_SERIES_NOTE = (
+    "the sidecar names a companion series for this line and the companion holds no value of "
+    "it that the network can read, so the line keeps its static rating at every snapshot"
+)
+
+
+def _report_unread_rating_series(
+    reporter: LineReporter, named: dict[str, str], read: frozenset[str]
+) -> None:
+    """Record each line that names a rating series and reads no value of one, and warn once."""
+    unread = sorted(name for name in named if name not in read)
+    if not unread:
+        return
+    for name in unread:
+        reporter.record_bound_unapplied(
+            named[name], name, RATING_SERIES_FIELD, _UNREAD_RATING_SERIES_NOTE
+        )
+    log.warning(
+        "%s: %d line(s) name a companion series that holds no value they can read, so each "
+        "keeps its static rating. Each one: %s",
+        SIENNA_TO_PYPSA,
+        len(unread),
+        name_a_few(unread),
+    )
 
 
 def _build_series_scaling(rows: list[dict[str, Any]]) -> dict[str, float]:

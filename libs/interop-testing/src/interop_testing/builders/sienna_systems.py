@@ -956,6 +956,23 @@ class SiennaSystemBuilder:
             for index, value in enumerate(values)
         )
 
+    def add_companion_series_at_hours(
+        self, owner_type: str, owner_name: str, field: str, values: dict[int, float]
+    ) -> None:
+        """Add a companion series that holds one value at each named hour and none between.
+
+        A series whose snapshots skip an hour states no step that one PyPSA column can hold.
+        """
+        companion = get_companion(ExtensionKind(KIND_BY_SIENNA_TYPE[owner_type]))
+        column = companion.columns[field]
+        self.add_ext(owner_type, owner_name, {field: companion.filename})
+        first = datetime.fromisoformat(TIME_SERIES_INITIAL_TIME)
+        step = timedelta(seconds=TIME_SERIES_RESOLUTION_SECONDS)
+        self._companions.setdefault(companion.filename, []).extend(
+            {"snapshot": first + hour * step, "name": owner_name, column: value}
+            for hour, value in sorted(values.items())
+        )
+
     def save(self, path: Path) -> None:
         if self._saved:
             raise RuntimeError("System already saved. Cannot call save() twice.")

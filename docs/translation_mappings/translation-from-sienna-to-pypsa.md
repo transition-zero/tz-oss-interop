@@ -430,6 +430,11 @@ The translator takes the `v_nom` of the `bus0` end only. A line whose two ends a
 different voltages therefore gets a wrong impedance. Such a branch is a transformer, which
 [the section below](#twowindingtransformer-and-transformercircuit--transformer) covers.
 
+A PyPSA column holds one first snapshot, one step and one length, so a companion series
+whose snapshots skip a step reaches no component: each component that the column names keeps
+its static value, and one warning names the column. A line that names a companion series
+which holds no row of that line keeps its static rating too, and `decisions.md` names it.
+
 Four fields come from the sidecar. A line that reaches the translator without a sidecar
 record gets `length = 0.0` and `num_parallel = 1.0`, and the report says nothing about
 either. Check the length of each line if you plan to use it.
