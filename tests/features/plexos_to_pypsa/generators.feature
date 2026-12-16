@@ -238,6 +238,7 @@ Feature: Translate PLEXOS generators into a PyPSA network
       | Solar1,50,n/a,70,80,90,100,100,90,80,70,60,50 |
     When I run translate against "inputs/monthly.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA generator "Solar1" in "outputs/network.nc" has "p_nom" equal to 100
+    And the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 1 equal to 0.5
     And the log contains "cell(s) that state no number"
 
   Scenario: a generator whose availability profile could not be read keeps its static availability

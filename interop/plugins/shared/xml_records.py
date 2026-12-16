@@ -297,9 +297,24 @@ class _RecordWalk:
         """Where the record ends, or None where this tag does not end it."""
         if tag.kind is _TagKind.START:
             return self._find_unclosed_end(tag)
+        if tag.kind is _TagKind.EMPTY:
+            return self._find_empty_end(tag)
         if tag.kind is _TagKind.END:
             return self._find_closed_end(tag)
         return None
+
+    def _find_empty_end(self, tag: _Tag) -> _RecordEnd | None:
+        """Where the record ends, where an empty element proves that it never closed.
+
+        An empty element opens and closes at once, so it proves what a start tag of the same
+        name and the same depth proves, and it leaves the stack as it found it. A record of
+        empty fields, and a record that is one empty element, would otherwise end nowhere and
+        every record after the faulty one would travel inside it.
+        """
+        end = self._find_unclosed_end(tag)
+        if end is None:
+            self._open_names.pop()
+        return end
 
     def _find_unclosed_end(self, tag: _Tag) -> _RecordEnd | None:
         """Where the record that never closed ends, or None where this tag proves nothing."""

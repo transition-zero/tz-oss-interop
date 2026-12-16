@@ -168,6 +168,8 @@ def _build_read_orders(tables: RowsByTable) -> _ReadOrders:
         read_order = _parse_read_order(stated)
         if read_order is None:
             orders.unread[row[OBJECT_ID]] = str(stated)
+        else:
+            orders.unread.pop(row[OBJECT_ID], None)
         orders.by_object[row[OBJECT_ID]] = (
             _UNRANKED_READ_ORDER if read_order is None else read_order
         )
@@ -175,12 +177,12 @@ def _build_read_orders(tables: RowsByTable) -> _ReadOrders:
 
 
 def _parse_read_order(stated: object) -> float | None:
-    """The Read Order a Scenario states, or None where it states no number."""
+    """The Read Order a Scenario states, or None where it states no finite number."""
     try:
         read_order = float(str(stated))
     except ValueError:
         return None
-    return None if math.isnan(read_order) else read_order
+    return read_order if math.isfinite(read_order) else None
 
 
 def _build_scenario_tags(tables: RowsByTable) -> dict[str, list[str]]:

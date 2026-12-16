@@ -177,6 +177,28 @@ class DroppedRecords:
             )
         )
 
+    def record_series_without_a_row(self, relative: str, readers: list[str]) -> None:
+        """Record one Data File whose values reach no row of a series at all.
+
+        A file of a header alone, and a layout that no reshaper reads, both leave the series
+        empty, so the property of each reader keeps the value that the XML states.
+        """
+        self._errors.append(
+            EnergyModelValidationError(
+                validator=self._validator,
+                severity=ValidationSeverity.WARNING,
+                component=DATA_FILE_COMPONENT,
+                name=relative,
+                message=(
+                    f"the file yields no row of a series, so the values of {len(readers)} "
+                    f"property reference(s) keep the value the XML states beside them: "
+                    f"{name_a_few(readers)}"
+                ),
+                attribute=VALUE_ATTRIBUTE,
+                value=None,
+            )
+        )
+
     def record_incomplete_record(self, table: str, row_id: str, missing: list[str]) -> None:
         """Record one ``t_`` record that leaves out a field the readers of its table index."""
         self._errors.append(

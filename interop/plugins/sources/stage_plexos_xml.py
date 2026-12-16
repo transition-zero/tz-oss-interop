@@ -440,14 +440,16 @@ class StagePlexosXml(StagedSource):
                 scan, relative, rows, context, dropped
             ).items():
                 parts.setdefault(key, []).append(frame)
-        missing += _list_missing_timeslice_files(resolved.properties, spool)
+        missing += _list_missing_timeslice_files(
+            resolved.properties, spool, resolved.files_without_a_filename
+        )
         _report_missing_data_files(missing, dropped)
         _warn_about_names_read_beside_the_xml(spool.list_names_read_beside_the_xml())
         staged = {
             key: self._sink_series(key, frames, staging_dir / _TIME_SERIES_SUBDIR, chronology.index)
             for key, frames in parts.items()
         }
-        return _drop_empty_series(staged, rows_by_file)
+        return _drop_empty_series(staged, rows_by_file, dropped)
 
     def _stage_steps(
         self,
@@ -773,7 +775,9 @@ def _resolve_dataset(
     memberships = _resolve_memberships(tables, dropped)
     units = UnitConversions(stated_units(tables))
     properties = _resolve_properties(tables, memberships, selection.overlay, dropped, units)
-    from_files = build_rows_from_dated_files(properties.rows, dated_files, units)
+    from_files = build_rows_from_dated_files(
+        properties.rows, dated_files, units, properties.files_without_a_filename
+    )
     units.warn()
     in_force, stepped = apply_window(from_files.rows, selection.window)
     return _ResolvedDataset(
@@ -1013,7 +1017,9 @@ def _group_by_series_key(rows: _Rows) -> dict[tuple[str, str], _Rows]:
 
 
 def _drop_empty_series(
-    staged: dict[tuple[str, str], pl.LazyFrame], rows_by_file: dict[str, _Rows]
+    staged: dict[tuple[str, str], pl.LazyFrame],
+    rows_by_file: dict[str, _Rows],
+    dropped: DroppedRecords,
 ) -> dict[tuple[str, str], pl.LazyFrame]:
     """The staged series that hold a row. A series of no rows is no series, and is named.
 
@@ -1024,14 +1030,18 @@ def _drop_empty_series(
         if table.limit(1).collect().height:
             kept[key] = table
         else:
-            _warn_empty_series(key, rows_by_file)
+            _report_empty_series(key, rows_by_file, dropped)
     return kept
 
 
-def _warn_empty_series(key: tuple[str, str], rows_by_file: dict[str, _Rows]) -> None:
+def _report_empty_series(
+    key: tuple[str, str], rows_by_file: dict[str, _Rows], dropped: DroppedRecords
+) -> None:
+    """Record each Data File that reached no row of this series, and warn once for each."""
     for relative, rows in rows_by_file.items():
         owners = [row for row in rows if _build_group_key(row) == key]
         if owners:
+            dropped.record_series_without_a_row(relative, _list_readers(owners))
             warn_no_series(relative, owners)
 
 
@@ -1101,18 +1111,21 @@ def _build_reading(file: _MissingFile) -> str:
     return _READ_NO_FILE
 
 
-def _list_missing_timeslice_files(properties: _Rows, spool: _Spool) -> list[_MissingFile]:
+def _list_missing_timeslice_files(
+    properties: _Rows, spool: _Spool, without_a_filename: set[str]
+) -> list[_MissingFile]:
     """Each Data File that a Timeslice Include names and the source read no row from.
 
     The calendar reads such a file itself, so it reaches no series and the loop over the
-    series files names it nowhere.
+    series files names it nowhere. A Data File that states no file name reads no file at
+    all, so the stand-in path of it is no file the source looked for.
     """
     return [
         _MissingFile(
             relative, spool.find_attempt(relative), rows, spool.has_no_readable_row(relative)
         )
         for relative, rows in _group_by_timeslice_file(properties).items()
-        if spool.find_scan(relative) is None
+        if relative not in without_a_filename and spool.find_scan(relative) is None
     ]
 
 

@@ -274,6 +274,15 @@ _NO_BASE_IMPEDANCE_NOTE = (
     "the model states its impedance in ohms, and the voltage of the from-Node states no "
     "base impedance, so nothing converts the value and the per unit impedance takes 0.0"
 )
+_UNREPRESENTABLE_IMPEDANCE_NOTE = (
+    "the conversion of {property} onto the system base states no number a float holds, so "
+    "the per unit impedance takes 0.0"
+)
+_UNREPRESENTABLE_IMPEDANCE = SkipGroup(
+    counted="Line(s)",
+    reason="state an impedance that the conversion onto the system base cannot represent",
+    outcome="so the impedance of each one takes 0.0",
+)
 _NO_BASE_IMPEDANCE = SkipGroup(
     counted="Line(s)",
     reason="state an ohm impedance and run from a Node whose voltage states no base impedance",
@@ -491,9 +500,8 @@ def map_transmission(
     mapped = _list_bus_connected_lines(source.lines, inputs)
     _add_branches(translated, mapped, inputs, reporters, state)
     _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
-    unit = build_impedance_unit(network)
-    report_zero_impedance(reporters.link, mapped, unit)
-    report_no_reactance(reporters.link, mapped, unit)
+    report_zero_impedance(reporters.link, mapped, network)
+    report_no_reactance(reporters.link, mapped, network)
     _report_dated_impedance(reporters, inputs.stated_voltage_by_node, mapped, network)
     _warn_about_warned_lines(translated.warned_lines)
     return replace(
@@ -526,6 +534,7 @@ def _build_in_service_spans(state: State, lines: Sequence[StagedLine]) -> dict[s
         PlexosProperty.UNITS,
         PlexosProperty.UNITS_OUT,
         {line.name: _build_static_service(line) for line in lines},
+        subtrahend_floor=NO_OUTAGE,
     )
 
 
@@ -642,7 +651,11 @@ class _WindowValues(NamedTuple):
     @property
     def is_unbounded(self) -> bool:
         """Whether the dated rating of the line states no number at some snapshot."""
-        return self.series.is_unbounded(self.name, self.rating_property)
+        return self.is_property_unbounded(self.rating_property)
+
+    def is_property_unbounded(self, plexos_property: str) -> bool:
+        """Whether this dated property of the line states no number at some snapshot."""
+        return self.series.is_unbounded(self.name, plexos_property)
 
     @property
     def service(self) -> LineService:
@@ -737,11 +750,10 @@ def _report_dated_impedance(
     groups: dict[SiennaComponentReporter, list[StagedLine]] = defaultdict(list)
     for line in lines:
         groups[_choose_reporter(line, stated_voltages, reporters)].append(line)
-    unit = build_impedance_unit(network)
     dated = [
         line
         for reporter, grouped in groups.items()
-        for line in record_dated_impedance(reporter, grouped, unit, IMPEDANCE_PROPERTIES)
+        for line in record_dated_impedance(reporter, grouped, network, IMPEDANCE_PROPERTIES)
     ]
     warn_about_dated_impedance(dated)
 
@@ -834,11 +846,25 @@ def _warn_about_no_base_impedance(
     impedance: PlexosNetworkConvention,
 ) -> None:
     """Name one line whose ohm impedance the voltage of its from-Node cannot convert."""
+    if _has_unrepresentable_impedance(line, voltage, impedance):
+        translated.warned_lines.append(_WarnedLine(_UNREPRESENTABLE_IMPEDANCE, line.name))
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT or _has_base_impedance(voltage):
         return
     if not any(name in line.properties for name in IMPEDANCE_PROPERTIES):
         return
     translated.warned_lines.append(_WarnedLine(_NO_BASE_IMPEDANCE, line.name))
+
+
+def _has_unrepresentable_impedance(
+    line: StagedLine, voltage: float, impedance: PlexosNetworkConvention
+) -> bool:
+    """Whether one impedance the line states converts to no number a float holds."""
+    return any(
+        _find_per_unit_impedance(line.properties[name], voltage, impedance) is None
+        for name in IMPEDANCE_PROPERTIES
+        if name in line.properties and name not in line.unstaged
+        if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT or _has_base_impedance(voltage)
+    )
 
 
 def _report_line_losses(
@@ -850,13 +876,13 @@ def _report_line_losses(
 ) -> None:
     """Report each value of one line that a Sienna Line cannot carry."""
     _report_rating_below_zero(translated, reporter, line, window)
-    _report_static_rating_below_zero(translated, reporter, line, window.rating_property)
+    _report_static_rating_below_zero(translated, reporter, line, window, window.rating_property)
     _report_unread_dated_limit(translated, reporter, line, window, window.rating_property)
     _report_zero_rating_limit(translated, reporter, line, mapping.rating.value, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
-    _report_unbounded_rating(translated, reporter, line, window)
+    _report_unbounded_rating(translated, reporter, line, window, window.rating_property)
     _report_sampled_rating(translated, reporter, line, window)
     _report_banded_rating(translated, reporter, line, window)
 
@@ -1303,15 +1329,20 @@ def _report_static_rating_below_zero(
     translated: TranslatedTransmission,
     reporter: SiennaComponentReporter,
     line: StagedLine,
+    window: _WindowValues,
     plexos_property: str,
 ) -> None:
     """Say so where the flow limit that bounds the line falls below zero for the whole window.
 
     The limit that no branch reads bounds nothing, so a line of a `Max Rating` above zero
-    carries flow whatever its `Max Flow` says.
+    carries flow whatever its `Max Flow` says. A dated peak replaces the static value, so a
+    window that dates the limit above zero leaves the static value out of the mapping and
+    out of this reading.
     """
     stated = line.properties.get(plexos_property)
     if stated is None or stated >= NO_FLOW:
+        return
+    if window.find_usable_peak(line, plexos_property) is not None:
         return
     _record_against_line(
         translated,
@@ -1348,16 +1379,15 @@ def _report_unbounded_rating(
     reporter: SiennaComponentReporter,
     line: StagedLine,
     window: _WindowValues,
+    plexos_property: str,
 ) -> None:
-    """Say so where a dated rating states no number that a peak or a share can hold."""
-    if not window.is_unbounded:
+    """Say so where the dated limit the branch reads states no number a peak or a share holds."""
+    if not window.is_property_unbounded(plexos_property):
         return
     _record_against_line(
         translated,
         reporter,
-        _build_line_value(
-            line, window.rating_property, line.properties.get(window.rating_property)
-        ),
+        _build_line_value(line, plexos_property, line.properties.get(plexos_property)),
         _UNBOUNDED_RATING,
         _UNBOUNDED_RATING_NOTE,
     )
@@ -1466,14 +1496,14 @@ def _report_circuit_losses(
     window: _WindowValues,
 ) -> None:
     """Report each value of a line that steps voltage that the TransformerCircuit drops."""
-    _report_static_rating_below_zero(translated, reporter, line, window.rating_property)
+    _report_static_rating_below_zero(translated, reporter, line, window, window.rating_property)
     _report_unread_dated_limit(translated, reporter, line, window, window.rating_property)
     _report_branch_limit(translated, reporter, line, _CIRCUIT_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_rating_series(translated, reporter, line, window)
-    _report_unbounded_rating(translated, reporter, line, window)
+    _report_unbounded_rating(translated, reporter, line, window, window.rating_property)
     _report_banded_rating(translated, reporter, line, window)
 
 
@@ -1485,14 +1515,14 @@ def _report_link_losses(
 ) -> None:
     """Report each value of a transport line that the HVDC line drops."""
     bound_property = _choose_bound_property(line, window)
-    _report_static_rating_below_zero(translated, reporter, line, bound_property)
+    _report_static_rating_below_zero(translated, reporter, line, window, bound_property)
     _report_unread_dated_limit(translated, reporter, line, window, bound_property)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
     _report_lost_flow_bound(translated, reporter, line, window)
     _report_lost_reverse_bound(translated, reporter, line, window)
-    _report_unbounded_rating(translated, reporter, line, window)
+    _report_unbounded_rating(translated, reporter, line, window, bound_property)
     _report_banded_bound(translated, reporter, line, window)
 
 
@@ -1625,12 +1655,23 @@ def _derive_impedance(
     )
     converted = _find_per_unit_impedance(stated, voltage, impedance)
     if converted is None:
-        return Decision.default(0.0, _NO_BASE_IMPEDANCE_NOTE)
+        return Decision.default(
+            0.0, _build_lost_impedance_note(plexos_property, voltage, impedance)
+        )
     return Decision.derived(
         converted,
         [source],
         _choose_impedance_derivation(impedance).format(property=plexos_property),
     )
+
+
+def _build_lost_impedance_note(
+    plexos_property: str, voltage: float, impedance: PlexosNetworkConvention
+) -> str:
+    """Why one impedance of a line reached no per unit value."""
+    if impedance.impedance_unit is PlexosImpedanceUnit.OHM and not _has_base_impedance(voltage):
+        return _NO_BASE_IMPEDANCE_NOTE
+    return _UNREPRESENTABLE_IMPEDANCE_NOTE.format(property=plexos_property)
 
 
 def _find_per_unit_impedance(
@@ -1641,12 +1682,19 @@ def _find_per_unit_impedance(
     A per unit value moves from the base the model states to the Sienna system base. An
     ohm value divides by the base impedance of the from-Node voltage. A voltage that squares
     past the largest float, or down to zero, states no base impedance, and the answer is None.
+    A conversion that overflows the largest float states no number either, so it answers None
+    rather than writing an infinity onto the Sienna row.
     """
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
-        return stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva
+        return _build_finite(stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva)
     if not _has_base_impedance(voltage):
         return None
-    return stated * SYSTEM_BASE_MVA / (voltage * voltage)
+    return _build_finite(stated * SYSTEM_BASE_MVA / (voltage * voltage))
+
+
+def _build_finite(converted: float) -> float | None:
+    """The converted value, or None where it states no number a float holds."""
+    return converted if math.isfinite(converted) else None
 
 
 def _has_base_impedance(voltage: float) -> bool:
@@ -1822,7 +1870,10 @@ def _build_reverse_bound(line: StagedLine, bound: _FlowBound, window: _WindowVal
 
     A negative Min Flow states the reverse bound, at the deepest it reaches inside the window.
     A line that states none takes the bound either way where the bound holds either way.
+    A forward bound of zero is a limit the model states, so the line moves no power at all.
     """
+    if bound.megawatts == 0.0:
+        return 0.0
     min_flow = _find_min_flow(line, window)
     if min_flow is not None and min_flow < 0.0:
         return -min_flow

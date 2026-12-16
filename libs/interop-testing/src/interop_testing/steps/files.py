@@ -8,6 +8,7 @@ live in that framework's step module.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from pytest_bdd import given, parsers, then
@@ -123,7 +124,9 @@ def assert_report_names_place_of_byte(report: str, code: str, path: str) -> None
     """The report states the line and the column that the file itself holds the byte at."""
     place = build_place_of_byte(path, int(code, 16))
     actual = Path(report).read_text(encoding="utf-8")
-    assert place in actual, f"expected {report} to name {place!r}, got {actual!r}"
+    assert re.search(rf"{re.escape(place)}(?!\d)", actual), (
+        f"expected {report} to name {place!r}, got {actual!r}"
+    )
 
 
 @then(parsers.parse('the file "{path}" does not contain "{unexpected}"'))

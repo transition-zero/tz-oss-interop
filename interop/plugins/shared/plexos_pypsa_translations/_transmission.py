@@ -80,6 +80,7 @@ from interop.plugins.shared.plexos_user_mappings import (
     PlexosImpedanceUnit,
     PlexosNetworkConvention,
     build_impedance_unit,
+    build_property_unit,
 )
 from interop.plugins.shared.pypsa_constants import (
     DEFAULT_COMPONENT_ACTIVE,
@@ -237,12 +238,13 @@ _ZERO_FLOW_VOLTAGE_LAW = SkipGroup(
 )
 _NO_BASE_IMPEDANCE_NOTE = (
     "the model states its impedance in per unit, and the voltage of the bus this line runs "
-    "from states no base impedance, so nothing converts the value and it reaches no field"
+    "from states no base impedance, so nothing converts the value and the branch moves power "
+    "on its rating alone"
 )
 _NO_BASE_IMPEDANCE = SkipGroup(
     counted="Line(s)",
     reason="state a per unit impedance and run from a bus whose voltage states no base impedance",
-    outcome="so the impedance of each one reaches no field",
+    outcome="so each moves power on its rating alone",
 )
 _ZERO_RATING_LIMIT_NOTE = (
     "Enforce Limits is Never and the rating is 0.0, so the PyPSA flow limit stays at 0.0, "
@@ -686,26 +688,40 @@ def map_transmission(
     mappable = _record_skipped(reporters, source, built_bus_names(state))
     inputs = _build_branch_inputs(state, network, mappable)
     report_unstaged_lines(reporters.line, reporters.link, mappable)
-    unit = build_impedance_unit(network)
-    report_zero_impedance(reporters.link, mappable, unit)
-    report_no_reactance(reporters.link, mappable, unit)
-    report_dated_impedance(reporters.line, mappable, unit)
-    _report_no_base_impedance(reporters.line, _list_electrical(mappable), inputs, unit)
-    _write_lines(state, reporters.line, _list_electrical(mappable), inputs)
-    _write_links(state, reporters.link, _list_transport(mappable), inputs)
+    report_zero_impedance(reporters.link, mappable, network)
+    report_no_reactance(reporters.link, mappable, network)
+    report_dated_impedance(reporters.line, mappable, network)
+    unconverted = _list_unconverted_reactance(_list_electrical(mappable), inputs)
+    _report_no_base_impedance(reporters.link, unconverted, build_impedance_unit(network))
+    _write_lines(state, reporters.line, _list_solvable(mappable, unconverted), inputs)
+    _write_links(state, reporters.link, _list_transport(mappable) + unconverted, inputs)
 
 
-def _report_no_base_impedance(
-    reporter: DroppedValueRecorder, lines: list[StagedLine], inputs: _BranchInputs, unit: str
-) -> None:
-    """Record each per unit impedance that no base impedance converts, and warn once."""
-    unconverted = [
+def _list_unconverted_reactance(lines: list[StagedLine], inputs: _BranchInputs) -> list[StagedLine]:
+    """Each electrical line whose reactance no base impedance converts to an ohm value.
+
+    PyPSA solves no power flow over an AC line of zero reactance, so such a branch moves
+    power on its rating alone, as a line that states no reactance at all does.
+    """
+    return [
         line
         for line in lines
         if not inputs.build_impedance_base(line).is_convertible(
             line.properties.get(PlexosProperty.REACTANCE, _NO_IMPEDANCE)
         )
     ]
+
+
+def _list_solvable(lines: list[StagedLine], unconverted: list[StagedLine]) -> list[StagedLine]:
+    """The electrical lines that keep the PyPSA lines table, which a power flow can solve."""
+    names = {line.name for line in unconverted}
+    return [line for line in _list_electrical(lines) if line.name not in names]
+
+
+def _report_no_base_impedance(
+    reporter: DroppedValueRecorder, unconverted: list[StagedLine], unit: str
+) -> None:
+    """Record each per unit impedance that no base impedance converts, and warn once."""
     for line in unconverted:
         source = _build_line_source(
             line.name, PlexosProperty.REACTANCE, line.properties.get(PlexosProperty.REACTANCE), unit
@@ -761,6 +777,7 @@ def _build_in_service_spans(state: State, lines: list[StagedLine]) -> dict[str, 
         PlexosProperty.UNITS,
         PlexosProperty.UNITS_OUT,
         {line.name: _build_static_service(line) for line in lines},
+        subtrahend_floor=NO_OUTAGE,
     )
 
 
@@ -1063,20 +1080,20 @@ def _record_skipped(
 
 
 def report_dated_impedance(
-    reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str
+    reporter: DroppedValueRecorder, lines: list[StagedLine], network: PlexosNetworkConvention
 ) -> None:
     """Record each impedance the model dates, whose shape no destination field holds.
 
-    ``unit`` is the unit the model states its impedance in.
+    ``network`` states the unit of each impedance property the model gives.
     """
-    dated = record_dated_impedance(reporter, lines, unit, DATED_IMPEDANCE_PROPERTIES)
+    dated = record_dated_impedance(reporter, lines, network, DATED_IMPEDANCE_PROPERTIES)
     warn_about_dated_impedance(dated)
 
 
 def record_dated_impedance(
     reporter: DroppedValueRecorder,
     lines: list[StagedLine],
-    unit: str,
+    network: PlexosNetworkConvention,
     properties: tuple[str, ...],
 ) -> list[StagedLine]:
     """Record each dated impedance of these lines, and give back the lines that stated one.
@@ -1092,7 +1109,7 @@ def record_dated_impedance(
         if line.is_electrical and line.dated_impedance.intersection(properties)
     ]
     for line in dated:
-        _record_dated_impedance(reporter, line, unit, properties)
+        _record_dated_impedance(reporter, line, network, properties)
     return dated
 
 
@@ -1102,7 +1119,10 @@ def warn_about_dated_impedance(lines: list[StagedLine]) -> None:
 
 
 def _record_dated_impedance(
-    reporter: DroppedValueRecorder, line: StagedLine, unit: str, properties: tuple[str, ...]
+    reporter: DroppedValueRecorder,
+    line: StagedLine,
+    network: PlexosNetworkConvention,
+    properties: tuple[str, ...],
 ) -> None:
     for plexos_property in sorted(line.dated_impedance.intersection(properties)):
         reporter.record_dropped(
@@ -1111,38 +1131,40 @@ def _record_dated_impedance(
                 line.name,
                 plexos_property,
                 line.properties.get(plexos_property),
-                unit,
+                build_property_unit(plexos_property, network),
             ),
             DATED_IMPEDANCE_NOTE,
         )
 
 
-def report_no_reactance(reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str) -> None:
+def report_no_reactance(
+    reporter: DroppedValueRecorder, lines: list[StagedLine], network: PlexosNetworkConvention
+) -> None:
     """Record each impedance of a Line that states no solvable reactance, and warn once.
 
-    ``unit`` is the unit the model states its impedance in.
+    ``network`` states the unit of each impedance property the model gives.
     """
     unsolvable = [line for line in lines if line.has_no_reactance]
     for line in unsolvable:
-        _record_impedance(reporter, line, unit, NO_REACTANCE_NOTE)
+        _record_impedance(reporter, line, network, NO_REACTANCE_NOTE)
     warn_about_groups((NO_REACTANCE_SKIP, line.name) for line in unsolvable)
 
 
 def report_zero_impedance(
-    reporter: DroppedValueRecorder, lines: list[StagedLine], unit: str
+    reporter: DroppedValueRecorder, lines: list[StagedLine], network: PlexosNetworkConvention
 ) -> None:
     """Record each zero impedance that sent a Line down the transport path, and warn once.
 
-    ``unit`` is the unit the model states its impedance in.
+    ``network`` states the unit of each impedance property the model gives.
     """
     zero = [line for line in lines if line.is_zero_impedance]
     for line in zero:
-        _record_impedance(reporter, line, unit, ZERO_IMPEDANCE_NOTE)
+        _record_impedance(reporter, line, network, ZERO_IMPEDANCE_NOTE)
     warn_about_groups((ZERO_IMPEDANCE_SKIP, line.name) for line in zero)
 
 
 def _record_impedance(
-    reporter: DroppedValueRecorder, line: StagedLine, unit: str, note: str
+    reporter: DroppedValueRecorder, line: StagedLine, network: PlexosNetworkConvention, note: str
 ) -> None:
     """Record each impedance the line states that the transport path has no field for."""
     for plexos_property in IMPEDANCE_PROPERTIES:
@@ -1153,7 +1175,7 @@ def _record_impedance(
                     line.name,
                     plexos_property,
                     line.properties[plexos_property],
-                    unit,
+                    build_property_unit(plexos_property, network),
                 ),
                 note,
             )
@@ -1307,8 +1329,12 @@ def _derive_s_nom(line: StagedLine, window: _LineWindow) -> Decision:
 
 
 def _choose_rating_reading(line: StagedLine, window: _LineWindow) -> _LimitReading:
-    """The limit that rates an electrical line, which is its Max Rating where it states one."""
-    if window.has_stated_value(line, PlexosProperty.MAX_RATING):
+    """The limit that rates an electrical line, which is the first one that states a bound.
+
+    A Max Rating answers first, and a Max Rating that reaches no number the line can use, such
+    as one that every band of it states in a data file, leaves the Max Flow to rate the line.
+    """
+    if _find_bound(line, window, _MAX_RATING_AS_S_NOM) is not None:
         return _MAX_RATING_AS_S_NOM
     return _MAX_FLOW_AS_S_NOM
 
@@ -1402,9 +1428,14 @@ def _derive_marginal_cost(line: StagedLine) -> Decision:
 
 
 def _is_rated_by_thermal_limit(line: StagedLine, window: _LineWindow) -> bool:
-    """Whether the line names no Max Flow and takes its bound from a stated Max Rating."""
-    return not window.has_stated_value(line, PlexosProperty.MAX_FLOW) and window.has_stated_value(
-        line, PlexosProperty.MAX_RATING
+    """Whether the line reads no bound from a Max Flow and reads one from a Max Rating.
+
+    A Max Flow that reaches no number the line can use, such as one that every band of it
+    states in a data file, leaves the Max Rating to bound the line.
+    """
+    return (
+        _find_bound(line, window, _MAX_FLOW_AS_P_NOM) is None
+        and _find_bound(line, window, _MAX_RATING_AS_P_NOM) is not None
     )
 
 

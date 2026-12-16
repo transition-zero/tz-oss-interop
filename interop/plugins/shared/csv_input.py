@@ -392,7 +392,7 @@ def _write_repaired_lines(
     for number, line in enumerate(source, start=1):
         reason = found.reasons.get(number)
         if found.wants_quoted_line(number, reason):
-            target.write(_build_quoted_line(line))
+            target.write(_build_quoted_line(number, line))
         else:
             target.write(_build_kept_line(line))
     for number, reason in sorted(found.reasons.items()):
@@ -420,12 +420,17 @@ def _build_kept_line(line: str) -> str:
     return _build_line_content(line) + _build_readable_line_end(line)
 
 
-def _build_quoted_line(line: str) -> str:
-    """The line with each field of it quoted as the rules state, and a line end Polars reads."""
-    fields = _build_fields(_build_line_content(line)).fields
+def _build_quoted_line(number: int, line: str) -> str:
+    """The line with each field of it quoted as the rules state, and a line end Polars reads.
+
+    The byte order mark of the first line stays in front of the fields, because it belongs
+    to the file and not to the first field.
+    """
+    fields = _build_fields(_build_scanned_content(number, line)).fields
     target = io.StringIO(newline="")
     csv.writer(target, delimiter=_DELIMITER, lineterminator="").writerow(fields)
-    return target.getvalue() + _build_readable_line_end(line)
+    mark = _BOM if number == 1 and _build_line_content(line).startswith(_BOM) else ""
+    return mark + target.getvalue() + _build_readable_line_end(line)
 
 
 def _build_readable_line_end(line: str) -> str:
@@ -546,7 +551,17 @@ def _record_ragged_lines(handle: IO[str], faults: ParseFaults) -> None:
     inside its quotes does not shift every line that the report names after it.
     """
     with _set_field_limit():
-        _record_rows(csv.reader(handle, delimiter=_DELIMITER), faults)
+        _record_rows(csv.reader(_build_lines_without_mark(handle), delimiter=_DELIMITER), faults)
+
+
+def _build_lines_without_mark(handle: IO[str]) -> Iterator[str]:
+    """Each line of the file, without the byte order mark that opens the first one.
+
+    The mark belongs to the file and not to the first field, so a quoted header that
+    carries it states the fields of the file and not one field more.
+    """
+    for number, line in enumerate(handle, start=1):
+        yield line.removeprefix(_BOM) if number == 1 else line
 
 
 @contextmanager

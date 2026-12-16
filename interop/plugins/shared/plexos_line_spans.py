@@ -77,6 +77,7 @@ def build_difference_spans(
     minuend_property: str,
     subtrahend_property: str,
     statics: Mapping[str, StaticPair],
+    subtrahend_floor: float | None = None,
 ) -> dict[str, DifferenceSpan]:
     """The span of one property less another, snapshot by snapshot, for each line that dates one.
 
@@ -84,9 +85,12 @@ def build_difference_spans(
     difference is a number the line really holds at some snapshot. A side that the model
     replicates reads at its most favourable, because the difference answers whether the line
     is ever in service.
+
+    A caller that reads a count the model states no value below gives `subtrahend_floor`, and
+    each dated value of that side clamps at it, as the static side of the pair already does.
     """
     minuend = _find_highest_of_snapshot(state, minuend_property, _MINUEND)
-    subtrahend = _find_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND)
+    subtrahend = _find_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND, subtrahend_floor)
     if minuend is None and subtrahend is None:
         return {}
     return _build_spans_with_sides(
@@ -104,12 +108,17 @@ def _find_highest_of_snapshot(
     return _build_rows_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).max().alias(alias))
 
 
-def _find_lowest_of_snapshot(state: State, plexos_property: str, alias: str) -> pl.LazyFrame | None:
-    """The lowest value this property takes at each snapshot of each line."""
+def _find_lowest_of_snapshot(
+    state: State, plexos_property: str, alias: str, floor: float | None = None
+) -> pl.LazyFrame | None:
+    """The lowest value this property takes at each snapshot of each line, at or above `floor`."""
     staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
     if staged is None:
         return None
-    return _build_rows_by_snapshot(staged, pl.col(StagedTimeSeriesCol.VALUE).min().alias(alias))
+    value = pl.col(StagedTimeSeriesCol.VALUE)
+    if floor is not None:
+        value = value.clip(lower_bound=floor)
+    return _build_rows_by_snapshot(staged, value.min().alias(alias))
 
 
 def _build_rows_by_snapshot(staged: pl.LazyFrame, value: pl.Expr) -> pl.LazyFrame:

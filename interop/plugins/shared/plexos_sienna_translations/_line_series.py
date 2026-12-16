@@ -118,7 +118,11 @@ NO_LINE_SERIES = LineSeries(
 
 
 def build_line_series(state: State) -> LineSeries:
-    """The staged rating series of every line, with the peak of each line in each property."""
+    """The staged rating series of every line, with the peak of each line in each property.
+
+    A property that states no number at some snapshot holds no share, so it keeps no peak
+    either, whatever the numbers of its other snapshots reach.
+    """
     table_by_property = _build_staged_tables(state)
     if not table_by_property:
         return NO_LINE_SERIES
@@ -133,7 +137,7 @@ def build_line_series(state: State) -> LineSeries:
         unbounded |= _build_keys(staged, plexos_property, _express_unbounded())
     return LineSeries(
         table_by_property=table_by_property,
-        peak_by_line=peak_by_line,
+        peak_by_line={key: peak for key, peak in peak_by_line.items() if key not in unbounded},
         lines_below_zero=frozenset(below_zero),
         sampled_lines=frozenset(sampled),
         unbounded_lines=frozenset(unbounded),

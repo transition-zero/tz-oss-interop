@@ -164,11 +164,7 @@ class StageSiennaSystemJson(StagesExtensionsSidecar, StagedSource):
         self, system: dict[str, Any], h5_path: Location, staging_dir: Path
     ) -> StagedSystem:
         with self._fs.open_read(h5_path) as h5_file:
-            return read_binary_container(
-                lambda: stage_system(system, h5_file, staging_dir),
-                location_name(h5_path),
-                INFRASTORE_COMPANION,
-            )
+            return stage_system(system, h5_file, staging_dir, location_name(h5_path))
 
 
 class StagedSystem(NamedTuple):
@@ -178,17 +174,24 @@ class StagedSystem(NamedTuple):
     time_series: dict[tuple[str, str], pl.LazyFrame]
 
 
-def stage_system(system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path) -> StagedSystem:
+def stage_system(
+    system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path, h5_name: str
+) -> StagedSystem:
     """Stage one system JSON and its HDF5 companion into lazy scans under ``staging_dir``.
 
     Every frame it returns scans a path under ``staging_dir``, so two systems staged into
     one directory would each read whichever wrote last. An ensemble gives each replication
     a directory of its own.
+
+    ``h5_name`` names the companion in the fault of a read that stopped. The topology stages
+    outside that wrapper, because it reads the system document and never the companion, so a
+    fault of the document names the document.
     """
-    return StagedSystem(
-        topology=stage_topology(system, staging_dir),
-        time_series=_stage_time_series(system, h5_file, staging_dir),
+    topology = stage_topology(system, staging_dir)
+    time_series = read_binary_container(
+        lambda: _stage_time_series(system, h5_file, staging_dir), h5_name, INFRASTORE_COMPANION
     )
+    return StagedSystem(topology=topology, time_series=time_series)
 
 
 def stage_topology(system: dict[str, Any], staging_dir: Path) -> dict[str, pl.LazyFrame]:

@@ -21,7 +21,6 @@ import polars as pl
 from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
-from interop.plugins.shared.binary_input import INFRASTORE_COMPANION, read_binary_container
 from interop.plugins.shared.constants import StagedTimeSeriesCol
 from interop.plugins.shared.ensemble_manifest import (
     ENSEMBLE_MANIFEST_FILENAME,
@@ -107,10 +106,11 @@ class StageSiennaSystemJsonEnsemble(StagesExtensionsSidecar, StagedSource):
         with self._fs.open_read(system_path) as system_file:
             system = read_system_document(system_file, faults.build_faults(replication.filename))
         with self._fs.open_read(h5_path) as h5_file:
-            staged = read_binary_container(
-                lambda: stage_system(system, h5_file, staging_dir / "samples" / replication.sample),
+            staged = stage_system(
+                system,
+                h5_file,
+                staging_dir / "samples" / replication.sample,
                 location_name(h5_path),
-                INFRASTORE_COMPANION,
             )
         return StagedReplication(replication.sample, staged.topology, staged.time_series)
 

@@ -16,6 +16,9 @@ Three readings of a model give that, and this validator tells them apart:
 - The Fuel is priced and names an Emission, and states no `Production Rate`, or states it
   as 0, so the carbon term alone vanishes.
 
+A value below zero removes no term, so it takes a reading of its own: the generator prices
+below its VO&M charge, or its carbon term is negative.
+
 The validator reads the fuel that the translation burns, which is the first Fuel the
 generator names. A second Fuel reaches no marginal cost, so this names none of them.
 
@@ -26,6 +29,7 @@ the model leaves out and decides what to add.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import ClassVar
 
 from pydantic import BaseModel
@@ -53,11 +57,28 @@ _NO_PRICE_MESSAGE = (
     "is burnt by {count} generator(s) and states no Price, as a value and as a series, so "
     "each of them prices its fuel at 0 and loses the fuel term of its marginal cost"
 )
+_NEGATIVE_HEAT_RATE_MESSAGE = (
+    "burns fuel {fuel} and the heat rate that the translation reads is below 0, so its fuel "
+    "cost and its carbon cost are both negative and it prices below its VO&M charge"
+)
 _NO_PRODUCTION_RATE_MESSAGE = (
     "is priced, names the Emission {emission} and states no Production Rate above 0, so the "
     "carbon cost of each generator that burns it is left out"
 )
 
+_NEGATIVE_PRODUCTION_RATE_MESSAGE = (
+    "is priced, names the Emission {emission} and states a Production Rate below 0, so the "
+    "carbon cost of each generator that burns it is negative"
+)
+
+_NEGATIVE_HEAT_RATE_WARNING = (
+    "plexos: %d Generator(s) burn a fuel and read a heat rate below 0, so each prices below "
+    "its VO&M charge: %s"
+)
+_NEGATIVE_PRODUCTION_RATE_WARNING = (
+    "plexos: %d priced Fuel(s) name an Emission and state a Production Rate below 0, so the "
+    "carbon cost of each generator that burns them is negative: %s"
+)
 _NO_HEAT_RATE_WARNING = (
     "plexos: %d Generator(s) burn a fuel and read no heat rate above 0, so each prices at "
     "its VO&M charge alone: %s"
@@ -92,18 +113,34 @@ class PlexosFuelCosts(Validator):
         self._report_fuels_without_a_production_rate(state, lookups)
 
     def _report_generators_without_a_heat_rate(self, state: State, lookups: Lookups) -> None:
-        """Name each generator that joins a Fuel and states neither heat rate property."""
-        named = _list_generators_without_a_heat_rate(lookups)
+        """Name each generator that joins a Fuel and reads no heat rate above zero."""
+        self._report_heat_rate_readings(
+            state,
+            _list_generators_without_a_heat_rate(lookups),
+            _NO_HEAT_RATE_MESSAGE,
+            _NO_HEAT_RATE_WARNING,
+        )
+        self._report_heat_rate_readings(
+            state,
+            _list_generators_with_a_negative_heat_rate(lookups),
+            _NEGATIVE_HEAT_RATE_MESSAGE,
+            _NEGATIVE_HEAT_RATE_WARNING,
+        )
+
+    def _report_heat_rate_readings(
+        self, state: State, named: list[tuple[str, str]], message: str, warning: str
+    ) -> None:
+        """Name each generator of one heat rate reading, and write the warning of that reading."""
         for name, fuel in named:
             self.emit_validation_error(
                 state,
                 ValidationSeverity.WARNING,
                 str(PlexosClass.GENERATOR),
                 name,
-                _NO_HEAT_RATE_MESSAGE.format(fuel=fuel),
+                message.format(fuel=fuel),
                 attribute=PlexosProperty.HEAT_RATE,
             )
-        _warn(_NO_HEAT_RATE_WARNING, [name for name, _ in named])
+        _warn(warning, [name for name, _ in named])
 
     def _report_fuels_without_a_price(self, state: State, lookups: Lookups) -> None:
         """Name each fuel a generator burns that states no price, as a value or a series."""
@@ -120,18 +157,34 @@ class PlexosFuelCosts(Validator):
         _warn(_NO_PRICE_WARNING, sorted(counts))
 
     def _report_fuels_without_a_production_rate(self, state: State, lookups: Lookups) -> None:
-        """Name each priced fuel that names an Emission and states no production rate."""
-        named = _list_fuels_without_a_production_rate(lookups)
+        """Name each priced fuel that names an Emission and states no production rate above zero."""
+        self._report_production_rate_readings(
+            state,
+            _list_fuels_without_a_production_rate(lookups),
+            _NO_PRODUCTION_RATE_MESSAGE,
+            _NO_PRODUCTION_RATE_WARNING,
+        )
+        self._report_production_rate_readings(
+            state,
+            _list_fuels_with_a_negative_production_rate(lookups),
+            _NEGATIVE_PRODUCTION_RATE_MESSAGE,
+            _NEGATIVE_PRODUCTION_RATE_WARNING,
+        )
+
+    def _report_production_rate_readings(
+        self, state: State, named: list[tuple[str, str]], message: str, warning: str
+    ) -> None:
+        """Name each fuel of one production rate reading, and write the warning of that reading."""
         for fuel, emission in named:
             self.emit_validation_error(
                 state,
                 ValidationSeverity.WARNING,
                 str(PlexosClass.FUEL),
                 fuel,
-                _NO_PRODUCTION_RATE_MESSAGE.format(emission=emission),
+                message.format(emission=emission),
                 attribute=PlexosProperty.PRODUCTION_RATE,
             )
-        _warn(_NO_PRODUCTION_RATE_WARNING, [fuel for fuel, _ in named])
+        _warn(warning, [fuel for fuel, _ in named])
 
 
 def _warn(template: str, names: list[str]) -> None:
@@ -141,12 +194,41 @@ def _warn(template: str, names: list[str]) -> None:
 
 
 def _list_generators_without_a_heat_rate(lookups: Lookups) -> list[tuple[str, str]]:
-    """Each generator that names a fuel and states no heat rate, with the fuel it would burn."""
+    """Each generator that names a fuel and reads a heat rate of zero, or none at all.
+
+    A heat rate below zero removes no term of the marginal cost, so it takes the reading of
+    its own and never this one.
+    """
     return sorted(
         (name, fuels[0])
         for name, fuels in lookups.gen_fuels.items()
-        if fuels and not _has_heat_rate(lookups.gen_props.get(name, {}))
+        if fuels
+        and not _has_heat_rate(lookups.gen_props.get(name, {}))
+        and not _is_below_zero(_find_heat_rate(lookups.gen_props.get(name, {})))
     )
+
+
+def _list_generators_with_a_negative_heat_rate(lookups: Lookups) -> list[tuple[str, str]]:
+    """Each generator that names a fuel and reads a heat rate below zero, with that fuel."""
+    return sorted(
+        (name, fuels[0])
+        for name, fuels in lookups.gen_fuels.items()
+        if fuels and _is_below_zero(_find_heat_rate(lookups.gen_props.get(name, {})))
+    )
+
+
+def _is_below_zero(stated: float | None) -> bool:
+    """Whether the model states this value, and states it below zero."""
+    return stated is not None and stated < 0.0
+
+
+def _find_heat_rate(properties: dict[str, float]) -> float | None:
+    """The heat rate the translation reads, which is the first one the generator states."""
+    for name in HEAT_RATE_PROPERTIES:
+        stated = properties.get(name)
+        if stated is not None:
+            return stated
+    return None
 
 
 def _has_heat_rate(properties: dict[str, float]) -> bool:
@@ -194,11 +276,23 @@ def _has_price(fuel: str, lookups: Lookups) -> bool:
 
 
 def _list_fuels_without_a_production_rate(lookups: Lookups) -> list[tuple[str, str]]:
-    """Each priced fuel that names an Emission and states no production rate above zero."""
+    """Each priced fuel that names an Emission and states no production rate at all, or zero."""
+    return _list_priced_fuels(lookups, lambda rate: rate == 0.0)
+
+
+def _list_fuels_with_a_negative_production_rate(lookups: Lookups) -> list[tuple[str, str]]:
+    """Each priced fuel that names an Emission and states a production rate below zero."""
+    return _list_priced_fuels(lookups, lambda rate: rate < 0.0)
+
+
+def _list_priced_fuels(
+    lookups: Lookups, wants_rate: Callable[[float], bool]
+) -> list[tuple[str, str]]:
+    """Each priced fuel that names an Emission and whose production rate `wants_rate` keeps."""
     return sorted(
         (fuel, lookups.fuel_to_emission[fuel])
         for fuel in set(_list_burnt_fuels(lookups))
         if fuel in lookups.fuel_to_emission
         and _has_price(fuel, lookups)
-        and lookups.fuel_props.get(fuel, {}).get(PlexosProperty.PRODUCTION_RATE, 0.0) <= 0.0
+        and wants_rate(lookups.fuel_props.get(fuel, {}).get(PlexosProperty.PRODUCTION_RATE, 0.0))
     )

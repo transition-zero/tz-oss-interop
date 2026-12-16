@@ -7,6 +7,7 @@ needs a check the published vocabulary does not cover can do the same.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -19,15 +20,22 @@ def build_place_of_byte(path: str | Path, byte: int) -> str:
     made the place up cannot pass.
     """
     data = Path(path).read_bytes()
-    at = data.index(bytes([byte]))
-    return _build_place(data, at)
+    needle = bytes([byte])
+    assert data.count(needle) == 1, (
+        f"expected {path} to state the byte {byte:#04x} once, got {data.count(needle)} times"
+    )
+    return _build_place(data, data.index(needle))
+
+
+_LINE_END = re.compile(rb"\r\n|\n|\r")
 
 
 def _build_place(data: bytes, at: int) -> str:
-    start = data.rfind(b"\n", 0, at) + 1
-    line = data.count(b"\n", 0, at) + 1
+    """The place of the byte at ``at``, counting a line end of any of the three forms."""
+    ends = [end.end() for end in _LINE_END.finditer(data, 0, at)]
+    start = ends[-1] if ends else 0
     column = len(data[start:at].decode("utf-8", errors="replace"))
-    return f"line {line}, column {column}"
+    return f"line {len(ends) + 1}, column {column}"
 
 
 def read_json(path: str | Path) -> Any:

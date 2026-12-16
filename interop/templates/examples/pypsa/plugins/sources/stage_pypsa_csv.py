@@ -42,7 +42,6 @@ class StagePypsaCsv(StagedSource):
 
     def __init__(self, fs: FilesystemPort) -> None:
         self._fs = fs
-        self._faults = ParseFaultLog(self.name)
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         if not isinstance(params, StagePypsaCsvParams):
@@ -50,14 +49,15 @@ class StagePypsaCsv(StagedSource):
                 f"{type(self).__name__} requires {StagePypsaCsvParams.__name__}, "
                 f"got {type(params).__name__}"
             )
-        # One run of a source is one report, so each run starts its own log.
-        self._faults = ParseFaultLog(self.name)
+        # One run of a source is one report, so each run starts its own log, and each read
+        # takes it as an argument rather than finding it on the instance.
+        faults = ParseFaultLog(self.name)
         folder = params.path
-        snapshots = self._read_snapshots(folder)
+        snapshots = self._read_snapshots(folder, faults)
 
         topology: dict[str, pl.LazyFrame] = {}
         for component in _COMPONENTS:
-            frame = self._read_csv(folder / f"{component}.csv")
+            frame = self._read_csv(folder / f"{component}.csv", faults)
             if frame is not None:
                 topology[component] = self._stage(
                     frame, staging_dir / "topology" / f"{component}.parquet"
@@ -65,7 +65,7 @@ class StagePypsaCsv(StagedSource):
 
         time_series: dict[tuple[str, str], pl.LazyFrame] = {}
         for component, attribute in _TIME_SERIES:
-            reshaped = self._read_time_series(folder, component, attribute, snapshots)
+            reshaped = self._read_time_series(folder, component, attribute, snapshots, faults)
             if reshaped is not None:
                 time_series[(component, attribute)] = self._stage(
                     reshaped, staging_dir / "time_series" / component / f"{attribute}.parquet"
@@ -75,7 +75,7 @@ class StagePypsaCsv(StagedSource):
             staging_dir=staging_dir,
             source_topology=topology,
             source_time_series=time_series,
-            validation_errors=self._faults.errors,
+            validation_errors=faults.errors,
         )
 
     def _stage(self, frame: pl.DataFrame, out: Path) -> pl.LazyFrame:
@@ -89,25 +89,30 @@ class StagePypsaCsv(StagedSource):
         frame.write_parquet(out)
         return pl.scan_parquet(out)
 
-    def _read_csv(self, path: Path) -> pl.DataFrame | None:
+    def _read_csv(self, path: Path, faults: ParseFaultLog) -> pl.DataFrame | None:
         try:
             data = self._fs.read_bytes(path)
         except FileNotFoundError:
             return None
         # Every source reads through a tolerant reader: a row of the wrong width costs its
         # own fields and never the whole file.
-        return read_csv_tolerantly(data, self._faults.build_faults(str(path)))
+        return read_csv_tolerantly(data, faults.build_faults(str(path)))
 
-    def _read_snapshots(self, folder: Path) -> pl.Series:
-        frame = self._read_csv(folder / "snapshots.csv")
+    def _read_snapshots(self, folder: Path, faults: ParseFaultLog) -> pl.Series:
+        frame = self._read_csv(folder / "snapshots.csv", faults)
         if frame is None:
             raise ValueError(f"{folder}/snapshots.csv is required to stage time series")
         return frame["snapshot"].str.to_datetime().alias("snapshot")
 
     def _read_time_series(
-        self, folder: Path, component: str, attribute: str, snapshots: pl.Series
+        self,
+        folder: Path,
+        component: str,
+        attribute: str,
+        snapshots: pl.Series,
+        faults: ParseFaultLog,
     ) -> pl.DataFrame | None:
-        frame = self._read_csv(folder / f"{component}-{attribute}.csv")
+        frame = self._read_csv(folder / f"{component}-{attribute}.csv", faults)
         if frame is None:
             return None
         # Drop PyPSA's integer snapshot-position index (first column), attach the

@@ -447,9 +447,10 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 0
     And the log contains "state a flow limit below zero for the whole run"
 
-  Scenario: a per unit impedance from a bus of no voltage reaches no field, and the run says so
+  Scenario: a per unit impedance from a bus of no voltage moves the branch to a link
     A per unit impedance converts against the base impedance of the from-bus voltage, so a
-    voltage of zero gives no base to convert against.
+    voltage of zero gives no base to convert against. PyPSA solves no power flow over an AC
+    line of zero reactance, so the branch moves power on its rating alone.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 0
@@ -458,7 +459,8 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And the model is saved as "inputs/model.xml"
     And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the PyPSA network "outputs/network.nc" has no lines
     And the log contains "run from a bus whose voltage states no base impedance"
 
   Scenario: a count of circuits out below zero gives the line no more flow than its rating
@@ -518,9 +520,10 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 500
     And the log contains "date the flow limit that their branch does not read"
 
-  Scenario: a voltage that no base impedance follows leaves the line at the default
+  Scenario: a voltage that no base impedance follows moves the branch to a link
     A per unit impedance multiplies by the voltage squared, and a voltage of 1e200 squares
-    past the largest number a computer holds, so no base converts the value.
+    past the largest number a computer holds, so no base converts the value and the branch
+    moves power on its rating alone.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 1e200
@@ -530,8 +533,8 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And the model is saved as "inputs/model.xml"
     And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
-    And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the PyPSA network "outputs/network.nc" has no lines
     And the log contains "run from a bus whose voltage states no base impedance"
 
   Scenario: a reverse limit above the forward limit of a snapshot says so

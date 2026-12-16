@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
 from interop.core.reporting import EventRecorder
-from interop.plugins.shared.binary_input import INFRASTORE_COMPANION, read_binary_container
 from interop.plugins.shared.constants import Framework, StagedTimeSeriesCol
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
 from interop.plugins.shared.json_input import read_json_object
@@ -131,11 +130,7 @@ class StageSiennaPortfolioJson(StagesExtensionsSidecar, StagedSource):
         self, system: dict[str, Any], h5_path: Location, staging_dir: Path
     ) -> StagedSystem:
         with self._fs.open_read(h5_path) as h5_file:
-            return read_binary_container(
-                lambda: stage_system(system, h5_file, staging_dir),
-                location_name(h5_path),
-                INFRASTORE_COMPANION,
-            )
+            return stage_system(system, h5_file, staging_dir, location_name(h5_path))
 
     def _stage_portfolio_series(
         self,

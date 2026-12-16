@@ -389,6 +389,21 @@ Feature: PLEXOS to Sienna, in one hop
     And the file "decisions.md" does not contain "file-backed Load profile -> a max_active_power time series"
     And the log contains "1 load profile(s) peak at 0 MW and fall below it, so no max_active_power scales them and each is left out: North_load"
 
+  Scenario: a Max Flow of zero holds the line at no rating against its Min Flow
+    A stated zero is a limit the model states, so the line moves no power at all, and the
+    reverse flow that a negative Min Flow opens closes with it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North_Node" to "South_Node" with max flow 0 min flow -40
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "rating" set to 0.0
+
   Scenario: the units basis of each Sienna type is stated
     Given a Plexos model
     And the model contains region "North"

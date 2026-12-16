@@ -15,7 +15,8 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from interop.core.user_mappings import UserMappings
-from interop.plugins.shared.constants import UNIT_OHM, UNIT_PER_UNIT
+from interop.plugins.shared.constants import UNIT_OHM, UNIT_PER_UNIT, UNIT_SIEMENS
+from interop.plugins.shared.plexos_constants import PlexosProperty
 
 
 class PlexosImpedanceUnit(StrEnum):
@@ -59,7 +60,20 @@ class PlexosNetworkMappings(UserMappings):
 
 
 def build_impedance_unit(network: PlexosNetworkConvention) -> str:
-    """The unit the model states a Resistance, a Reactance or a Susceptance in."""
+    """The unit the model states a Resistance or a Reactance in."""
     if network.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
         return UNIT_PER_UNIT
     return UNIT_OHM
+
+
+def build_property_unit(plexos_property: str, network: PlexosNetworkConvention) -> str:
+    """The unit the model states one impedance property in.
+
+    A Susceptance is an admittance, so a model that states its impedance in ohms states its
+    Susceptance in siemens.
+    """
+    if plexos_property == PlexosProperty.SUSCEPTANCE:
+        if network.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
+            return UNIT_PER_UNIT
+        return UNIT_SIEMENS
+    return build_impedance_unit(network)

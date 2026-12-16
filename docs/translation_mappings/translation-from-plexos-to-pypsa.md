@@ -15,7 +15,11 @@ It gives the source of each field.
 > A generator whose `Fuel` or category has no row in that file does not reach the network,
 > and `decisions.md` names it. The archived `plexos-to-pypsa-direct` pipeline writes the
 > network with no Sienna hop in between. It reads no carrier mappings, and every field of
-> a line in this document reaches it by the same rule.
+> a line in this document reaches it by the same field of PyPSA. The two routes read an
+> outage differently: the direct route writes the derate of a partial outage as an
+> `s_max_pu` series, and the route through Sienna keeps the line available and names the
+> lost outage, because no Sienna field carries that shape. Each statement below about an
+> outage series is the behaviour of the direct route.
 
 ---
 
@@ -323,8 +327,10 @@ as a banded rating does. `decisions.md` names each line that loses that shape.
 The `network` section refuses an `impedance_base_mva` that is not a finite number above
 zero, because every per unit impedance divides by it. A per unit impedance converts against
 the base impedance of the from-bus voltage. A voltage that squares to zero, or past the
-largest number a computer holds, states no base impedance, so the value reaches no field,
-the line keeps the translator default, and `decisions.md` names the line.
+largest number a computer holds, states no base impedance, so the value reaches no field.
+PyPSA solves no power flow over an AC line of zero reactance, so such a branch becomes a
+`Link` and moves power on its rating alone, as a line that states no reactance at all does,
+and `decisions.md` names the line.
 
 A dated flow limit that states no number at some snapshot holds no peak either, so the
 line carries no share series and keeps the limit that it states for the whole run.

@@ -97,7 +97,7 @@ def write_declared_encoding(path: Path, name: str) -> None:
     and the readers here read every byte as UTF-8.
     """
     data = path.read_bytes()
-    start = data.index(b"encoding=")
+    start = _require_occurrence(data, "encoding=", path)
     quote = data[start + len(b"encoding=") : start + len(b"encoding=") + 1]
     end = data.index(quote, start + len(b"encoding=") + 1)
     path.write_bytes(data[:start] + b"encoding=" + quote + name.encode() + data[end:])
