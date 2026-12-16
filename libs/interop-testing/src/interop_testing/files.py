@@ -30,11 +30,31 @@ def build_place_of_byte(path: str | Path, byte: int) -> str:
 _LINE_END = re.compile(rb"\r\n|\n|\r")
 
 
+def _build_character_count(data: bytes) -> int:
+    """The characters the bytes state, counting each byte that starts no sequence as one.
+
+    A reader repairs such a byte into the one character that cp1252 states for it, so a
+    sequence that stops half way states one character for each of its bytes.
+    """
+    count = 0
+    cursor = 0
+    while cursor < len(data):
+        try:
+            text = data[cursor:].decode("utf-8")
+        except UnicodeDecodeError as fault:
+            count += len(data[cursor : cursor + fault.start].decode("utf-8")) + 1
+            cursor += fault.start + 1
+            continue
+        count += len(text)
+        break
+    return count
+
+
 def _build_place(data: bytes, at: int) -> str:
     """The place of the byte at ``at``, counting a line end of any of the three forms."""
     ends = [end.end() for end in _LINE_END.finditer(data, 0, at)]
     start = ends[-1] if ends else 0
-    column = len(data[start:at].decode("utf-8", errors="replace"))
+    column = _build_character_count(data[start:at])
     return f"line {len(ends) + 1}, column {column}"
 
 

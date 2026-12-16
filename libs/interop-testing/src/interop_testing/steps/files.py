@@ -15,6 +15,7 @@ from pytest_bdd import given, parsers, then
 
 from interop_testing.builders.faulty_files import (
     FileFault,
+    WideFault,
     write_blank_first_line,
     write_byte_order_mark,
     write_carriage_return_line_ends,
@@ -22,6 +23,9 @@ from interop_testing.builders.faulty_files import (
     write_empty_file,
     write_fault_into_file,
     write_truncation_into_file,
+    write_wide_encoding,
+    write_wide_fault_into_file,
+    write_wide_look_alike_start,
 )
 from interop_testing.files import build_place_of_byte, navigate_json, read_json
 
@@ -54,6 +58,22 @@ def given_file_containing_lines(path: str, datatable: list[list[str]]) -> None:
 def given_file_holds_fault(path: str, fault: str, inside: str) -> None:
     """One fault in a file a builder already wrote, at the first occurrence of ``inside``."""
     write_fault_into_file(Path(path), FileFault(fault), inside)
+
+
+@given(parsers.parse('the file "{path}" is written as UTF-16'))
+def given_file_written_as_utf_16(path: str) -> None:
+    write_wide_encoding(Path(path))
+
+
+@given(parsers.parse('the file "{path}" starts with the NUL bytes of a wide encoding'))
+def given_file_starts_with_wide_nul_bytes(path: str) -> None:
+    write_wide_look_alike_start(Path(path))
+
+
+@given(parsers.parse('the file "{path}" holds {fault} inside "{inside}", as UTF-16'))
+def given_wide_file_holds_fault(path: str, fault: str, inside: str) -> None:
+    """One fault of a unit in a file that a builder already wrote as UTF-16."""
+    write_wide_fault_into_file(Path(path), WideFault(fault), inside)
 
 
 @given(parsers.parse('the file "{path}" stops inside "{inside}"'))

@@ -13,6 +13,7 @@ and the record are enough to act on.
 from __future__ import annotations
 
 import bisect
+import codecs
 import logging
 import re
 from collections.abc import Sequence
@@ -27,6 +28,10 @@ from interop.ports.outbound.validation import (
 )
 
 log = logging.getLogger(__name__)
+
+# How much of a line one count reads at a time, so a line of many faults stays linear in
+# its own length.
+_COUNTED_BYTES = 1 << 12
 
 # A real export puts thousands of faults on one warning, which no console shows usefully.
 FAULTS_NAMED = 3
@@ -282,7 +287,27 @@ class LineIndex:
 def _build_character_count(data: bytes) -> int:
     """How many characters the bytes state, counting one UTF-8 sequence as one character.
 
-    A byte that starts no sequence counts as one character too, because a reader repairs
-    such a byte into the character that cp1252 states for it.
+    Each byte that starts no valid sequence counts as one character of its own, because the
+    repair pass reads each of those bytes on its own and writes one cp1252 character for
+    it. A decoder asked to replace would count a sequence that stops half way as one
+    character, and then every column after it would be one short.
     """
-    return len(data.decode("utf-8", errors="replace"))
+    view = memoryview(data)
+    count = 0
+    cursor = 0
+    while cursor < len(data):
+        end = cursor + _COUNTED_BYTES
+        try:
+            text, consumed = codecs.utf_8_decode(view[cursor:end], "strict", end >= len(data))
+        except UnicodeDecodeError as fault:
+            kept, _ = codecs.utf_8_decode(view[cursor : cursor + fault.start], "strict", True)
+            count += len(kept) + 1
+            cursor += fault.start + 1
+            continue
+        count += len(text)
+        if consumed == 0:
+            count += 1
+            cursor += 1
+            continue
+        cursor += consumed
+    return count

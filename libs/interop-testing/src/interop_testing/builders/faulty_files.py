@@ -14,6 +14,7 @@ the model it means with one thing wrong, and the expected output is the rest of 
 
 from __future__ import annotations
 
+import codecs
 from enum import StrEnum
 from pathlib import Path
 
@@ -28,12 +29,35 @@ INVALID_UTF8_BYTE = 0xE9
 # bytes leaves it alone and only a JSON reader has anything to do about it.
 RAW_TAB = 0x09
 
+# The first two bytes of a three-byte UTF-8 sequence, which no decoder reads as a
+# character. A model tool writes one where it cut a name to a length in bytes.
+_TRUNCATED_SEQUENCE = bytes([0xE2, 0x82])
+
 # A quote inside a field of a CSV, which the rules of the format allow only as a doubled
 # pair. Polars refuses the whole file over one.
 BARE_QUOTE = 0x22
 
 # How many elements hold the text a fault names: the field, and the record around it.
 _FIELD_AND_RECORD = 2
+
+# The wide encoding a Windows model tool writes, and the mark it opens the file with.
+WIDE_ENCODING = "utf-16-le"
+_WIDE_MARK = codecs.BOM_UTF16_LE
+
+# One half of a surrogate pair, which UTF-16 states only as a pair, so a decoder reads the
+# unit as none of the characters the encoding holds.
+_LONE_SURROGATE = "\ud800"
+
+# The replacement character, which a file holds where an earlier tool already lost a
+# character of its own.
+_REPLACEMENT_CHARACTER = "\ufffd"
+
+
+class WideFault(StrEnum):
+    """The faults of one unit of a file that states more than one byte for a character."""
+
+    LONE_SURROGATE = "a unit that UTF-16 forbids"
+    REPLACEMENT_CHARACTER = "a replacement character of its own"
 
 
 class FileFault(StrEnum):
@@ -48,6 +72,7 @@ class FileFault(StrEnum):
     BARE_QUOTE = "a field holding a bare quote"
     QUOTED_LINE_END = "a field holding a line end inside its quotes"
     RAGGED_ROW = "a row of too many fields"
+    TRUNCATED_SEQUENCE = "a UTF-8 sequence that stops half way"
 
 
 def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
@@ -61,6 +86,44 @@ def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
     data = path.read_bytes()
     at = _require_occurrence(data, inside, path)
     path.write_bytes(_WRITERS[fault](data, at, len(inside.encode())))
+
+
+def write_wide_encoding(path: Path) -> None:
+    """Write the file again as UTF-16, with the mark that states the encoding.
+
+    A Windows model tool writes an export this way, and every byte-level repair works on
+    the file as UTF-8, so the reader reads the units first.
+    """
+    text = path.read_bytes().decode("utf-8")
+    path.write_bytes(_WIDE_MARK + text.encode(WIDE_ENCODING))
+
+
+def write_wide_look_alike_start(path: Path) -> None:
+    """Write the file again with a NUL after each of its first two characters.
+
+    The first four bytes then state the NUL places of a UTF-16 file, which is all a reader
+    has to go on where a file states no mark.
+    """
+    data = path.read_bytes()
+    path.write_bytes(data[:1] + b"\x00" + data[1:2] + b"\x00" + data[2:])
+
+
+def write_wide_fault_into_file(path: Path, fault: WideFault, inside: str) -> None:
+    """Write a UTF-16 file again with ``fault`` put just after ``inside``.
+
+    The file states each character in two bytes, so the search and the fault both state
+    the text in that encoding.
+    """
+    data = path.read_bytes()
+    found = inside.encode(WIDE_ENCODING)
+    at = data.find(found)
+    if at == -1:
+        raise AssertionError(f"{path} holds no {inside!r} as {WIDE_ENCODING}, so no fault fits")
+    path.write_bytes(
+        _build_inserted(
+            data, at + len(found), _WIDE_FAULTS[fault].encode(WIDE_ENCODING, "surrogatepass")
+        )
+    )
 
 
 def write_blank_first_line(path: Path) -> None:
@@ -137,6 +200,10 @@ def _write_invalid_utf8_byte(data: bytes, at: int, width: int) -> bytes:
 
 def _write_raw_tab(data: bytes, at: int, width: int) -> bytes:
     return _build_inserted(data, at + width, bytes([RAW_TAB]))
+
+
+def _write_truncated_sequence(data: bytes, at: int, width: int) -> bytes:
+    return _build_inserted(data, at + width, _TRUNCATED_SEQUENCE)
 
 
 def _write_bare_quote(data: bytes, at: int, width: int) -> bytes:
@@ -220,6 +287,12 @@ def _write_ragged_row(data: bytes, at: int, width: int) -> bytes:
     return data[:end] + b",91.0,92.0" + data[end:]
 
 
+_WIDE_FAULTS = {
+    WideFault.LONE_SURROGATE: _LONE_SURROGATE,
+    WideFault.REPLACEMENT_CHARACTER: _REPLACEMENT_CHARACTER,
+}
+
+
 _WRITERS = {
     FileFault.CONTROL_CHARACTER: _write_control_character,
     FileFault.INVALID_UTF8_BYTE: _write_invalid_utf8_byte,
@@ -230,4 +303,5 @@ _WRITERS = {
     FileFault.MISMATCHED_TAG: _write_mismatched_tag,
     FileFault.UNCLOSED_RECORD: _write_unclosed_record,
     FileFault.RAGGED_ROW: _write_ragged_row,
+    FileFault.TRUNCATED_SEQUENCE: _write_truncated_sequence,
 }

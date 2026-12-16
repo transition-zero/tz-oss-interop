@@ -47,6 +47,20 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "validation-report.md" does not contain "SecretNode"
     And the file "validation-report.md" does not contain "Turbine"
 
+  Scenario: a sequence that stops half way moves every column after it by one
+    The repair pass reads each byte of such a sequence on its own and writes the character
+    that cp1252 states for it, so the two bytes state two characters and the control
+    character after them sits one column further on than a decoder would say.
+    Given a Plexos model
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a UTF-8 sequence that stops half way inside "Turbine"
+    And the file "inputs/model.xml" holds a control character inside "Heat Rate"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 bus
+    And the file "validation-report.md" names the place of the byte 0x1B in "inputs/model.xml"
+
   Scenario: validate alone reports every fault, so a user who cannot share the model can act
     A user asked to send the model sends the report instead, and validate writes it
     without translating anything. The model holds two faults, so the report proves that it
@@ -79,6 +93,36 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 generator
     And the file "validation-report.md" contains "the declaration states the encoding ISO-8859-1, and this reader reads UTF-8"
+
+  Scenario: a model written as UTF-16 translates, and only the unit that did not read is a fault
+    A Windows model tool writes an export as UTF-16, and such a file holds a replacement
+    character of its own where an earlier tool already lost a character. That one is no
+    fault of this file, so the report names the lone surrogate alone.
+    Given a Plexos model
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" is written as UTF-16
+    And the file "inputs/model.xml" holds a replacement character of its own inside "Turbine", as UTF-16
+    And the file "inputs/model.xml" holds a unit that UTF-16 forbids inside "Grid", as UTF-16
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the unit here is one that utf-16-le forbids"
+    And the log contains "recorded 1 input problem in validation-report.md"
+
+  Scenario: a data file whose header holds a NUL keeps its own bytes
+    Two NUL bytes at the start of a narrow file state the NUL places of a UTF-16 file, and
+    a reader that read this file as UTF-16 would read its commas and its line ends as text
+    and report no fault at all. The report names the two bytes that the file really holds.
+    Given a Plexos model
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with hourly values "100, 150, 200"
+    And the model contains generator "Solar1" with "node=GridNode, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/profiles/solar.csv" starts with the NUL bytes of a wide encoding
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the control character U+0000 is one the rules of the format forbid" 2 times
+    And the file "validation-report.md" does not contain "utf-16-le"
 
   Scenario: an ampersand that starts no entity reference reads as an ampersand
     Given a Plexos model

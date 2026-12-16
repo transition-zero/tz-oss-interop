@@ -67,6 +67,20 @@ _WIDE_STARTS = (
     ((True, False, True, None), "utf-16-be"),
 )
 
+# How much of a file a BOM-less guess reads before it accepts the guess, and how much of
+# that sample must state a NUL where the pattern does.
+_SAMPLED_BYTES = 256
+_MATCHING_SHARE = 0.9
+
+# The decoder of each wide encoding, which says how many bytes it read, so a unit that
+# straddles the end of a block waits for the next block.
+_WIDE_DECODERS = {
+    "utf-32-le": codecs.utf_32_le_decode,
+    "utf-32-be": codecs.utf_32_be_decode,
+    "utf-16-le": codecs.utf_16_le_decode,
+    "utf-16-be": codecs.utf_16_be_decode,
+}
+
 
 @dataclass(frozen=True)
 class RepairedText:
@@ -95,11 +109,14 @@ class _NarrowText(NamedTuple):
     """The file as UTF-8, and the wide encoding whose unit the reader could not read.
 
     ``replaced_encoding`` is None where every unit of the file read, which is every file
-    that states one byte for each character.
+    that states one byte for each character. ``replaced_at`` holds the offset in ``data``
+    of each replacement character that the decoder itself wrote, so a replacement character
+    the file states keeps its place and takes no finding.
     """
 
     data: bytes
     replaced_encoding: str | None
+    replaced_at: tuple[int, ...] = ()
 
 
 def _record_replaced_units(
@@ -109,18 +126,8 @@ def _record_replaced_units(
     encoding = narrow.replaced_encoding
     if encoding is None:
         return
-    for at in _list_replacements(narrow.data):
+    for at in narrow.replaced_at:
         faults.record(_build_replaced_fault(encoding, index.build_place(at), unit))
-
-
-def _list_replacements(data: bytes) -> list[int]:
-    """Every offset of the replacement character, in the order the data states them."""
-    offsets: list[int] = []
-    at = data.find(_REPLACEMENT_CHARACTER)
-    while at != -1:
-        offsets.append(at)
-        at = data.find(_REPLACEMENT_CHARACTER, at + 1)
-    return offsets
 
 
 def _build_replaced_fault(encoding: str, place: Place, unit: str) -> ParseFault:
@@ -161,7 +168,57 @@ def _build_narrow_bytes(data: bytes, encoding: str) -> _NarrowText:
         return _NarrowText(_build_encoded(data.decode(encoding)), None)
     except (UnicodeDecodeError, LookupError):
         pass
-    return _NarrowText(_build_encoded(data.decode(encoding, errors="replace")), encoding)
+    replaced = _ReplacedDecode(data, encoding)
+    return _NarrowText(replaced.build_bytes(), encoding, tuple(replaced.replaced_at))
+
+
+class _ReplacedDecode:
+    """One pass over a wide file, which writes U+FFFD where a unit does not read.
+
+    The pass holds the offset of each replacement that it wrote. A file states U+FFFD of
+    its own now and then, and a search of the output would name that one as a fault too.
+
+    The pass works in blocks, as the UTF-8 repair does, and a unit that straddles the end
+    of a block waits for the next block.
+    """
+
+    def __init__(self, data: bytes, encoding: str) -> None:
+        self._data = data
+        self._view = memoryview(data)
+        self._decode = _WIDE_DECODERS[encoding]
+        self._pieces: list[bytes] = []
+        self._written = 0
+        self.replaced_at: list[int] = []
+
+    def build_bytes(self) -> bytes:
+        cursor = 0
+        while cursor < len(self._data):
+            cursor = self._read_one_block(cursor)
+        return b"".join(self._pieces)
+
+    def _read_one_block(self, cursor: int) -> int:
+        end = cursor + _BLOCK_BYTES
+        final = end >= len(self._data)
+        try:
+            text, consumed = self._decode(self._view[cursor:end], "strict", final)
+        except UnicodeDecodeError as fault:
+            self._add_piece(self._read_kept(cursor, cursor + fault.start))
+            self.replaced_at.append(self._written)
+            self._add_piece(_REPLACEMENT_CHARACTER)
+            return cursor + fault.end
+        self._add_piece(_build_encoded(text) if cursor == 0 else text.encode("utf-8"))
+        # A block of one incomplete unit reads nothing, and the next pass must not read the
+        # same bytes again.
+        return cursor + consumed if consumed else len(self._data)
+
+    def _read_kept(self, cursor: int, end: int) -> bytes:
+        """The bytes before the unit that did not read, as UTF-8."""
+        text, _ = self._decode(self._view[cursor:end], "strict", True)
+        return _build_encoded(text) if cursor == 0 else text.encode("utf-8")
+
+    def _add_piece(self, piece: bytes) -> None:
+        self._pieces.append(piece)
+        self._written += len(piece)
 
 
 def _build_encoded(text: str) -> bytes:
@@ -178,7 +235,7 @@ def _find_wide_encoding(data: bytes) -> str | None:
     if len(head) < 4:
         return None
     for pattern, encoding in _WIDE_STARTS:
-        if _is_wide_start(pattern, head):
+        if _is_wide_start(pattern, head) and _is_wide_sample(data, pattern):
             return encoding
     return None
 
@@ -187,6 +244,25 @@ def _is_wide_start(pattern: tuple[bool | None, ...], head: tuple[int, ...]) -> b
     return all(
         wanted is None or wanted == (byte == 0) for wanted, byte in zip(pattern, head, strict=True)
     )
+
+
+def _is_wide_sample(data: bytes, pattern: tuple[bool | None, ...]) -> bool:
+    """True where almost every window of a sample states a NUL where the pattern does.
+
+    A narrow file whose first fields hold one character each opens with the NUL places of a
+    wide file, and reading such a file as a wide one reads its delimiters and its line ends
+    as text. One window of a wide file holds a character the encoding states in more than
+    one byte, so the sample allows a few windows that do not match.
+    """
+    width = len(pattern)
+    places = [at for at, wanted in enumerate(pattern) if wanted is True]
+    windows = [
+        data[at : at + width] for at in range(0, min(len(data), _SAMPLED_BYTES) - width + 1, width)
+    ]
+    if not windows:
+        return False
+    matching = sum(1 for window in windows if all(window[place] == 0 for place in places))
+    return matching >= len(windows) * _MATCHING_SHARE
 
 
 def _repair_control_bytes(data: bytes, index: LineIndex, faults: ParseFaults, unit: str) -> bytes:
