@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from math import isfinite
 from typing import Any, NamedTuple
@@ -618,6 +618,8 @@ class StagedLine:
     is_zero_impedance: bool = False
     # True where the model states a resistance and no reactance that a power flow can solve.
     has_no_reactance: bool = False
+    # True where the model states a reactance that no base impedance converts to an ohm value.
+    has_unconverted_reactance: bool = False
     # The properties the model states in more than one band, which collapse to one number.
     banded: frozenset[str] = frozenset()
     # The impedance properties the model dates, whose shape no destination field holds.
@@ -698,9 +700,11 @@ def map_transmission(
     report_no_reactance(reporters.link, mappable, network)
     report_dated_impedance(reporters.line, mappable, network)
     unconverted = _list_unconverted_reactance(_list_electrical(mappable), inputs)
-    _report_no_base_impedance(reporters.link, unconverted, build_impedance_unit(network))
+    _report_no_base_impedance(reporters.link, unconverted, network)
     _write_lines(state, reporters.line, _list_solvable(mappable, unconverted), inputs)
-    _write_links(state, reporters.link, _list_transport(mappable) + unconverted, inputs)
+    _write_links(
+        state, reporters.link, _list_transport(mappable) + _list_fallback(unconverted), inputs
+    )
 
 
 def _list_unconverted_reactance(lines: list[StagedLine], inputs: _BranchInputs) -> list[StagedLine]:
@@ -718,6 +722,11 @@ def _list_unconverted_reactance(lines: list[StagedLine], inputs: _BranchInputs) 
     ]
 
 
+def _list_fallback(unconverted: list[StagedLine]) -> list[StagedLine]:
+    """Each line of the fallback, marked, so the Link keeps the symmetry the Line had."""
+    return [replace(line, has_unconverted_reactance=True) for line in unconverted]
+
+
 def _list_solvable(lines: list[StagedLine], unconverted: list[StagedLine]) -> list[StagedLine]:
     """The electrical lines that keep the PyPSA lines table, which a power flow can solve."""
     names = {line.name for line in unconverted}
@@ -725,14 +734,15 @@ def _list_solvable(lines: list[StagedLine], unconverted: list[StagedLine]) -> li
 
 
 def _report_no_base_impedance(
-    reporter: DroppedValueRecorder, unconverted: list[StagedLine], unit: str
+    reporter: DroppedValueRecorder, unconverted: list[StagedLine], network: PlexosNetworkConvention
 ) -> None:
-    """Record each per unit impedance that no base impedance converts, and warn once."""
+    """Record each impedance the fallback Link loses, and warn once.
+
+    The branch becomes a Link, which holds no impedance field at all, so every impedance the
+    model states travels nowhere and not the reactance alone.
+    """
     for line in unconverted:
-        source = _build_line_source(
-            line.name, PlexosProperty.REACTANCE, line.properties.get(PlexosProperty.REACTANCE), unit
-        )
-        reporter.record_dropped(source, _NO_BASE_IMPEDANCE_NOTE)
+        _record_impedance(reporter, line, network, _NO_BASE_IMPEDANCE_NOTE)
     warn_about_groups([(_NO_BASE_IMPEDANCE, line.name) for line in unconverted])
 
 
@@ -1173,7 +1183,7 @@ def _record_impedance(
     reporter: DroppedValueRecorder, line: StagedLine, network: PlexosNetworkConvention, note: str
 ) -> None:
     """Record each impedance the line states that the transport path has no field for."""
-    for plexos_property in IMPEDANCE_PROPERTIES:
+    for plexos_property in DATED_IMPEDANCE_PROPERTIES:
         if plexos_property in line.properties:
             reporter.record_dropped(
                 SourceValue(
@@ -1454,6 +1464,7 @@ def is_bounded_either_way(line: StagedLine, plexos_property: str) -> bool:
     return (
         line.is_zero_impedance
         or line.has_no_reactance
+        or line.has_unconverted_reactance
         or plexos_property == PlexosProperty.MAX_RATING
     )
 

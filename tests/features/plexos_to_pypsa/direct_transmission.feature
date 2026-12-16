@@ -607,3 +607,20 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" is not active
     And the file "decisions.md" contains "`plexos.Line.North_South.Units`<br>`plexos.Line.North_South.Units Out` = 1.0"
+
+  Scenario: a branch that falls back to a link keeps the symmetry of its line
+    An electrical line carries power either way, so the link that stands in for one whose
+    reactance no base impedance converts carries power either way too.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 1e200
+    And the model contains node "South" in region "Grid" with voltage 1e200
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Max Flow" of 75 on line "North_South"
+    And the model contains property "Susceptance" of 0.1 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 75
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1
+    And the file "decisions.md" contains "Susceptance"
