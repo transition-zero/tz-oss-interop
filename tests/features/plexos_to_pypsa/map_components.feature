@@ -632,7 +632,9 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
   @slow @fork_unsafe
   Scenario: a voltage that no base impedance follows never stops the hub route
     The back leg multiplies a per unit impedance by the voltage squared, and a voltage of
-    1e200 squares past the largest number a computer holds, so the line keeps no impedance.
+    1e200 squares past the largest number a computer holds, so the reactance of the line
+    reaches no ohm value. PyPSA solves no power flow over a line of zero reactance, so the
+    run leaves that line out and names it.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 1e200
@@ -640,9 +642,9 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" has 1 line
-    And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
-    And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0
+    Then the PyPSA network "outputs/network.nc" has no lines
+    And the log contains "state a reactance above zero that reaches no ohm value a power flow can solve"
+    And the file "decisions.md" contains "the base impedance of the from-bus leaves this reactance at zero ohms"
 
   @slow @fork_unsafe
   Scenario: a demand whose data file staged no series writes no load

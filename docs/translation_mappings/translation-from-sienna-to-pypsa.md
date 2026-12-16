@@ -420,6 +420,12 @@ line. PyPSA holds one total for each. The translator adds the two ends together.
 
 A line with no `angle_limits` keeps PyPSA's unbounded default.
 
+PyPSA builds the admittance of a line from one over its reactance, so a line of zero ohms is
+a short that no power flow solves. A line that states a reactance above zero which the base
+impedance of its from-bus leaves at zero ohms is left out of the network, and `decisions.md`
+names it with one warning. A line that states no reactance at all keeps the zero the
+document states.
+
 The translator takes the `v_nom` of the `bus0` end only. A line whose two ends are at
 different voltages therefore gets a wrong impedance. Such a branch is a transformer, which
 [the section below](#twowindingtransformer-and-transformercircuit--transformer) covers.

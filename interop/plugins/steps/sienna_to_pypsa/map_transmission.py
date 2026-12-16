@@ -319,6 +319,42 @@ def _build_base_impedance(v_nom: float, base_power: float) -> float:
     return squared / base_power
 
 
+# The ohm reactance of one line, which the walk reads before it writes the line.
+_REACTANCE_IN_OHMS = "reactance_in_ohms"
+_ZERO_REACTANCE_REPORT = SkipReport(
+    pipeline=SIENNA_TO_PYPSA,
+    framework=Framework.SIENNA,
+    component=SiennaComponent.LINE,
+    name_col=SiennaLineCol.NAME,
+    reason="state a reactance above zero that reaches no ohm value a power flow can solve",
+    counted_noun="lines",
+    note=(
+        "the base impedance of the from-bus leaves this reactance at zero ohms, and PyPSA "
+        "builds the admittance of a line from one over its reactance, so the line is a short "
+        "that no power flow solves"
+    ),
+    attribute_col=SiennaLineCol.X,
+)
+
+
+def _enrich_reactance_in_ohms(table: pl.DataFrame, bus_v_nom: dict[int, float]) -> pl.DataFrame:
+    """Add the ohm reactance of each line, which the base impedance of its from-bus converts.
+
+    A line that states no reactance at all keeps its own value, because zero is what the
+    document states and not what a conversion lost.
+    """
+    values = [
+        _build_ohms(
+            float(row[SiennaLineCol.X]),
+            _build_base_impedance(
+                bus_v_nom[row[SiennaLineCol.BUS0]], float(row[SiennaLineCol.BASE_POWER])
+            ),
+        )
+        for row in table.iter_rows(named=True)
+    ]
+    return table.with_columns(pl.Series(_REACTANCE_IN_OHMS, values, pl.Float64))
+
+
 def _build_ohms(per_unit: float, z_base: float) -> float:
     """One per unit impedance in ohms, which is zero where the line states no base impedance."""
     return _build_finite_impedance(per_unit * z_base)
@@ -682,7 +718,14 @@ class SiennaToPypsaMapTransmission(TranslationStep):
             ),
             self._recorder,
         )
-        for row in supported.iter_rows(named=True):
+        solvable, _ = filter_component(
+            _enrich_reactance_in_ohms(supported, bus_v_nom),
+            (pl.col(SiennaLineCol.X) == _NO_IMPEDANCE)
+            | (pl.col(_REACTANCE_IN_OHMS) != _NO_IMPEDANCE),
+            _ZERO_REACTANCE_REPORT,
+            self._recorder,
+        )
+        for row in solvable.iter_rows(named=True):
             sienna_type = SiennaComponent(row[SiennaLineCol.SIENNA_TYPE])
             reject_unsupported_parameter_units(row)
             name = row[SiennaLineCol.NAME]
