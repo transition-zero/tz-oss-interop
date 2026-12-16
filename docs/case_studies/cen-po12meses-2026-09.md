@@ -202,7 +202,7 @@ The run takes about 5 minutes. It writes `outputs/system.json`, the time series 
 | 241 `Node` objects | 241 `ACBus` |
 | 2 `Region` objects | 2 `Area` |
 | 16 `Zone` objects | 16 `LoadZone`, which each bus names |
-| 340 `Line` objects | 273 `Line`, and 67 `TwoWindingTransformer` with a `TransformerCircuit` each. 272 lines and all 67 circuits state a reactance, and one line states none. |
+| 340 `Line` objects | 272 `Line`, 1 `TwoTerminalGenericHVDCLine`, and 67 `TwoWindingTransformer` with a `TransformerCircuit` each. 272 lines and all 67 circuits state a reactance, and one line states a reactance of zero, so it takes the transport path. |
 | 420 `Load` objects | 420 `PowerLoad`, with a peak of 14,093 MW in all |
 | 766 thermal `Generator` objects | 766 `ThermalStandard` |
 | 1,170 solar, wind and hydro `Generator` objects with no head `Storage` | 1,169 `RenewableDispatch`. One unit states a capacity of 0 MW. |
@@ -211,9 +211,9 @@ The run takes about 5 minutes. It writes `outputs/system.json`, the time series 
 | 206 `Waterway` objects | The routes between the reservoirs, as `upstream_reservoirs` |
 | 144 `Battery` objects | 144 `EnergyReservoirStorage` |
 | 13 `Reserve` objects | 7 `OnlineReserve`, with 3,633 service associations. All 13 reach `extensions.json`. |
-| The data files | 1,840 time series |
+| The data files | 1,844 time series |
 
-The numbers come from tz-oss-interop with pull request #184, and Polars 2.0.0. The `Reserve` row is the count of the system that the run of this branch wrote, which the section below reads too.
+The numbers come from tz-oss-interop with pull request #220, and Polars 2.0.0. The `Reserve` row is the count of the system that the run of this branch wrote, which the section below reads too.
 
 ### The PLEXOS rules that the translation applies
 
@@ -236,7 +236,7 @@ of this model.
 | A data file that states one object twice for the same date gives the first row in the file, with a warning. | `Var_GenRatingRoR.csv` states `SAN_ANDRES` twice for the first four weeks. The unit takes 3.79, 4.15, 3.85 and 3.65 MW, and each run gives the same series. |
 | A unit written `m³` is the same unit as `m3`. | The `Efficiency Incr` of the 58 turbines, in `MW/m³/s`, gives their `conversion_factor`. |
 | Every `Storage` of a cascade is a reservoir. | 67 reservoirs, joined by their turbines and routes |
-| A `Line` that states an impedance, and whose two `Node` objects each state a `Voltage` and state a different one, steps voltage, so it becomes a `TwoWindingTransformer` and its `TransformerCircuit`. A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`, whatever the two voltages are. | 67 of the 340 lines. 21 step 220/110 kV, 12 step 500/220 kV, and the other 34 step one of 14 further pairs. Every one of the 340 lines states an impedance, so this model holds no `TwoTerminalGenericHVDCLine`. Five nodes state no `Voltage`, so their bus takes the default of 1 kV, and the 12 lines that end on one of those nodes stay `Line`. |
+| A `Line` that states an impedance, and whose two `Node` objects each state a `Voltage` and state a different one, steps voltage, so it becomes a `TwoWindingTransformer` and its `TransformerCircuit`. A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`, whatever the two voltages are. | 67 of the 340 lines. 21 step 220/110 kV, 12 step 500/220 kV, and the other 34 step one of 14 further pairs. One of the 340 lines states a reactance of zero, so it becomes a `TwoTerminalGenericHVDCLine` and moves power on its rating of 1,200 MW alone. Five nodes state no `Voltage`, so their bus takes the default of 1 kV, and the 12 lines that end on one of those nodes stay `Line`. |
 
 ### No forced outage in `MT_base4s`
 
@@ -253,7 +253,7 @@ and writes an otoole CSV model. This section writes the system of [Translate](#t
 reads the written model with `stage_osemosys_csv`, and gives the counts of what the written
 model holds.
 
-We did the runs of this section on 2026-11-29, on the branch `issue-188-emit-osemosys-csv` of
+We did the runs of this section on 2026-12-16, on the branch `feature/plexos-line-fidelity` of
 tz-oss-interop. Get the input as [Get the input](#get-the-input) says, and write the mappings
 file as [The carrier mappings file](#the-carrier-mappings-file) says.
 
@@ -288,9 +288,10 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemo
 ```
 
 `wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
-and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files, the otoole
-configuration and the mappings file. The CSV files are 283 MB. The sink writes a file only for
-a table that the stage holds, so a parameter with no row gets no file.
+and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 95 CSV files, the otoole
+configuration and the mappings file. The CSV files are 317 MB, and 31 of the 95 files hold a
+row. The sink writes a file for every parameter that the configuration declares, so a parameter
+with no row gets a file of its header alone.
 
 The run writes the warnings of the console to `decisions.md` as well, with one event for each
 component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
@@ -325,7 +326,7 @@ USD and emissions in t, so each pair of values compares directly.
 | Demand of each of the 4,704 hours | the series | the demand profile | the largest difference of one hour is 0.000000 MW |
 | Demand of the highest hour | 11,349.1 MW | 11,349.1 MW | none |
 | Demand of every hour added up | 43,832.6 GWh | 43,832.6 GWh | none |
-| Rating of the lines | 273 lines, 153,675 MW in all | none | each line joins two regions |
+| Rating of the lines | 272 lines and one HVDC line, 156,208 MW in all | none | each line joins two regions |
 
 Three rules explain each difference:
 
@@ -402,10 +403,10 @@ for each technology in its own region, and each of those takes a kind. The repor
 
 | Part of the written model | Count |
 | --- | --- |
-| Sets with a file | 7 |
-| Parameters with a file | 14 |
-| Parameter rows | 6,333,999 |
-| CSV files | 21 |
+| Sets with a file | 11 |
+| Parameters with a file | 20 |
+| Parameter rows | 7,210,695 |
+| CSV files | 95 |
 
 These are the members of each set:
 
@@ -418,6 +419,9 @@ These are the members of each set:
 | `TECHNOLOGY` | 2,281 | The components below |
 | `STORAGE` | 144 | The 144 `EnergyReservoirStorage` components |
 | `MODE_OF_OPERATION` | 1 | The one mode that each technology runs |
+| `SEASON` | 392 | One season for each day that the invented calendar holds |
+| `DAYTYPE` | 1 | The one day type of that calendar |
+| `DAILYTIMEBRACKET` | 12 | One bracket for each two-hour step of the day |
 
 A bus name of this model holds no `/`, so the leg reads each of the 241 buses as one region
 that balances electricity. The two `Area` components and the 16 `LoadZone` components reach no
@@ -434,26 +438,33 @@ The 2,281 technologies are the components of the Sienna system, one technology f
   and 58 `HydroTurbine`;
 - 288 are the charging technology and the discharging technology of each of the 144 storages.
 
-140 of the 241 regions hold a demand. `CapacityFactor` holds 5,664,837 rows for 1,387
+140 of the 241 regions hold a demand. `CapacityFactor` holds 6,524,448 rows for 1,387
 technologies. `VariableCost` holds a cost for 620 technologies.
 
 ### What reaches no row
 
 | What the system states | Count | Why it reaches no row |
 | --- | --- | --- |
-| `Line` | 273, 153,675 MW of rating in all | Each bus is its own region, so each line joins two regions. OSeMOSYS keys a technology by one region, and the trade group reads a route from a `conversion` record alone. The 241 regions therefore trade nothing. |
+| `Line` | 272, 155,008 MW of rating in all | Each bus is its own region, so each line joins two regions. OSeMOSYS keys a technology by one region, and the trade group reads a route from a `conversion` record alone. The 241 regions therefore trade nothing. |
+| `TwoTerminalGenericHVDCLine` | 1, 1,200 MW of rating | The same region rule holds. |
 | `TwoWindingTransformer` and `TransformerCircuit` | 67 of each | A transformer joins two buses, so the same region rule holds. The system states no rating for one. |
 | A `constraint` record of the sidecar | 441 | The type of the record names no emission limit, no renewable target and no reserve margin |
 | `HydroReservoir` | 67 | Each one states `level_data_type` of `USABLE_VOLUME`, and OSeMOSYS states the level of a storage in megawatt hours. The 58 turbines of these reservoirs still reach a technology. |
 | `PowerLoad` | 137 of 420 | Each one asks for no energy in any hour of the calendar, so a share of its demand divides by zero |
-| An extension record that reaches no mapping | 1,072 | 420 `load`, 273 `line`, 241 `bus`, 67 `transformer`, 58 `storage` and 13 `reserve` records. The seven `OnlineReserve` components reach no row for the same reason. |
+| An extension record that reaches no mapping | 830 | 420 `load`, 272 `line`, 67 `transformer`, 58 `storage` and 13 `reserve` records. The seven `OnlineReserve` components reach no row for the same reason. |
+| A contribution to a reserve | 3,633 | OSeMOSYS holds a reserve as a policy over a region and not as a service that a component contributes to |
 | A field of a `generator` record | 6,449 | No mapping maps it and none relays it |
 | A field of a `storage` record | 487 | The same cause |
+| A field of a `bus` record | 241 | The region and the fuel come from the name of the bus |
+| A field of a `controllable_line` record | 2 | The same cause |
 | The `base_power` of a generator | 1,993 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
 | The build cost of a storage | 144 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 144 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row |
-| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+
+The sidecar states no `representative_period` record, so the leg writes the day structure of its
+own series: 392 seasons, one day type and 12 daily time brackets, with `DaySplit`,
+`DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` beside them.
 
 **28 of the 140 regions that hold a demand hold no supply.** A region of this written model
 supplies electricity only where a generator or a storage sits on its bus. Every line is out,
@@ -466,15 +477,16 @@ shows.
 
 | Group | Events |
 | --- | --- |
-| Values derived | 10,625 |
-| Translator defaults applied | 2,013 |
-| Components skipped | 918 |
-| Fields not mapped | 10,289 |
+| Values derived | 8,923 |
+| Translator defaults applied | 7,534 |
+| Components skipped | 1,008 |
+| Fields not mapped | 13,923 |
 
-The 918 `COMPONENT_SKIPPED` events are the 441 constraint records, the 273 lines, the 137 loads
-and the 67 reservoirs. The 10,289 `NOT_MAPPED` events are the 6,936 dropped record fields, the
+The 1,008 `COMPONENT_SKIPPED` events are the 441 constraint records, the 273 lines, the 137
+loads, the 67 reservoirs, the 67 transformers, the 16 load zones and the 7 reserves. The 13,923
+`NOT_MAPPED` events are the 7,179 dropped record fields, the 3,633 reserve contributions, the
 1,993 generator ratings, the 288 storage build and life values, and one event for each of the
-1,072 whole records that reach no mapping.
+830 whole records that reach no mapping.
 
 ## What Sienna has no home for
 
