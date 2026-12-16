@@ -494,6 +494,18 @@ def given_direct_plexos_to_pypsa_pipeline(name: str) -> None:
     write_pipeline(name, _DIRECT_PIPELINE_YAML)
 
 
+@given(
+    parsers.parse(
+        'a project-local pipeline "{name}" that maps every sample of PLEXOS straight to PyPSA'
+    )
+)
+def given_direct_ensemble_plexos_to_pypsa_pipeline(name: str) -> None:
+    write_pipeline(
+        name,
+        _DIRECT_PIPELINE_YAML.replace("name: stage_plexos_xml", "name: stage_plexos_xml_ensemble"),
+    )
+
+
 @given('a step plugin "dump_table" that writes a source_topology table to JSON')
 def given_dump_table_step_plugin() -> None:
     write_project_plugin("steps", "dump_table", _DUMP_TABLE_STEP_PY)

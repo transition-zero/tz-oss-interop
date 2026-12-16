@@ -17,7 +17,7 @@ from typing import NamedTuple
 import polars as pl
 
 from interop.core.pipeline import State
-from interop.plugins.shared.constants import StagedTimeSeriesCol
+from interop.plugins.shared.constants import UNSAMPLED_SENTINEL, StagedTimeSeriesCol
 from interop.plugins.shared.plexos_constants import PlexosClass
 
 # The count a side of the difference takes where the model states it nowhere at all.
@@ -122,8 +122,28 @@ def _find_lowest_of_snapshot(
 
 
 def _build_rows_by_snapshot(staged: pl.LazyFrame, value: pl.Expr) -> pl.LazyFrame:
-    """One row for each line and snapshot, which a replicated property can state twice."""
-    return staged.group_by(StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT).agg(value)
+    """One row for each line, sample and snapshot, which a replicated property can state twice.
+
+    The sample stays in the key, so the two sides of a difference meet inside one sample and
+    never across two of them. A series of no replication names its sample nowhere, and the
+    sentinel then stands for it, because a join matches no null against another null.
+    """
+    return _fill_sample(staged).group_by(_list_snapshot_keys(staged)).agg(value)
+
+
+def _fill_sample(staged: pl.LazyFrame) -> pl.LazyFrame:
+    """The staged table, with the sentinel against each row that names no sample."""
+    if StagedTimeSeriesCol.SAMPLE not in staged.collect_schema().names():
+        return staged
+    return staged.with_columns(pl.col(StagedTimeSeriesCol.SAMPLE).fill_null(UNSAMPLED_SENTINEL))
+
+
+def _list_snapshot_keys(staged: pl.LazyFrame) -> list[str]:
+    """The columns that name one value: the snapshot, and the sample where the series holds one."""
+    keys = [StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT]
+    if StagedTimeSeriesCol.SAMPLE in staged.collect_schema().names():
+        keys.append(StagedTimeSeriesCol.SAMPLE)
+    return keys
 
 
 def _build_joined_sides(
@@ -137,10 +157,25 @@ def _build_joined_sides(
         return subtrahend.with_columns(pl.lit(None, pl.Float64).alias(_MINUEND))
     return minuend.join(
         subtrahend,
-        on=[StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT],
+        on=_list_join_keys(minuend, subtrahend),
         how="full",
         coalesce=True,
     )
+
+
+def _list_join_keys(minuend: pl.LazyFrame, subtrahend: pl.LazyFrame) -> list[str]:
+    """The columns both sides of the difference meet on, which hold the sample where both name one.
+
+    A side that names no sample answers for every sample of the other side, so the join
+    leaves the sample out where one side holds no such column.
+    """
+    keys = [StagedTimeSeriesCol.COMPONENT, StagedTimeSeriesCol.SNAPSHOT]
+    if all(
+        StagedTimeSeriesCol.SAMPLE in frame.collect_schema().names()
+        for frame in (minuend, subtrahend)
+    ):
+        keys.append(StagedTimeSeriesCol.SAMPLE)
+    return keys
 
 
 def _enrich_with_difference(

@@ -916,3 +916,27 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" generator "Farm" attribute "p_nom" is 100
     And the PyPSA network "outputs/network.nc" generator "Farm" has a p_max_pu time series 0.6 1.0
+
+  Scenario: the circuits in service of a line come from one sample of its series
+    A model of several samples states a count for each of them, and a line is in service at a
+    snapshot only where one sample keeps a circuit of it there. Sample 1 takes every circuit
+    out, and sample 2 takes every circuit out too, so the line keeps no circuit anywhere.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains data file "Circuits" at "profiles/units.csv" with rows:
+      | NAME        | YEAR | MONTH | DAY | PERIOD | 1 | 2 |
+      | North_South | 2026 | 1     | 1   | 1      | 1 | 2 |
+    And the model contains data file "Outages" at "profiles/units_out.csv" with rows:
+      | NAME        | YEAR | MONTH | DAY | PERIOD | 1 | 2 |
+      | North_South | 2026 | 1     | 1   | 1      | 1 | 2 |
+    And line "North_South" has property "Units" of 2 from data file "Circuits"
+    And line "North_South" has property "Units Out" of 2 from data file "Outages"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 1 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-ensemble-direct" that maps every sample of PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-ensemble-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is not active
