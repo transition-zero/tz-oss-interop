@@ -154,6 +154,24 @@ class DroppedRecords:
             )
         )
 
+    def record_untagged_value(self, row_id: str) -> None:
+        """Record one value whose own tag states too few fields for anything to resolve it."""
+        self._errors.append(
+            EnergyModelValidationError(
+                validator=self._validator,
+                severity=ValidationSeverity.WARNING,
+                component=DATA_TABLE,
+                name=row_id,
+                message=(
+                    "the tag of this value states too few fields to name the Scenario or the "
+                    "Data File it belongs to, so the value is dropped rather than read as a "
+                    "value of the base model"
+                ),
+                attribute=DATA_ID,
+                value=None,
+            )
+        )
+
     def _record(self, lookup: Lookup, reference: Reference) -> None:
         self._errors.append(
             EnergyModelValidationError(

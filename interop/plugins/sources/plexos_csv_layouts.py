@@ -107,13 +107,14 @@ def drop_undated_rows(frame: pl.LazyFrame) -> pl.LazyFrame:
 def warn_unreadable_values(frame: pl.LazyFrame, relative: str) -> None:
     """Say where a Data File holds a cell that states no number a series can carry."""
     unreadable = (
-        frame.select(pl.col(StagedTimeSeriesCol.VALUE).is_null().sum())
+        frame.select((~express_readable_value()).fill_null(True).sum())
         .collect(engine="streaming")
         .item()
     )
     if unreadable:
         log.warning(
-            "plexos: %s holds %s cell(s) that state no number, so each is left out",
+            "plexos: %s holds %s cell(s) that state no number, so each one is left out of "
+            "the series, and a Horizon then holds the value before it there",
             relative,
             unreadable,
         )
@@ -121,7 +122,17 @@ def warn_unreadable_values(frame: pl.LazyFrame, relative: str) -> None:
 
 def drop_unreadable_values(frame: pl.LazyFrame) -> pl.LazyFrame:
     """The rows of a reshaped Data File whose value states a number."""
-    return frame.filter(pl.col(StagedTimeSeriesCol.VALUE).is_not_null())
+    return frame.filter(express_readable_value())
+
+
+def express_readable_value() -> pl.Expr:
+    """Whether the value of a row states a number a series can carry.
+
+    A cast reads ``NaN`` and ``inf`` as floats, and neither is a megawatt or a share, so a
+    cell that states one counts with the cells that state no number.
+    """
+    value = pl.col(StagedTimeSeriesCol.VALUE)
+    return value.is_not_null() & value.is_finite()
 
 
 def normalise_header(scan: pl.LazyFrame) -> pl.LazyFrame:

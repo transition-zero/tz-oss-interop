@@ -266,6 +266,23 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     Then the PyPSA network "outputs/network.nc" has 1 generator
     And the log contains "cell(s) that state no number"
 
+  Scenario: a cell of a data file that states NaN costs that one cell
+    A cast reads NaN as a float, so the cell reaches the series as a number that no sum of
+    the series survives unless the source leaves it out.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with rows:
+      | Year | Month | Day | Period | Value |
+      | 2024 | 1     | 1   | 1      | 100   |
+      | 2024 | 1     | 1   | 2      | NaN   |
+      | 2024 | 1     | 1   | 3      | 200   |
+    And the model contains generator "Solar1" with "node=Grid_Node, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the log contains "cell(s) that state no number"
+
   Scenario: a byte of cp1252 in a data file reads as the character its author typed
     A trace file comes out of a Windows tool and the XML out of another, so one states
     cp1252 where the other states UTF-8. The CSV holds the name without its last letter,

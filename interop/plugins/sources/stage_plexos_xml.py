@@ -134,6 +134,15 @@ from interop.ports.outbound.filesystem import FilesystemPort, Location
 
 log = logging.getLogger(__name__)
 
+_INCOMPLETE_RECORD_WARNING = (
+    "plexos: %d record(s) of the export state too few fields for a later step to resolve "
+    "them, so each one is dropped: %s"
+)
+_UNTAGGED_VALUE_WARNING = (
+    "plexos: %d value(s) carry a tag that names neither a Scenario nor a Data File, so each "
+    "one is dropped rather than read as a value of the base model: %s"
+)
+
 _TOPOLOGY_SUBDIR = "topology"
 
 # What one record of a PLEXOS XML is, where the reader does not yet know its t_ table.
@@ -604,27 +613,61 @@ def _drop_incomplete_records(tables: RowsByTable, dropped: DroppedRecords) -> Ro
     """Every record of every consumed table that states each field a reader of it indexes.
 
     A record that states fewer fields is left out on its own and recorded, because the rest
-    of the model still resolves without it.
+    of the model still resolves without it. A value whose own tag is such a record goes with
+    it: the tag names the Scenario or the Data File that the value belongs to, so a value
+    that keeps it would read as a value of the base model and win over the base value.
     """
+    incomplete_tags: set[Any] = set()
+    incomplete: list[str] = []
     for table, required in _REQUIRED_FIELDS.items():
         rows = tables.get(table)
         if rows is None:
             continue
-        tables[table] = [
-            row for row in rows if not _report_incomplete_record(table, row, required, dropped)
-        ]
+        kept = []
+        for row in rows:
+            name = _record_incomplete_record(table, row, required, dropped)
+            if name is None:
+                kept.append(row)
+                continue
+            incomplete.append(f"{table} {name}")
+            if table == TAG_TABLE and DATA_ID in row:
+                incomplete_tags.add(row[DATA_ID])
+        tables[table] = kept
+    _warn_dropped_records(_INCOMPLETE_RECORD_WARNING, incomplete)
+    return _drop_untagged_values(tables, incomplete_tags, dropped)
+
+
+def _warn_dropped_records(template: str, names: list[str]) -> None:
+    """One warning for the records of the export that one rule drops, naming a few of them."""
+    if names:
+        log.warning(template, len(names), name_a_few(sorted(names)))
+
+
+def _drop_untagged_values(
+    tables: RowsByTable, incomplete_tags: set[Any], dropped: DroppedRecords
+) -> RowsByTable:
+    """Every ``t_data`` row but the ones whose own tag states too few fields to resolve."""
+    rows = tables.get(DATA_TABLE)
+    if not incomplete_tags or rows is None:
+        return tables
+    untagged = [str(row[DATA_ID]) for row in rows if row[DATA_ID] in incomplete_tags]
+    for name in untagged:
+        dropped.record_untagged_value(name)
+    _warn_dropped_records(_UNTAGGED_VALUE_WARNING, untagged)
+    tables[DATA_TABLE] = [row for row in rows if row[DATA_ID] not in incomplete_tags]
     return tables
 
 
-def _report_incomplete_record(
+def _record_incomplete_record(
     table: str, row: dict[str, Any], required: tuple[str, ...], dropped: DroppedRecords
-) -> bool:
-    """Whether one record leaves out a field a reader indexes, recording the first of them."""
+) -> str | None:
+    """How a report names one record that leaves out a field a reader indexes, else None."""
     missing = [field for field in required if field not in row]
     if not missing:
-        return False
-    dropped.record_incomplete_record(table, _find_record_id(row, required), missing)
-    return True
+        return None
+    name = _find_record_id(row, required)
+    dropped.record_incomplete_record(table, name, missing)
+    return name
 
 
 def _find_record_id(row: dict[str, Any], required: tuple[str, ...]) -> str:
@@ -971,12 +1014,29 @@ class _MissingFile(NamedTuple):
 
 def _report_missing_data_files(missing: list[_MissingFile], dropped: DroppedRecords) -> None:
     """Record each Data File the source read no row from, and warn about all of them once."""
-    for file in sorted(missing):
+    merged = _merge_missing_files(missing)
+    for file in merged:
         looked_in = file.relative if file.attempt is None else str(file.attempt.location)
         dropped.record_unread_data_file(
             file.relative, looked_in, _list_readers(file.rows), _build_reading(file)
         )
-    _warn_missing_data_files(missing)
+    _warn_missing_data_files(merged)
+
+
+def _merge_missing_files(missing: list[_MissingFile]) -> list[_MissingFile]:
+    """One entry for each Data File, holding every property row that reads it, by file name.
+
+    A Timeslice Include and a property of another class read one file between them, and the
+    report names such a file once.
+    """
+    merged: dict[str, _MissingFile] = {}
+    for file in missing:
+        held = merged.get(file.relative)
+        if held is None:
+            merged[file.relative] = file
+            continue
+        merged[file.relative] = held._replace(rows=[*held.rows, *file.rows])
+    return [merged[relative] for relative in sorted(merged)]
 
 
 def _build_reading(file: _MissingFile) -> str:
@@ -1025,13 +1085,14 @@ def _warn_about_names_read_beside_the_xml(names: list[str]) -> None:
 
 
 def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
+    """One warning for every Data File the source read no row from, merged by file name."""
     if not missing:
         return
     log.warning(
         "plexos: %d Data File(s) named by the model gave the source no row, "
         "so their profiles are left out: %s",
         len(missing),
-        name_a_few([_describe_missing(file) for file in sorted(missing)]),
+        name_a_few([_describe_missing(file) for file in missing]),
     )
 
 

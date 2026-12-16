@@ -172,16 +172,33 @@ def _build_variable_csv_paths(
     contributes no path; it is a value, not a broken reference.
     """
     texts = _build_file_text_lookup(tables)
+    names = build_name_lookup(tables, OBJECT_TABLE, OBJECT_ID).by_id
     tagged_files = _build_tags_by_data(tables, PlexosClass.DATA_FILE)
     paths: dict[str, str] = {}
     for owner, data in _build_object_csv_data(
         tables, property_names, overlay, _VARIABLE_SOURCE
     ).items():
-        data_id = data[DATA_ID]
-        path = texts.by_id.get(data_id) or data_file_paths.get(tagged_files.get(data_id, ""))
+        path = _find_variable_path(data[DATA_ID], texts, tagged_files, data_file_paths, names)
         if path is not None:
             paths[owner] = path
     return paths
+
+
+def _find_variable_path(
+    data_id: str,
+    texts: Lookup,
+    tagged_files: dict[str, str],
+    data_file_paths: dict[str, str],
+    names: dict[str, Any],
+) -> str | None:
+    """The CSV one Variable's Profile names, through its own text or through a Data File."""
+    text = texts.by_id.get(data_id)
+    if text:
+        return str(text)
+    obj = tagged_files.get(data_id)
+    if obj is None:
+        return None
+    return _choose_data_file_path(obj, data_file_paths, names)
 
 
 def _build_object_csv_paths(

@@ -461,7 +461,7 @@ def _series_stats(state: State, key: tuple[str, str]) -> dict[str, _ProfileStats
 
 
 def _has_numbers(row: dict[str, Any], first_by_name: dict[str, Any]) -> bool:
-    """Whether one component states a number at every snapshot the statistics read.
+    """Whether the peak, the lowest value and the first value of one component are numbers.
 
     A profile of nulls alone states no demand, so the owner counts as one that staged no
     series and its demand is left out rather than read as 0 MW.

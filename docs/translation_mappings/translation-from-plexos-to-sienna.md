@@ -337,8 +337,11 @@ A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`. The `l
 of such a branch holds `p_max_pu`, so a limit the model never enforces states 1e6 there and
 the flow limit of the branch states the rating times that multiple. The reader of the
 sidecar divides the limit by `p_max_pu`, so the capacity of the branch is the rating the
-model states and no flow of a real network reaches the limit. The record also states
-`has_stand_in_limit`, because the limit is then a stand-in and not the capacity.
+model states and no flow of a real network reaches the limit. The record states `p_min_pu`
+as the same multiple against the reverse flow, because the ratings of a branch that states
+no reverse flow carry none to lift, and the reader of the sidecar prefers that field to the
+ratings. The record also states `has_stand_in_limit`, because the limit is then a stand-in
+and not the capacity.
 
 A `Line` that steps voltage becomes a `TransformerCircuit`, and no sidecar record of a
 transformer holds a multiple of its rating. Such a branch keeps its rating as its limit,

@@ -295,7 +295,9 @@ A flow limit that changes inside the window arrives as the peak of the window, w
 share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
 force at the first snapshot would not serve, because the share of a rating of 0.0 is still
 0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so that snapshot
-clamps at zero and the line carries no flow there. A dated limit of several bands carries
+clamps at zero and the line carries no flow there. A link states its reverse bound against
+its rating and not against the series, so that snapshot clamps the forward flow of a link
+alone and the link still carries the reverse flow that its `Min Flow` states. A dated limit of several bands carries
 no series, because a staged series names no band and the tightest band governs. `decisions.md` names each line that loses the shape of
 its limit this way, and one warning counts them.
 

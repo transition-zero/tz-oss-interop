@@ -94,6 +94,25 @@ Feature: a PLEXOS data file that gives a value for each pattern expands onto the
     And the file "validation-report.md" contains "read no file there"
     And the file "validation-report.md" contains "Timeslice WD Include"
 
+  Scenario: one missing data file that a Timeslice and a demand share is reported once
+    Two classes read one file between them, and the report names the file once with both
+    readers against it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model names data file "Shared" at "Shared.csv" but the package omits it
+    And the model contains timeslice "WD" read from data file "Shared"
+    And the model contains load "Grid_Node" with peak 10 from data file "Shared"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a step plugin "dump_time_series" that writes a source_time_series frame to JSON
+    And a project-local pipeline "resolve-ts" that stages plexos for model "Plan" in 2026 and dumps a time series
+    When I stage "inputs/model.xml" through "resolve-ts" dumping series "Node"/"Load" to "outputs/load_ts.json" with system output "outputs/system.json"
+    Then the file "validation-report.md" contains "Timeslice WD Include"
+    And the file "validation-report.md" contains "Node Grid_Node Load"
+    And the log contains "1 Data File(s) named by the model gave the source no row"
+
   Scenario: a Timeslice that states a pattern of its own chooses the days in a range
     Given a Plexos model
     And the model contains region "Grid"

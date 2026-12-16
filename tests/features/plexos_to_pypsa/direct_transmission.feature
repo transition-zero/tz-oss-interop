@@ -230,6 +230,30 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.0 1.0
     And the log contains "state a dated flow limit below zero"
 
+  Scenario: a flow limit below zero at one snapshot clamps the forward flow of a link alone
+    A link states its reverse bound against its rating and not against the series, so the
+    snapshot that clamps holds the forward flow and the link still carries reverse flow.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0 on line "North_South"
+    And the model contains property "Reactance" of 0 on line "North_South"
+    And the model contains property "Max Flow" of -400 on line "North_South"
+    And the model contains property "Min Flow" of -100 on line "North_South"
+    And line "North_South" states "Max Flow" of 200 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 200
+    And the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 0.0 1.0
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -0.5
+    And the log contains "so the forward flow of each one clamps at zero there"
+    And the file "decisions.md" contains "its reverse bound still holds the flow that the model states"
+
   Scenario: a limit the model never enforces lifts off the reverse flow as well
     PyPSA reads both bounds of a link as a multiple of its rating, so a limit the model lifts
     off the forward flow has to lift off the reverse flow by the same multiple.

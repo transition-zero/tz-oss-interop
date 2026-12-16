@@ -229,6 +229,13 @@ def given_export_states_absolute_filename(
     plexos_model_builder.state_absolute_filename(name, absolute)
 
 
+@given(parsers.parse('the export omits the object of each tag of scenario "{scenario}"'))
+def given_export_omits_the_object_of_each_tag(
+    plexos_model_builder: PlexosModelBuilder, scenario: str
+) -> None:
+    plexos_model_builder.omit_the_object_of_each_tag_of_scenario(scenario)
+
+
 @given("the export states a membership of its id alone")
 def given_export_states_an_incomplete_membership(
     plexos_model_builder: PlexosModelBuilder,

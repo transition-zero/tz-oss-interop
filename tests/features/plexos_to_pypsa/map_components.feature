@@ -251,6 +251,21 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_max_pu" is 1000000
     And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1000000
 
+  Scenario: a limit the model never enforces lifts off a branch that states no reverse flow
+    The ratings of the branch carry no reverse flow to lift, so the sidecar states the
+    reverse bound as well, and the link moves power both ways without a limit.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 900 min flow 0
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_max_pu" is 1000000
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1000000
+
   Scenario: a limit the model always enforces leaves the Line at its rating
     Given a Plexos model
     And the model contains region "Grid"

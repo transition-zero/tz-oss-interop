@@ -235,6 +235,18 @@ class PlexosModelBuilder(ResourceBuilder):
             if row["data_id"] == data_id:
                 row["value"] = absolute
 
+    def omit_the_object_of_each_tag_of_scenario(self, scenario: str) -> None:
+        """Drop the object id of every tag that names one Scenario, keeping the data id.
+
+        A filtered or hand-edited export carries a tag that states too few fields to name
+        the Scenario its value belongs to.
+        """
+        self._check_not_saved(f"the object of each tag of scenario {scenario!r}")
+        object_id = self._objects[(SCENARIO_CLASS, scenario)]
+        for row in self._tag_rows:
+            if row.get("object_id") == object_id:
+                del row["object_id"]
+
     def add_membership_with_its_id_alone(self) -> None:
         """Add a ``t_membership`` record that states its own id and no other field.
 

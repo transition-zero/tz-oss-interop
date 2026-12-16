@@ -48,8 +48,8 @@ _HEAT_RATE_PROPERTIES: tuple[str, ...] = (
 )
 
 _NO_HEAT_RATE_MESSAGE = (
-    "burns fuel {fuel} and states no Heat Rate and no Heat Rate Incr above 0, so its fuel "
-    "cost and its carbon cost are both left out and it prices at its VO&M charge alone"
+    "burns fuel {fuel} and the heat rate that the translation reads is not above 0, so its "
+    "fuel cost and its carbon cost are both left out and it prices at its VO&M charge alone"
 )
 _NO_PRICE_MESSAGE = (
     "is burnt by {count} generator(s) and states no Price, as a value and as a series, so "
@@ -61,7 +61,7 @@ _NO_PRODUCTION_RATE_MESSAGE = (
 )
 
 _NO_HEAT_RATE_WARNING = (
-    "plexos: %d Generator(s) burn a fuel and state no heat rate above 0, so each prices at "
+    "plexos: %d Generator(s) burn a fuel and read no heat rate above 0, so each prices at "
     "its VO&M charge alone: %s"
 )
 _NO_PRICE_WARNING = (
@@ -152,12 +152,17 @@ def _list_generators_without_a_heat_rate(lookups: Lookups) -> list[tuple[str, st
 
 
 def _has_heat_rate(properties: dict[str, float]) -> bool:
-    """Whether the generator states a heat rate above zero.
+    """Whether the heat rate that the translation reads states a value above zero.
 
-    A heat rate of zero burns no fuel, so it costs the generator what an absent heat rate
-    costs it: the fuel term and the carbon term both read 0.
+    The translation reads the first heat rate that the generator states, so a Heat Rate Incr
+    of 0 prices the fuel at 0 whatever the Heat Rate of the same generator says. A heat rate
+    of zero burns no fuel, so it costs the generator what an absent heat rate costs it.
     """
-    return any(properties.get(name, 0.0) > 0.0 for name in _HEAT_RATE_PROPERTIES)
+    for name in _HEAT_RATE_PROPERTIES:
+        stated = properties.get(name)
+        if stated is not None:
+            return stated > 0.0
+    return False
 
 
 def _find_burnt_fuel(name: str, lookups: Lookups) -> str | None:

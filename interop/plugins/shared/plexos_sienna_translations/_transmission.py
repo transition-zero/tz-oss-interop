@@ -312,6 +312,7 @@ _SIDECAR_LIMIT_MULTIPLE_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}{LIMIT_MULT
 _SIDECAR_RATING_SERIES_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}{RATING_SERIES_FIELD}",))
 _SIDECAR_LINK_EXTENDABLE_COLUMN = MappedColumns(("extensions.p_nom_extendable",))
 _SIDECAR_FORWARD_BOUND_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}p_max_pu",))
+_SIDECAR_REVERSE_BOUND_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}p_min_pu",))
 _SIDECAR_STAND_IN_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}has_stand_in_limit",))
 _SIDECAR_CARRIER_NOTE = "PLEXOS does not mark a line AC or DC; the sidecar carries AC"
 _SIDECAR_LENGTH_DERIVATION = "the line Length"
@@ -330,7 +331,14 @@ _STAND_IN_LIMIT_DERIVATION = (
     "an Enforce Limits of Never, which makes the limit of the branch a stand-in that never "
     "binds and not the capacity of the branch"
 )
+_LIFTED_REVERSE_DERIVATION = (
+    "an Enforce Limits of Never, which lifts the limit off the reverse flow of the branch, "
+    "as the same multiple of the rating against that flow"
+)
 _BOUNDS_NOTE = "PLEXOS enforces the limit of this line, so its forward flow stays at the rating"
+_REVERSE_BOUND_NOTE = (
+    "PLEXOS enforces the limit of this line, so the ratings state its reverse flow"
+)
 _STAND_IN_NOTE = "PLEXOS enforces the limit of this line, so the rating bounds the flow"
 _RATING_SERIES_DERIVATION = (
     "{property}, which the window dates, so a companion parquet states the share of the "
@@ -398,6 +406,7 @@ class _LinkMapping:
     carrier: Decision = declares(_SIDECAR_CARRIER_COLUMN)
     p_nom_extendable: Decision = declares(_SIDECAR_LINK_EXTENDABLE_COLUMN)
     p_max_pu: Decision = declares(_SIDECAR_FORWARD_BOUND_COLUMN)
+    p_min_pu: Decision = declares(_SIDECAR_REVERSE_BOUND_COLUMN)
     has_stand_in_limit: Decision = declares(_SIDECAR_STAND_IN_COLUMN)
 
 
@@ -1048,6 +1057,7 @@ def _build_link_extension(line: StagedLine, mapping: _LinkMapping) -> Controllab
         p_nom_extendable=mapping.p_nom_extendable.value,
         marginal_cost=line.properties.get(PlexosProperty.WHEELING_CHARGE),
         p_max_pu=mapping.p_max_pu.value,
+        p_min_pu=mapping.p_min_pu.value,
         has_stand_in_limit=mapping.has_stand_in_limit.value,
     )
 
@@ -1224,6 +1234,7 @@ def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
         carrier=Decision.default(PyPSACarrier.AC, _SIDECAR_CARRIER_NOTE),
         p_nom_extendable=Decision.default(_NOT_EXTENDABLE, _SIDECAR_EXTENDABLE_NOTE),
         p_max_pu=_derive_forward_bound(line, window),
+        p_min_pu=_derive_reverse_bound(line, window),
         has_stand_in_limit=_derive_stand_in_limit(line, window),
     )
 
@@ -1737,6 +1748,20 @@ def _derive_forward_bound(line: StagedLine, window: _WindowValues) -> Decision:
         return Decision.default(None, _BOUNDS_NOTE)
     return Decision.derived(
         multiple, [_build_enforcement_source(line, window)], _LIFTED_BOUNDS_DERIVATION
+    )
+
+
+def _derive_reverse_bound(line: StagedLine, window: _WindowValues) -> Decision:
+    """The multiple of the rating that the reverse flow of the branch reaches.
+
+    A limit that the model lifts off the forward flow lifts off the reverse flow by the same
+    multiple, and the reader prefers this field to the ratings, so the sidecar states it.
+    """
+    multiple = find_limit_multiple(line.properties, window.limit)
+    if multiple is None:
+        return Decision.default(None, _REVERSE_BOUND_NOTE)
+    return Decision.derived(
+        -multiple, [_build_enforcement_source(line, window)], _LIFTED_REVERSE_DERIVATION
     )
 
 

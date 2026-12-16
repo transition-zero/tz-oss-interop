@@ -210,6 +210,18 @@ _BELOW_ZERO_LIMIT = SkipGroup(
     ),
     outcome="so each such snapshot clamps at zero and the line carries no flow there",
 )
+_BELOW_ZERO_FORWARD_LIMIT_NOTE = (
+    "the model dates this limit below zero at some snapshot, which is no limit a branch can "
+    "hold, so the forward flow of this branch clamps at zero there and its reverse bound "
+    "still holds the flow that the model states"
+)
+_BELOW_ZERO_FORWARD_LIMIT = SkipGroup(
+    counted="Line(s)",
+    reason=(
+        "state a dated flow limit below zero at some snapshot, which is no limit a branch can hold"
+    ),
+    outcome="so the forward flow of each one clamps at zero there",
+)
 _ZERO_FLOW_VOLTAGE_LAW_NOTE = (
     "the model takes every circuit of this line out at some snapshot, and PyPSA holds one "
     "topology for the whole run, so the line stays in the network at a limit of zero there "
@@ -413,6 +425,12 @@ class _LimitReading(NamedTuple):
     unit: str
     stated: str
     peak: str
+    is_forward_only: bool = False
+    """Whether a share of this limit bounds the forward flow of the branch alone.
+
+    A PyPSA Link states its reverse bound against its rating and not against the series, so
+    a snapshot that clamps the series holds the forward flow of the link alone.
+    """
 
 
 class _Bound(NamedTuple):
@@ -2022,8 +2040,17 @@ def _list_rating_reasons(
     if reading.plexos_property in line.banded:
         return [(_BANDED_LIMIT, _BANDED_LIMIT_NOTE, source)]
     if span.lowest < _UNRATED:
-        return [(_BELOW_ZERO_LIMIT, _BELOW_ZERO_LIMIT_NOTE, source)]
+        return [_build_below_zero_reason(reading, source)]
     return []
+
+
+def _build_below_zero_reason(
+    reading: _LimitReading, source: SourceValue
+) -> tuple[SkipGroup, str, SourceValue]:
+    """What a dated limit below zero costs the branch that reads it."""
+    if reading.is_forward_only:
+        return (_BELOW_ZERO_FORWARD_LIMIT, _BELOW_ZERO_FORWARD_LIMIT_NOTE, source)
+    return (_BELOW_ZERO_LIMIT, _BELOW_ZERO_LIMIT_NOTE, source)
 
 
 def _list_static_rating_reasons(
@@ -2046,10 +2073,14 @@ _MAX_FLOW_AS_S_NOM = _LimitReading(
     PlexosProperty.MAX_FLOW, UNIT_MVA, _S_NOM_DERIVATION, _PEAK_S_NOM_DERIVATION
 )
 _MAX_FLOW_AS_P_NOM = _LimitReading(
-    PlexosProperty.MAX_FLOW, UNIT_MW, _P_NOM_DERIVATION, _PEAK_P_NOM_DERIVATION
+    PlexosProperty.MAX_FLOW, UNIT_MW, _P_NOM_DERIVATION, _PEAK_P_NOM_DERIVATION, True
 )
 _MAX_RATING_AS_P_NOM = _LimitReading(
-    PlexosProperty.MAX_RATING, UNIT_MW, _RATED_P_NOM_DERIVATION, _PEAK_RATED_P_NOM_DERIVATION
+    PlexosProperty.MAX_RATING,
+    UNIT_MW,
+    _RATED_P_NOM_DERIVATION,
+    _PEAK_RATED_P_NOM_DERIVATION,
+    True,
 )
 
 _LINE_SERIES_TARGET = _SeriesTarget(

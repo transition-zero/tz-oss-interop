@@ -162,6 +162,24 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 100
     And the file "validation-report.md" contains "| WARNING | t_membership |"
     And the file "validation-report.md" contains "the record states no"
+    And the log contains "state too few fields for a later step to resolve them"
+
+  Scenario: a value whose own tag states too few fields is left out, not read as a base value
+    A tag names the Scenario its value belongs to. A value that kept such a tag would read
+    as a value of the base model and win over the base value the model states.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains load "Grid_Node" with peak 100
+    And the model contains load "Grid_Node" with peak 900 in scenario "High"
+    And the export omits the object of each tag of scenario "High"
+    And the model is saved as "inputs/untagged.xml"
+    And a step plugin "dump_table" that writes a source_topology table to JSON
+    And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
+    When I stage "inputs/untagged.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
+    Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 100
+    And the file "validation-report.md" contains "states too few fields to name the Scenario"
+    And the log contains "carry a tag that names neither a Scenario nor a Data File"
 
   Scenario: a demand whose data file states no Filename is left out, not read as its placeholder
     The number the XML states beside a file reference is a placeholder, so a Data File that
@@ -179,6 +197,23 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 30000
     And the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
     And the file "validation-report.md" contains "is not defined in t_text; the row is dropped"
+    And the file "validation-report.md" contains "read no file there"
+
+  Scenario: a load share of a variable whose data file states no Filename is left out
+    A Variable reads its CSV through a Data File, so a Data File that names no file must
+    leave the share out rather than writing the share itself as MW.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "LoadProfile" at "CSVFiles\LoadProfile.csv" with hourly values "100, 200, 300"
+    And the model contains variable "LoadShape" profiling data file "LoadProfile"
+    And the model contains load "Grid_Node" with share 0.4 of variable "LoadShape"
+    And the export omits the filename text of data file "LoadProfile"
+    And the model is saved as "inputs/dangling-variable.xml"
+    And a step plugin "dump_table" that writes a source_topology table to JSON
+    And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
+    When I stage "inputs/dangling-variable.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
+    Then the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
     And the file "validation-report.md" contains "read no file there"
 
   Scenario: a Data File the package omits leaves out one profile, not the translation
