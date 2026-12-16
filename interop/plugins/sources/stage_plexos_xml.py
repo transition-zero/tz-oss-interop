@@ -71,6 +71,7 @@ from interop.plugins.shared.xml_records import XmlRecord, read_xml_records, repa
 from interop.plugins.sources.plexos_csv_layouts import (
     LayoutContext,
     SampleScope,
+    build_unreadable_value_count,
     drop_undated_rows,
     drop_unreadable_values,
     is_supported_layout,
@@ -418,6 +419,7 @@ class StagePlexosXml(StagedSource):
         """
         rows_by_file = _group_by_data_file(resolved.properties)
         parts: dict[tuple[str, str], list[pl.LazyFrame]] = {}
+        reported: set[tuple[str, tuple[str, str]]] = set()
         missing: list[_MissingFile] = []
         for relative, rows in rows_by_file.items():
             if relative in resolved.dated_file_paths:
@@ -437,13 +439,17 @@ class StagePlexosXml(StagedSource):
                     )
                 )
                 continue
+            if not _has_readable_row(scan):
+                _report_file_without_a_row(relative, rows, dropped)
+                reported |= {(relative, key) for key in _group_by_series_key(rows)}
+                continue
             if not is_supported_layout(scan, context):
                 warn_unstageable_layout(scan, relative, context)
                 continue
-            for key, frame in _reshape_by_series_key(
-                scan, relative, rows, context, dropped
-            ).items():
+            reshaped_file = _reshape_by_series_key(scan, relative, rows, context, dropped)
+            for key, frame in reshaped_file.frames.items():
                 parts.setdefault(key, []).append(frame)
+            reported |= {(relative, key) for key in reshaped_file.empty_keys}
         missing += _list_missing_timeslice_files(
             resolved.properties, spool, resolved.files_without_a_filename
         )
@@ -453,7 +459,7 @@ class StagePlexosXml(StagedSource):
             key: self._sink_series(key, frames, staging_dir / _TIME_SERIES_SUBDIR, chronology.index)
             for key, frames in parts.items()
         }
-        return _drop_empty_series(staged, rows_by_file, dropped)
+        return _drop_empty_series(staged, rows_by_file, dropped, reported)
 
     def _stage_steps(
         self,
@@ -985,33 +991,78 @@ def _group_by_data_file(properties: _Rows) -> dict[str, _Rows]:
     return rows_by_file
 
 
+def _has_readable_row(scan: pl.LazyFrame) -> bool:
+    """Whether a staged Data File states one row under its header.
+
+    A file of a header alone states each of its columns as text, and a reshape that reads a
+    date out of such a column would end the translation over a file that holds no value.
+    Reading one row is a column-scale check.
+    """
+    return bool(scan.limit(1).collect().height)
+
+
+def _report_file_without_a_row(relative: str, rows: _Rows, dropped: DroppedRecords) -> None:
+    """Record one Data File that states no row, once for each series that reads it."""
+    for owners in _group_by_series_key(rows).values():
+        dropped.record_series_without_a_row(relative, _list_readers(owners))
+        warn_no_series(relative, owners)
+
+
+class _ReshapedFile(NamedTuple):
+    """What one Data File gave each series, and the series it gave no row at all."""
+
+    frames: dict[tuple[str, str], pl.LazyFrame]
+    empty_keys: set[tuple[str, str]]
+
+
 def _reshape_by_series_key(
     scan: pl.LazyFrame,
     relative: str,
     rows: _Rows,
     context: LayoutContext,
     dropped: DroppedRecords,
-) -> dict[tuple[str, str], pl.LazyFrame]:
+) -> _ReshapedFile:
     """The dated series that one Data File gives each (owner class, property) that reads it.
 
     Each key reshapes the file again, so the warnings about the file come once, after them.
     """
     frames: dict[tuple[str, str], pl.LazyFrame] = {}
     repeated = NO_REPEATED_ROWS
-    for key, owners in _group_by_series_key(rows).items():
+    unreadable = 0
+    owners_by_key = _group_by_series_key(rows)
+    for key, owners in owners_by_key.items():
         reshaped = reshape_for_file(scan, relative, owners, context)
         if reshaped is None:
             warn_no_series(relative, owners)
             continue
         warn_undated_rows(reshaped.frame, relative)
-        report_unreadable_values(reshaped.frame, relative, dropped)
+        unreadable = max(unreadable, build_unreadable_value_count(reshaped.frame))
         frames[key] = drop_unreadable_values(drop_undated_rows(reshaped.frame))
         repeated = RepeatedRows(
             repeated.names | reshaped.repeated.names,
             max(repeated.date_count, reshaped.repeated.date_count),
         )
+    report_unreadable_values(relative, unreadable, dropped)
     warn_repeated_rows(relative, repeated)
-    return frames
+    return _ReshapedFile(frames, _report_empty_frames(relative, frames, owners_by_key, dropped))
+
+
+def _report_empty_frames(
+    relative: str,
+    frames: dict[tuple[str, str], pl.LazyFrame],
+    owners_by_key: dict[tuple[str, str], _Rows],
+    dropped: DroppedRecords,
+) -> set[tuple[str, str]]:
+    """Record each series that this one file gave no row, and name the file in the warning.
+
+    Another Data File can give the same series its rows, so a check after the files are
+    combined would report none of this. Reading one row is a column-scale check.
+    """
+    empty = {key for key, frame in frames.items() if not frame.limit(1).collect().height}
+    for key in empty:
+        dropped.record_series_without_a_row(relative, _list_readers(owners_by_key[key]))
+        warn_no_series(relative, owners_by_key[key])
+    return empty
 
 
 def _group_by_series_key(rows: _Rows) -> dict[tuple[str, str], _Rows]:
@@ -1028,6 +1079,7 @@ def _drop_empty_series(
     staged: dict[tuple[str, str], pl.LazyFrame],
     rows_by_file: dict[str, _Rows],
     dropped: DroppedRecords,
+    reported: set[tuple[str, tuple[str, str]]],
 ) -> dict[tuple[str, str], pl.LazyFrame]:
     """The staged series that hold a row. A series of no rows is no series, and is named.
 
@@ -1038,17 +1090,23 @@ def _drop_empty_series(
         if table.limit(1).collect().height:
             kept[key] = table
         else:
-            _report_empty_series(key, rows_by_file, dropped)
+            _report_empty_series(key, rows_by_file, dropped, reported)
     return kept
 
 
 def _report_empty_series(
-    key: tuple[str, str], rows_by_file: dict[str, _Rows], dropped: DroppedRecords
+    key: tuple[str, str],
+    rows_by_file: dict[str, _Rows],
+    dropped: DroppedRecords,
+    reported: set[tuple[str, tuple[str, str]]],
 ) -> None:
-    """Record each Data File that reached no row of this series, and warn once for each."""
+    """Record each Data File that reached no row of this series, and warn once for each.
+
+    A file that already reported this series as empty keeps its one report.
+    """
     for relative, rows in rows_by_file.items():
         owners = [row for row in rows if _build_group_key(row) == key]
-        if owners:
+        if owners and (relative, key) not in reported:
             dropped.record_series_without_a_row(relative, _list_readers(owners))
             warn_no_series(relative, owners)
 

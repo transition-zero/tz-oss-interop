@@ -105,21 +105,30 @@ def drop_undated_rows(frame: pl.LazyFrame) -> pl.LazyFrame:
     return frame.filter(pl.col(StagedTimeSeriesCol.SNAPSHOT).is_not_null())
 
 
-def report_unreadable_values(frame: pl.LazyFrame, relative: str, dropped: DroppedRecords) -> None:
-    """Record and say where a Data File holds a cell that states no number a series can carry."""
-    unreadable = (
+def build_unreadable_value_count(frame: pl.LazyFrame) -> int:
+    """How many cells of one reshaped Data File state no number a series can carry."""
+    return int(
         frame.select((~express_readable_value()).fill_null(True).sum())
         .collect(engine="streaming")
         .item()
     )
-    if unreadable:
-        dropped.record_unreadable_values(relative, int(unreadable))
-        log.warning(
-            "plexos: %s holds %s cell(s) that state no number, so each one is left out of "
-            "the series, and a Horizon then holds the value before it there",
-            relative,
-            unreadable,
-        )
+
+
+def report_unreadable_values(relative: str, count: int, dropped: DroppedRecords) -> None:
+    """Record and say that a Data File holds cells that state no number a series can carry.
+
+    One file gives one report, however many series read it, so the caller counts each
+    series first and reports the largest count once.
+    """
+    if not count:
+        return
+    dropped.record_unreadable_values(relative, count)
+    log.warning(
+        "plexos: %s holds %s cell(s) that state no number, so each one is left out of "
+        "the series, and a Horizon then holds the value before it there",
+        relative,
+        count,
+    )
 
 
 def drop_unreadable_values(frame: pl.LazyFrame) -> pl.LazyFrame:

@@ -23,12 +23,15 @@ INFRASTORE_COMPANION = "SiennaSchemas InfraStore companion"
 def read_binary_container(read: Callable[[], Content], file_name: str, description: str) -> Content:
     """What ``read`` gives back, or a fault that names the file that it read.
 
-    The message states that the read stopped and not that the file is wrong, because
-    ``read`` stages the whole file and a fault in the staging raises the same types.
+    The message states that the read stopped and not that the file is wrong, because a
+    reader of a container reads its index before it reads one value.
 
     Every fault of the read reaches the message, whatever its type, because a library of a
     container states a type of its own and a user who reads only that type sees the name of
     a scratch file in place of the name of the input. The original fault stays the cause.
+    So ``read`` must read the container and nothing else: a caller that also writes the
+    staging directory keeps that write outside this call, because a disk that is full is no
+    fault of the input.
     """
     try:
         return read()

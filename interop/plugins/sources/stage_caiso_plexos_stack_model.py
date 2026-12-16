@@ -53,23 +53,35 @@ class StageCaisoPlexosStackModel(StagedSource):
             )
         # One run of a source is one report, so each run starts its own log.
         self._faults = ParseFaultLog(self.name)
-        topology = {
-            CAISO_STACK_TABLE: self._stage_csv(
-                params.stack_model_path, CAISO_STACK_STAGING_PARQUET, staging_dir
+        staged = (
+            (
+                CAISO_STACK_TABLE,
+                self._stage_csv(params.stack_model_path, CAISO_STACK_STAGING_PARQUET, staging_dir),
             ),
-            CAISO_APPENDIX_TABLE: self._stage_csv(
-                params.appendix_path, CAISO_APPENDIX_STAGING_PARQUET, staging_dir
+            (
+                CAISO_APPENDIX_TABLE,
+                self._stage_csv(params.appendix_path, CAISO_APPENDIX_STAGING_PARQUET, staging_dir),
             ),
-        }
+        )
+        topology = {table: frame for table, frame in staged if frame is not None}
         return State(
             staging_dir=staging_dir,
             source_topology=topology,
             validation_errors=self._faults.errors,
         )
 
-    def _stage_csv(self, path: Location, parquet_name: str, staging_dir: Path) -> pl.LazyFrame:
+    def _stage_csv(
+        self, path: Location, parquet_name: str, staging_dir: Path
+    ) -> pl.LazyFrame | None:
+        """The rows of one CSV, or None where the file states no row the reader could read.
+
+        The reader states such a file as a table of no column, which no step can read, so the
+        table stays out of the state and the run finishes with the finding the reader wrote.
+        """
         raw = self._fs.read_bytes(path)
         frame = read_csv_tolerantly(raw, self._faults.build_faults(str(path)))
+        if frame.width == 0:
+            return None
         out = staging_dir / _STAGING_SUBDIR / parquet_name
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.write_parquet(out)

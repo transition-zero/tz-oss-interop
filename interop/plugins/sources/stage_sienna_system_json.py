@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import IO, Any, ClassVar, NamedTuple
 
@@ -183,14 +184,12 @@ def stage_system(
     one directory would each read whichever wrote last. An ensemble gives each replication
     a directory of its own.
 
-    ``h5_name`` names the companion in the fault of a read that stopped. The topology stages
-    outside that wrapper, because it reads the system document and never the companion, so a
-    fault of the document names the document.
+    ``h5_name`` names the companion in the fault of a read that stopped. Only the reads of
+    the companion carry that name, so a write that fails under ``staging_dir`` keeps its own
+    type and names the scratch file that it could not write.
     """
     topology = stage_topology(system, staging_dir)
-    time_series = read_binary_container(
-        lambda: _stage_time_series(system, h5_file, staging_dir), h5_name, INFRASTORE_COMPANION
-    )
+    time_series = _stage_time_series(system, h5_file, staging_dir, h5_name)
     return StagedSystem(topology=topology, time_series=time_series)
 
 
@@ -510,7 +509,7 @@ def _stage_table(
 
 
 def _stage_time_series(
-    system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path
+    system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path, h5_name: str
 ) -> dict[tuple[str, str], pl.LazyFrame]:
     """Read the JSON TimeSeriesAssociation records plus the InfraStore sidecar and stage one
     parquet per (owner type, series name).
@@ -529,8 +528,12 @@ def _stage_time_series(
     associations = _drop_unnamed_owners(_drop_unconvertible(associations), name_by_owner)
     capacity_by_owner = _capacity_by_owner(system, associations)
     key_dirs: dict[tuple[str, str], Path] = {}
-    with load_series_store(
-        h5_file, associations, staging_dir / InfraStoreSidecar.STAGING_DIRECTORY
+    with read_binary_container(
+        lambda: load_series_store(
+            h5_file, associations, staging_dir / InfraStoreSidecar.STAGING_DIRECTORY
+        ),
+        h5_name,
+        INFRASTORE_COMPANION,
     ) as store:
         for association in associations:
             length = association[TimeSeriesAssociationCol.LENGTH]
@@ -552,6 +555,7 @@ def _stage_time_series(
                 capacity=capacity_by_owner.get(owner),
                 component=name_by_owner[owner],
                 key_dir=key_dir,
+                h5_name=h5_name,
             )
             key_dirs[key] = key_dir
 
@@ -669,11 +673,13 @@ def _stream_series_to_parquet(
     capacity: float | None,
     component: str,
     key_dir: Path,
+    h5_name: str,
 ) -> None:
     """Write one series to parquet a block at a time, one file per block.
 
     Only ``_TIME_SERIES_CHUNK_ROWS`` rows are read and converted at once. Each block becomes
     its own parquet file in the per-key directory, which is scanned back as one lazy frame.
+    Each read of the companion names it, and each write keeps the fault of the write.
     """
     series_id = association[TimeSeriesAssociationCol.ASSOCIATION_ID]
     length = association[TimeSeriesAssociationCol.LENGTH]
@@ -684,11 +690,13 @@ def _stream_series_to_parquet(
     for offset in range(0, length, _TIME_SERIES_CHUNK_ROWS):
         block_start = initial_time + step * offset
         block = _convert_to_per_unit(
-            store.read_by_id(
-                series_id,
-                start_time=block_start.to_pydatetime(),
-                len=min(_TIME_SERIES_CHUNK_ROWS, length - offset),
-            ).data,
+            _read_block(
+                store,
+                series_id=series_id,
+                start=block_start.to_pydatetime(),
+                count=min(_TIME_SERIES_CHUNK_ROWS, length - offset),
+                h5_name=h5_name,
+            ),
             capacity,
         )
         snapshots = pd.date_range(start=block_start, periods=len(block), freq=step)
@@ -700,6 +708,15 @@ def _stream_series_to_parquet(
         ).with_columns(pl.lit(component).alias(StagedTimeSeriesCol.COMPONENT)).write_parquet(
             key_dir / f"{series_id}_{offset}.parquet"
         )
+
+
+def _read_block(store: Store, *, series_id: Any, start: datetime, count: int, h5_name: str) -> Any:
+    """One block of one series of the companion, or a fault that names the companion."""
+    return read_binary_container(
+        lambda: store.read_by_id(series_id, start_time=start, len=count).data,
+        h5_name,
+        INFRASTORE_COMPANION,
+    )
 
 
 def _name_by_owner(system: dict[str, Any]) -> dict[tuple[str, int], str]:

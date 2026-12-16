@@ -362,6 +362,45 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the log contains "cell(s) that state no number"
     And the file "validation-report.md" contains "cell(s) of this file state no number"
 
+  Scenario: one data file that two properties read states its unreadable cells once
+    Each property reshapes the file again, so a report written inside that loop would name
+    the same file twice and a user would read two faults where the file holds one.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with rows:
+      | Year | Month | Day | Period | Value |
+      | 2024 | 1     | 1   | 1      | 100   |
+      | 2024 | 1     | 1   | 2      | bad   |
+      | 2024 | 1     | 1   | 3      | 200   |
+    And the model contains generator "Solar1" with "node=Grid_Node, category=Solar, Max Capacity=200, Rating=file:SolarProfile, Min Stable Level=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "cell(s) of this file state no number" 1 times
+
+  Scenario: a data file of a header alone is named even where another file fills the series
+    Two generators read one property from two files, and one of the files states a header
+    alone. A check after the two files are combined would see the rows of the other file and
+    name neither.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with rows:
+      | Year | Month | Day | Period | Value |
+      | 2024 | 1     | 1   | 1      | 100   |
+      | 2024 | 1     | 1   | 2      | 200   |
+    And the model contains data file "WindProfile" at "profiles/wind.csv" with rows:
+      | Year | Month | Day | Period | Value |
+    And the model contains generator "Solar1" with "node=Grid_Node, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model contains generator "Wind1" with "node=Grid_Node, category=Wind, Max Capacity=100, Rating=file:WindProfile"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the file "validation-report.md" contains "profiles/wind.csv"
+    And the file "validation-report.md" contains "the file yields no row of a series"
+    And the log contains "profiles/wind.csv yields no series for: Wind1"
+
   Scenario: a cell of a data file that states NaN costs that one cell
     A cast reads NaN as a float, so the cell reaches the series as a number that no sum of
     the series survives unless the source leaves it out.
