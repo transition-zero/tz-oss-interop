@@ -177,6 +177,25 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     Then the load time series "outputs/load_ts.json" for "Grid_Node" at hour 1 is 100
     And the log contains "Data File(s) named by the model are not in the package"
     And the log contains "Traces/wind/WF1.csv"
+    And the log contains "the source looked in"
+    And the file "validation-report.md" contains "read no file there"
+    And the file "validation-report.md" contains "Generator WindFarm Rating"
+
+  Scenario: an absolute Filename is read by its last element, beside the XML
+    A model exported on one machine states a path that the reader's machine does not hold,
+    so the file name alone is the only reading that can find the file.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "LoadProfile" at "LoadProfile.csv" with hourly values "100, 200, 300"
+    And the export states data file "LoadProfile" at the absolute path "C:\Model\LoadProfile.csv"
+    And the model contains load "Grid_Node" with peak 30000 from data file "LoadProfile"
+    And the model is saved as "inputs/model.xml"
+    And a step plugin "dump_time_series" that writes a source_time_series frame to JSON
+    And a project-local pipeline "resolve-ts" that stages plexos and dumps a time series
+    When I stage "inputs/model.xml" through "resolve-ts" dumping series "Node"/"Load" to "outputs/load_ts.json" with system output "outputs/system.json"
+    Then the load time series "outputs/load_ts.json" for "Grid_Node" at hour 1 is 100
+    And the log contains "each one is read by its file name beside the XML"
 
   Scenario: a timeslice-banded variable profile is neither a file nor a dangling reference
     Given a Plexos model

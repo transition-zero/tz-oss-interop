@@ -59,7 +59,11 @@ It gives the source of each field.
   Model.
 - **Profiles go into the network.** A property that reads from a Data File CSV becomes a
   PyPSA time series. This applies to the demand, the generator availability and the hydro
-  inflow. The translator extracts the modelled horizon only.
+  inflow. The translator extracts the modelled horizon only. A `Filename` that states an
+  absolute path can never sit beside the XML, so the source reads such a file by its last
+  element in the directory of the XML. A Data File the source reads no file for reaches the
+  validation report, with the path the source looked in and the properties that lose their
+  values.
 - **One replication becomes the network.** A Data File CSV can have numbered columns. Each
   column is one replication of a Monte Carlo study. The `plexos-to-pypsa` pipeline reads
   the lowest column and no other.
@@ -137,6 +141,10 @@ one node. If a region has a `Load` and contains more than one node, the translat
 A region can contain no node, or its node can be a node that the translator did not write
 as a bus. In both of these conditions, the translator does not write the load. It records
 this result.
+
+A demand that names a Data File which the source did not read writes no `Load`. The XML
+holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
+demand the model states. `decisions.md` names the file, and the run writes one warning.
 
 The reactive demand is `dropped`.
 
@@ -397,7 +405,7 @@ component:
 | --- | --- |
 | The generator has no `Node` | There is no bus to connect the generator to. |
 | The generator has no [`Units`](#which-entry-applies-when) at any time in the horizon, and no `Max Units Built` | The unit is retired. |
-| `Max Capacity` comes from a data file | There is no single `p_nom`. Thus the translator cannot set the size of the generator, and it cannot calculate the availability per unit. |
+| `Max Capacity` reads a data file that the source did not read | There is no `p_nom`. Thus the translator cannot set the size of the generator, and it cannot calculate the availability per unit. A file the source read rates the generator at the peak of its series. |
 | `p_nom` is 0 | The generator can never dispatch. |
 | The generator has no units yet and gives no `Build Cost`, or gives one of zero | Nothing prices building it, so an expansion would take it for free. |
 | The generator has no units yet and gives no `WACC` | PyPSA annuitises a build cost with a discount rate, and refuses a network that states one without the other. A `WACC` of zero is a rate, so it prices a build. |

@@ -299,27 +299,29 @@ Feature: Translate PLEXOS generators into a PyPSA network
     # A generator with a flat Heat Rate is attributed to that property, not Heat Rate Incr.
     And the file "decisions.md" contains "`plexos.Generator.OneWayPlant.Heat Rate` = 9.0 GJ/MWh"
 
-  Scenario: a generator whose capacity comes from a data file is skipped
+  Scenario: a generator whose capacity names a data file the source did not read is skipped
+    The file states the capacity, so a generator whose file the package omits has no rating
+    at all and PyPSA has no number to size it with.
     Given a Plexos model
-    And the model contains data file "Capacity" at "profiles/capacity.csv" with hourly values "100, 100, 100"
+    And the model names data file "Capacity" at "profiles/capacity.csv" but the package omits it
     And the model contains generator "Gas1" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model is saved as "inputs/gas.xml"
     When I run translate against "inputs/gas.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has no generator "Gas1"
-    And the file "decisions.md" contains "Max Capacity comes from a data file"
+    And the file "decisions.md" contains "Max Capacity names a data file that the source did not read"
 
   Scenario: one warning names a few of the generators a reading leaves out
     A real model leaves hundreds of units out for one reason. The warning names three and
     counts the rest, and the report still holds one row for each generator.
     Given a Plexos model
-    And the model contains data file "Capacity" at "profiles/capacity.csv" with hourly values "100, 100, 100"
+    And the model names data file "Capacity" at "profiles/capacity.csv" but the package omits it
     And the model contains generator "Gas1" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model contains generator "Gas2" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model contains generator "Gas3" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model contains generator "Gas4" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model is saved as "inputs/gas.xml"
     When I run translate against "inputs/gas.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the log contains "4 Generator(s) read Max Capacity from a data file, so each is left out. Each one: Gas1, Gas2, Gas3 and 1 more"
+    Then the log contains "4 Generator(s) read Max Capacity from a data file that the source did not read, so each is left out. Each one: Gas1, Gas2, Gas3 and 1 more"
     And the log does not contain "Gas4"
     And the file "decisions.md" contains "`plexos.Generator.Gas4.Max Capacity`"
 

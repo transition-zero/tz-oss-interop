@@ -12,11 +12,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from interop.ports.outbound.validation import EnergyModelValidationError, ValidationSeverity
+from interop.ports.warning_text import name_a_few
 
 # The parsed XML as its own tables: one list of rows per ``t_*`` table, or per class.
 Rows = list[dict[str, Any]]
 RowsByTable = dict[str, Rows]
 RowsByClass = dict[str, Rows]
+
+# What the validation report calls a Data File record, and the field that names its path.
+DATA_FILE_COMPONENT = "Data File"
+FILENAME_ATTRIBUTE = "Filename"
 
 OBJECT_TABLE = "t_object"
 CLASS_TABLE = "t_class"
@@ -84,11 +89,11 @@ def build_data_reference(data: dict[str, Any], column: str) -> Reference:
 
 
 class DroppedRecords:
-    """Records the rows dropped for pointing at an id nothing defines.
+    """Records what the staging run left out of the staged tables.
 
     A PLEXOS export can be filtered or hand-edited into referring to rows it no longer
-    carries. Such a row cannot be resolved, so it is left out of the staged tables and
-    recorded as a validation error rather than raised: the rest of the model still stages.
+    carries, and it can name a Data File that its package omits. Neither one stops the
+    run: the record reaches the validation report and the rest of the model still stages.
     """
 
     def __init__(self, validator: str) -> None:
@@ -105,6 +110,28 @@ class DroppedRecords:
             return lookup.by_id[reference.value]
         self._record(lookup, reference)
         return None
+
+    def record_unread_data_file(self, relative: str, looked_in: str, readers: list[str]) -> None:
+        """Record one Data File the source read no file for, naming where it looked.
+
+        A user who reads the validation report and not the console needs the path, because
+        a model states its file names relative to its own export folder.
+        """
+        self._errors.append(
+            EnergyModelValidationError(
+                validator=self._validator,
+                severity=ValidationSeverity.WARNING,
+                component=DATA_FILE_COMPONENT,
+                name=relative,
+                message=(
+                    f"the source looked in {looked_in} and read no file there, so the values "
+                    f"of {len(readers)} property reference(s) are left out: "
+                    f"{name_a_few(readers)}"
+                ),
+                attribute=FILENAME_ATTRIBUTE,
+                value=relative,
+            )
+        )
 
     def _record(self, lookup: Lookup, reference: Reference) -> None:
         self._errors.append(

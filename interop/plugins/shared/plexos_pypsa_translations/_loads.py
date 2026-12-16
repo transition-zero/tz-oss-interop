@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import polars as pl
 
@@ -31,6 +32,7 @@ from interop.plugins.shared.plexos_pypsa_translations._shared import (
     built_bus_names,
     collapse_properties_by_object,
     read_file_backed_properties,
+    read_property_data_files,
     relate_child,
 )
 from interop.plugins.shared.plexos_pypsa_translations.decisions import (
@@ -54,6 +56,7 @@ from interop.plugins.shared.pypsa_time_series import (
     series_components,
     series_timing,
 )
+from interop.ports.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
@@ -97,10 +100,11 @@ _NODE_P_SET_DERIVATION = "the node Load"
 _P_SET_NOTE = "Region carries no scalar Load; p_set defaults to 0.0"
 _NODE_P_SET_NOTE = "Node carries no scalar Load; p_set defaults to 0.0"
 _PROFILE_DERIVATION = "file-backed Load profile -> loads_t.p_set"
-_MISSING_PROFILE_NOTE = (
-    "declared a file-backed Load profile with no staged series, so its "
-    "demand falls back to the scalar Load"
+_UNREAD_PROFILE_NOTE = (
+    "names the Data File {file} for its Load, which the source did not read. The number the "
+    "XML states beside that reference is a placeholder, so the demand is left out"
 )
+_UNNAMED_FILE = "that the model does not name"
 _BUSLESS_NOTE = "Region contains no Node, so its demand has no bus"
 _NODE_BUSLESS_NOTE = "the Node was not translated to a bus, so its demand has no home"
 _PARTICIPATION_SHARE_NOTE = (
@@ -160,6 +164,7 @@ class _RegionDemand:
 
     scalar_by_region: dict[str, float]
     profile_regions: set[str]
+    unread_regions: set[str]
 
 
 def _derive_region_loads(state: State, reporter: ComponentReporter) -> list[_LoadMapping]:
@@ -170,11 +175,13 @@ def _read_demand(state: State, reporter: ComponentReporter) -> _RegionDemand:
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     region_properties = collapse_properties_by_object(properties, PlexosClass.REGION)
     scalar_by_region = _demand_by_region(region_properties)
+    profiles = _read_load_profiles(
+        state, properties, reporter, PlexosClass.REGION, _LOAD_SERIES_KEY
+    )
     return _RegionDemand(
         scalar_by_region=_drop_participation_shares(scalar_by_region, reporter),
-        profile_regions=_staged_profile_owners(
-            state, properties, reporter, PlexosClass.REGION, _LOAD_SERIES_KEY
-        ),
+        profile_regions=profiles.staged,
+        unread_regions=profiles.unread,
     )
 
 
@@ -205,27 +212,55 @@ def _record_dropped(
                 )
 
 
-def _staged_profile_owners(
+class _LoadProfiles(NamedTuple):
+    """Which owners of a file-backed Load staged a series, and which named an unread file."""
+
+    staged: set[str]
+    unread: set[str]
+
+
+def _read_load_profiles(
     state: State,
     properties: pl.LazyFrame,
     reporter: ComponentReporter,
     owner_class: PlexosClass,
     series_key: tuple[str, str],
-) -> set[str]:
-    """Objects whose file-backed Load reached ``State.source_time_series``.
-
-    An object declaring a profile with no staged series falls back to its scalar Load, so
-    the gap is recorded rather than left as a p_set the decisions report contradicts.
-    """
+) -> _LoadProfiles:
+    """Which objects of a class carry a Load profile that reached ``source_time_series``."""
     declared = _owners_with_load_profile(properties, owner_class)
     frame = state.source_time_series.get(series_key)
     staged = set[str]() if frame is None else declared & set(series_components(frame))
-    for owner in sorted(declared - staged):
-        reporter.record_dropped(
-            SourceValue(owner_class, owner, PlexosProperty.LOAD, None, UNIT_MW),
-            f"{owner_class} {_MISSING_PROFILE_NOTE}",
+    unread = declared - staged
+    _report_unread_load_files(properties, reporter, owner_class, unread)
+    return _LoadProfiles(staged=staged, unread=unread)
+
+
+def _report_unread_load_files(
+    properties: pl.LazyFrame,
+    reporter: ComponentReporter,
+    owner_class: PlexosClass,
+    unread: set[str],
+) -> None:
+    """Leave out each demand whose data file the source did not read, and warn once.
+
+    A demand of 0 MW that the model never stated solves as no demand at all, so a named gap
+    is the safer answer.
+    """
+    if not unread:
+        return
+    files = read_property_data_files(properties, owner_class, PlexosProperty.LOAD)
+    for owner in sorted(unread):
+        reporter.record_skipped(
+            SourceValue(owner_class, owner, PlexosProperty.LOAD, files.get(owner)),
+            _UNREAD_PROFILE_NOTE.format(file=files.get(owner, _UNNAMED_FILE)),
         )
-    return staged
+    log.warning(
+        "plexos: %d %s(s) name a Data File for their Load that the source did not read, so "
+        "each demand is left out: %s",
+        len(unread),
+        owner_class,
+        name_a_few(sorted(unread)),
+    )
 
 
 def _owners_with_load_profile(properties: pl.LazyFrame, owner_class: PlexosClass) -> set[str]:
@@ -272,7 +307,9 @@ def _has_participation_shares(demand_by_region: dict[str, float]) -> bool:
 def _derive_loads(
     state: State, demand: _RegionDemand, reporter: ComponentReporter
 ) -> list[_LoadMapping]:
-    regions = sorted(set(demand.scalar_by_region) | demand.profile_regions)
+    regions = sorted(
+        (set(demand.scalar_by_region) | demand.profile_regions) - demand.unread_regions
+    )
     node_by_region = _node_by_region(state, set(regions), reporter)
     buses = built_bus_names(state)
     mappings = []
@@ -393,12 +430,13 @@ def _derive_node_loads(state: State, reporter: ComponentReporter) -> list[_LoadM
     """One load per Node stating its own demand, named and bussed after that node."""
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     demand_by_node = _demand_by_node(properties)
-    profile_nodes = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, reporter, PlexosClass.NODE, _NODE_LOAD_SERIES_KEY
     )
+    profile_nodes = profiles.staged
     buses = built_bus_names(state)
     mappings = []
-    for node in sorted(set(demand_by_node) | profile_nodes):
+    for node in sorted((set(demand_by_node) | profile_nodes) - profiles.unread):
         demand = demand_by_node.get(node)
         if node not in buses:
             _record_busless_node(reporter, node, demand)

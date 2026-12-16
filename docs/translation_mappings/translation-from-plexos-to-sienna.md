@@ -259,6 +259,10 @@ bus of that node.
 A `Load` that reads a data file becomes a `TimeSeriesAssociation` on `max_active_power`, in
 the same way as a region `Load`.
 
+A demand that names a data file which the source did not read writes no `PowerLoad`. The
+XML holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
+demand the model states. `decisions.md` names the file, and the run writes one warning.
+
 The translator leaves out a `Load` object in two cases. `decisions.md` names each one, and
 the run writes one warning for each case:
 
@@ -520,7 +524,7 @@ component:
 | The generator has no `Node` | There is no bus to connect it to. |
 | The generator has no `Units` at any time in the horizon | The unit is retired. |
 | The generator states `Max Units Built` and runs no units yet | It is a build to decide, not capacity to dispatch. |
-| `Max Capacity` comes from a data file | There is no single capacity to divide the per-unit fields by. |
+| `Max Capacity` reads a data file that the source did not read | There is no capacity to divide the per-unit fields by. A file the source read rates the generator at the peak of its series. |
 | The capacity is 0 | The generator can never dispatch. |
 
 `committable` is not a Sienna field. Whether a thermal generator is unit-committed is a
@@ -728,6 +732,15 @@ Sienna type.
 
 A generator that burns more than one fuel keeps its first fuel. The rest are `dropped`, and
 `decisions.md` names each one.
+
+Three readings of a model leave a generator at its `VO&M Charge` alone, and each one looks
+the same in the cost. The validator `plexos_fuel_costs` names them apart:
+
+- The generator burns a fuel and states neither `Heat Rate Incr` nor `Heat Rate`, so the
+  fuel term and the carbon term both drop out.
+- The fuel states no `Price`, as a value and as a series.
+- A priced fuel names an `Emission` that states no `Production Rate`, so the carbon term
+  drops out.
 
 ## `Emission`
 

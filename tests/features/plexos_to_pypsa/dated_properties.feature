@@ -883,3 +883,35 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" transformer "High_Low" attribute "s_nom" is 300
     And the log does not contain "date the flow limit that their branch does not read"
+
+  Scenario: a generator whose Max Capacity reads an hourly data file reaches PyPSA
+    The file states the capacity in megawatts at each hour, so the peak of the file is the
+    rated capacity and each hour rides as a share of that peak.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "Capacities" at "profiles/capacity.csv" with hourly values "60, 100"
+    And the model contains generator "Farm" with "node=Grid_Node, category=Wind, Max Capacity=0"
+    And generator "Farm" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Farm" attribute "p_nom" is 100
+    And the PyPSA network "outputs/network.nc" generator "Farm" has a p_max_pu time series 0.6 1.0
+    And the log does not contain "read Max Capacity from a data file"
+
+  Scenario: the direct route also rates a generator from its Max Capacity data file
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "Capacities" at "profiles/capacity.csv" with hourly values "60, 100"
+    And the model contains generator "Farm" with "node=Grid_Node, category=Wind, Max Capacity=0"
+    And generator "Farm" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Farm" attribute "p_nom" is 100
+    And the PyPSA network "outputs/network.nc" generator "Farm" has a p_max_pu time series 0.6 1.0

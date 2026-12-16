@@ -240,6 +240,25 @@ Feature: PLEXOS to Sienna, in one hop
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the file "outputs/system.json" parses as JSON with component "ThermalStandard" named "GasPlant" having "active_power_limits.max" set to 450.0
 
+  Scenario: a generator whose Max Capacity reads an hourly data file reaches Sienna
+    The file states the capacity in megawatts at each hour, so the peak of the file rates
+    the generator and each hour rides as a share of that peak.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North"
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains data file "Capacities" at "profiles/capacity.csv" with hourly values "60, 100, 80"
+    And the model contains generator "GasPlant" with "node=North_Node, fuel=Natural Gas, Max Capacity=0, Heat Rate=9"
+    And generator "GasPlant" has property "Max Capacity" from data file "Capacities"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "ThermalStandard" named "GasPlant" having "active_power_limits.max" set to 100.0
+    And the h5 file "outputs/system_time_series_storage.h5" has a time series for component "ThermalStandard" named "GasPlant" attribute "max_active_power" with values 60 100 80
+    And the log does not contain "read Max Capacity from a data file"
+
   Scenario: the report names the fuel behind a generator's Sienna type
     Given a Plexos model
     And the model contains region "North"
@@ -425,6 +444,22 @@ Feature: PLEXOS to Sienna, in one hop
     And the h5 file "outputs/system_time_series_storage.h5" has a time series for component "PowerLoad" named "North_Homes" attribute "max_active_power" with length 3
     And every time series association in the written Sienna system is valid SiennaSchemas 0.2
     And the file "decisions.md" contains "file-backed Load profile -> a max_active_power time series"
+
+  Scenario: a Load object whose data file the source did not read writes no PowerLoad
+    The number the XML states beside a file reference is a placeholder, so writing it would
+    give a demand of 0 MW that the model never meant.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North" in region "North"
+    And the model names data file "Demand" at "Demand/DE00.csv" but the package omits it
+    And the model contains a Load object "North_Homes" on node "North" with peak 0 from data file "Demand"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with 0 components of type "PowerLoad"
+    And the log contains "name a Data File for their Load that the source did not read"
+    And the file "decisions.md" contains "names the Data File Demand/DE00.csv for its Load, which the source did not read"
 
   Scenario: a Load object profile keeps its own start when a Node load profile starts on another day
     Given a Plexos model

@@ -33,6 +33,7 @@ from interop.plugins.shared.plexos_constants import (
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     collapse_properties_by_object,
     read_file_backed_properties,
+    read_property_data_files,
     relate_child,
 )
 from interop.plugins.shared.plexos_sienna_translations._shared import (
@@ -77,6 +78,7 @@ from interop.plugins.shared.translation_runner import (
     drop_skipped,
     express_document_id,
 )
+from interop.ports.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
@@ -138,10 +140,11 @@ _MAX_ACTIVE_POWER_DERIVATION = "the Load"
 _MAX_ACTIVE_POWER_PROFILE_DERIVATION = "the peak of the Load profile"
 _MAX_ACTIVE_POWER_NOTE = "the object carries no scalar Load; max_active_power defaults to 0.0"
 _PROFILE_DERIVATION = "file-backed Load profile -> a max_active_power time series"
-_MISSING_PROFILE_NOTE = (
-    "names a data file for its Load that the source staged no series for, so the scalar "
-    "Load stands in its place"
+_UNREAD_PROFILE_NOTE = (
+    "names the Data File {file} for its Load, which the source did not read. The number the "
+    "XML states beside that reference is a placeholder, so the demand is left out"
 )
+_UNNAMED_FILE = "that the model does not name"
 _BUSLESS_NOTE = "Region contains no Node, so its demand has no bus"
 _NODE_BUSLESS_NOTE = "the Node was not translated to a bus, so its demand has no home"
 _LOAD_OBJECT_SCHEMA: dict[str, Any] = {
@@ -287,10 +290,11 @@ def _build_region_load_rows(state: State, recorder: ScopedRecorder) -> list[dict
     demand_by_region = _drop_participation_shares(
         _demand_by_object(properties, PlexosClass.REGION), recorder
     )
-    profile_regions = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, recorder, PlexosClass.REGION, REGION_LOAD_SERIES_KEY
     )
-    regions = sorted(set(demand_by_region) | profile_regions)
+    profile_regions = profiles.staged
+    regions = sorted((set(demand_by_region) | profile_regions) - profiles.unread)
     node_by_region = _node_by_region(state, set(regions), recorder)
     buses = _bus_names(state)
     stats = _series_stats(state, REGION_LOAD_SERIES_KEY)
@@ -316,13 +320,14 @@ def _build_region_load_rows(state: State, recorder: ScopedRecorder) -> list[dict
 def _build_node_load_rows(state: State, recorder: ScopedRecorder) -> list[dict[str, Any]]:
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     demand_by_node = _demand_by_object(properties, PlexosClass.NODE)
-    profile_nodes = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, recorder, PlexosClass.NODE, NODE_LOAD_SERIES_KEY
     )
+    profile_nodes = profiles.staged
     buses = _bus_names(state)
     stats = _series_stats(state, NODE_LOAD_SERIES_KEY)
     rows = []
-    for node in sorted(set(demand_by_node) | profile_nodes):
+    for node in sorted((set(demand_by_node) | profile_nodes) - profiles.unread):
         if node not in buses:
             _record_busless_node(recorder, node, demand_by_node.get(node))
             continue
@@ -345,10 +350,13 @@ def _build_load_object_rows(
     """One row per Load object that joins a bus and whose name no other load takes."""
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     demand_by_load = _demand_by_object(properties, PlexosClass.LOAD)
-    profile_loads = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, recorder, PlexosClass.LOAD, LOAD_OBJECT_SERIES_KEY
     )
-    candidates = _build_load_object_table(state, demand_by_load, profile_loads)
+    profile_loads = profiles.staged
+    candidates = _build_load_object_table(
+        state, _drop_unread(demand_by_load, profiles.unread), profile_loads
+    )
     rules = (
         SkipRule(pl.col(LOAD_BUS).is_in(sorted(_bus_names(state))), _LOAD_OBJECT_BUSLESS_REPORT),
         SkipRule(~pl.col(LOAD_NAME).is_in(sorted(taken_names)), _LOAD_OBJECT_DUPLICATE_REPORT),
@@ -366,6 +374,11 @@ def _build_load_object_rows(
         )
         for row in kept.iter_rows(named=True)
     ]
+
+
+def _drop_unread(demand_by_load: dict[str, float], unread: set[str]) -> dict[str, float]:
+    """The demand of each Load object whose own data file the source read."""
+    return {name: demand for name, demand in demand_by_load.items() if name not in unread}
 
 
 def _build_load_object_table(
@@ -447,18 +460,21 @@ def _series_stats(state: State, key: tuple[str, str]) -> dict[str, _ProfileStats
     }
 
 
-def _staged_profile_owners(
+class _LoadProfiles(NamedTuple):
+    """Which owners of a file-backed Load staged a series, and which named an unread file."""
+
+    staged: set[str]
+    unread: set[str]
+
+
+def _read_load_profiles(
     state: State,
     properties: pl.LazyFrame,
     recorder: ScopedRecorder,
     owner_class: PlexosClass,
     series_key: tuple[str, str],
-) -> set[str]:
-    """Objects whose file-backed Load reached ``State.source_time_series``.
-
-    An object declaring a profile with no staged series falls back to its scalar Load, so
-    the gap is recorded rather than left as a demand the decisions report contradicts.
-    """
+) -> _LoadProfiles:
+    """Which objects of a class carry a Load profile that reached ``source_time_series``."""
     declared = {
         owner
         for owner, file_backed in read_file_backed_properties(properties, owner_class).items()
@@ -466,15 +482,40 @@ def _staged_profile_owners(
     }
     frame = state.source_time_series.get(series_key)
     staged = set[str]() if frame is None else declared & set(series_components(frame))
-    for owner in sorted(declared - staged):
+    unread = declared - staged
+    _report_unread_load_files(properties, recorder, owner_class, unread)
+    return _LoadProfiles(staged=staged, unread=unread)
+
+
+def _report_unread_load_files(
+    properties: pl.LazyFrame,
+    recorder: ScopedRecorder,
+    owner_class: PlexosClass,
+    unread: set[str],
+) -> None:
+    """Leave out each demand whose data file the source did not read, and warn once.
+
+    A demand of 0 MW that the model never stated solves as no demand at all, so a named gap
+    is the safer answer.
+    """
+    if not unread:
+        return
+    files = read_property_data_files(properties, owner_class, PlexosProperty.LOAD)
+    for owner in sorted(unread):
         record(
             recorder,
-            dropped(
-                [plexos_field(owner_class, owner, PlexosProperty.LOAD, None, UNIT_MW)],
-                f"{owner_class} {_MISSING_PROFILE_NOTE}",
+            skipped(
+                [plexos_field(owner_class, owner, PlexosProperty.LOAD, files.get(owner))],
+                _UNREAD_PROFILE_NOTE.format(file=files.get(owner, _UNNAMED_FILE)),
             ),
         )
-    return staged
+    log.warning(
+        "plexos: %d %s(s) name a Data File for their Load that the source did not read, so "
+        "each demand is left out: %s",
+        len(unread),
+        owner_class,
+        name_a_few(sorted(unread)),
+    )
 
 
 def _drop_participation_shares(

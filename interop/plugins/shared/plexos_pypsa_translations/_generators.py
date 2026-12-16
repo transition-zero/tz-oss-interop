@@ -85,13 +85,15 @@ log = logging.getLogger(__name__)
 
 _NO_BUS_NOTE = "a generator on no node has no bus to connect to"
 _FILE_BACKED_NOTE = (
-    "Max Capacity comes from a data file rather than a value, so the generator "
+    "Max Capacity names a data file that the source did not read, so the generator "
     "has no p_nom to size it or to per-unitise its availability against"
 )
 _RETIRED_NOTE = "Units = 0 and no Max Units Built marks a retired generator"
 _CATEGORY_DERIVATION = "a PyPSA generator carries one carrier, so the category travels beside it"
 NO_NODE_GROUP = SkipGroup("Generator(s)", "sit on no Node", "so each has no bus and is left out")
-FILE_BACKED_GROUP = SkipGroup("Generator(s)", "read Max Capacity from a data file")
+FILE_BACKED_GROUP = SkipGroup(
+    "Generator(s)", "read Max Capacity from a data file that the source did not read"
+)
 RETIRED_GROUP = SkipGroup(
     "Generator(s)", "state Units = 0 and no Max Units Built", "so each is retired and left out"
 )
@@ -190,6 +192,16 @@ def _category_decision(mapping: GeneratorMapping) -> Decision:
     return Decision.derived(mapping.category, [source], _CATEGORY_DERIVATION)
 
 
+def has_unread_capacity_file(name: str, lookups: Lookups) -> bool:
+    """Whether Max Capacity names a data file that staged no series, so no rating exists.
+
+    A file the source read stages a series under the Max Capacity key, and the peak of that
+    series rates the generator, so such a generator translates.
+    """
+    reads_a_file = PlexosProperty.MAX_CAPACITY in lookups.file_backed_properties.get(name, [])
+    return reads_a_file and name not in lookups.capacity_peaks
+
+
 def _map_one(
     generator: dict[str, Any], lookups: Lookups, reporter: ComponentReporter
 ) -> _TranslatedGenerator | SkippedComponent:
@@ -199,7 +211,7 @@ def _map_one(
         return SkippedComponent(
             _source(name, PlexosCollection.NODES, None), _NO_BUS_NOTE, NO_NODE_GROUP
         )
-    if PlexosProperty.MAX_CAPACITY in lookups.file_backed_properties.get(name, []):
+    if has_unread_capacity_file(name, lookups):
         return SkippedComponent(
             _source(name, PlexosProperty.MAX_CAPACITY, _DATA_FILE, UNIT_MW),
             _FILE_BACKED_NOTE,

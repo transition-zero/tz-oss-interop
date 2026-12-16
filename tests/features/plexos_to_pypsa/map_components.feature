@@ -589,3 +589,18 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" has 1 line
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "x" is 0
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0
+
+  @slow @fork_unsafe
+  Scenario: a demand whose data file the source did not read writes no load
+    The number the XML states beside a file reference is a placeholder, so writing it would
+    give a load of 0 MW that the model never meant.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model names data file "Demand" at "Demand\DE00.csv" but the package omits it
+    And the model contains load "Grid_Node" with peak 0 from data file "Demand"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 0 loads
+    And the log contains "name a Data File for their Load that the source did not read"
+    And the file "decisions.md" contains "names the Data File Demand\DE00.csv for its Load, which the source did not read"

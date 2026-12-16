@@ -224,6 +224,17 @@ class PlexosModelBuilder(ResourceBuilder):
         object_id = self._objects[(class_name, name)]
         self._object_rows = [row for row in self._object_rows if row["object_id"] != object_id]
 
+    def state_absolute_filename(self, name: str, absolute: str) -> None:
+        """State a Data File's Filename as a path of the export machine, keeping its CSV.
+
+        A model exported on one machine carries a path the reading machine does not hold.
+        """
+        self._check_not_saved(f"absolute filename of data file {name!r}")
+        data_id = self._filename_data_ids[name]
+        for row in self._text_rows:
+            if row["data_id"] == data_id:
+                row["value"] = absolute
+
     def omit_data_file_text(self, name: str) -> None:
         """Drop a Data File's ``t_text`` row, leaving its Filename ``t_data`` row in place."""
         self._check_not_saved(f"omission of the filename text of data file {name!r}")
@@ -233,6 +244,17 @@ class PlexosModelBuilder(ResourceBuilder):
     def add_fuel(self, name: str, price: float) -> None:
         self._check_not_saved(f"fuel {name!r}")
         self._add_system_property(FUEL_CLASS, name, FUELS_COLLECTION, PRICE_PROPERTY, price)
+
+    def add_unpriced_fuel(self, name: str) -> None:
+        """Register a Fuel that states no Price at all, as a published model can."""
+        self._check_not_saved(f"unpriced fuel {name!r}")
+        self._add_system_object(FUEL_CLASS, name, FUELS_COLLECTION)
+
+    def add_emission_without_a_production_rate(self, name: str, price: float, fuel: str) -> None:
+        """Register a priced Emission on a Fuel that states no Production Rate."""
+        self._check_not_saved(f"emission {name!r}")
+        self._add_system_property(EMISSION_CLASS, name, EMISSIONS_COLLECTION, PRICE_PROPERTY, price)
+        self._membership_id(EMISSION_CLASS, name, FUEL_CLASS, fuel, FUELS_COLLECTION)
 
     def add_emission(self, name: str, price: float, fuel: str, production_rate: float) -> None:
         self._check_not_saved(f"emission {name!r}")

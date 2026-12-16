@@ -68,6 +68,7 @@ from interop.plugins.shared.plexos_pypsa_translations._generators import (
     NO_NODE_GROUP,
     RETIRED_GROUP,
     ProfileOwner,
+    has_unread_capacity_file,
     report_profile_not_staged,
 )
 from interop.plugins.shared.plexos_pypsa_translations._lifespan import derive_lifespan
@@ -177,8 +178,8 @@ _CATEGORY_DERIVATION = (
 _UNMAPPED_CARRIER_NOTE = "the user mappings file names no such carrier"
 _DATA_FILE = "data file"
 _FILE_BACKED_NOTE = (
-    "Max Capacity comes from a data file rather than a value, so the generator has no rated "
-    "capacity to size it or to per-unitise its availability against"
+    "Max Capacity names a data file that the source did not read, so the generator has no "
+    "rated capacity to size it or to per-unitise its availability against"
 )
 _RETIRED_NOTE = "Units = 0 and no Max Units Built marks a retired generator"
 _NO_NODE_NOTE = "this object is on no Node, so it has no bus to connect to"
@@ -522,7 +523,7 @@ def _unreadable(
         return SkippedComponent(
             _build_source(name, PlexosCollection.NODES, node), _BUSLESS_NOTE, _BUSLESS_GROUP
         )
-    if PlexosProperty.MAX_CAPACITY in lookups.file_backed_properties.get(name, []):
+    if has_unread_capacity_file(name, lookups):
         return SkippedComponent(
             _build_source(name, PlexosProperty.MAX_CAPACITY, _DATA_FILE, UNIT_MW),
             _FILE_BACKED_NOTE,

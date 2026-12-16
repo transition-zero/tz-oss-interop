@@ -36,7 +36,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, NamedTuple
 
 import polars as pl
@@ -220,7 +220,9 @@ class StagePlexosXml(StagedSource):
         return State(
             staging_dir=staging_dir,
             source_topology=self._stage_topology(resolved, staging_dir),
-            source_time_series=self._stage_all_series(resolved, package, staging_dir, chronology),
+            source_time_series=self._stage_all_series(
+                resolved, package, staging_dir, chronology, dropped
+            ),
             validation_errors=dropped.errors,
         )
 
@@ -230,6 +232,7 @@ class StagePlexosXml(StagedSource):
         package: _Package,
         staging_dir: Path,
         chronology: Chronology,
+        dropped: DroppedRecords,
     ) -> dict[tuple[str, str], pl.LazyFrame]:
         """Both kinds of series a model states: read from a Data File, and dated in the XML."""
         context = LayoutContext(
@@ -237,7 +240,9 @@ class StagePlexosXml(StagedSource):
             self.sample_scope,
             _build_pattern_calendar(resolved.properties, package, chronology),
         )
-        series = self._stage_time_series(resolved, package.spool, staging_dir, context, chronology)
+        series = self._stage_time_series(
+            resolved, package.spool, staging_dir, context, chronology, dropped
+        )
         for key, steps in build_stepped_series(resolved.stepped_properties).items():
             series[key] = self._stage_steps(
                 key, steps, series.get(key), staging_dir, chronology.index
@@ -295,6 +300,7 @@ class StagePlexosXml(StagedSource):
         staging_dir: Path,
         context: LayoutContext,
         chronology: Chronology,
+        dropped: DroppedRecords,
     ) -> dict[tuple[str, str], pl.LazyFrame]:
         """Read the CSV behind each file-backed property once, reshaping it for every object.
 
@@ -312,21 +318,22 @@ class StagePlexosXml(StagedSource):
         """
         rows_by_file = _group_by_data_file(resolved.properties)
         parts: dict[tuple[str, str], list[pl.LazyFrame]] = {}
-        missing: list[str] = []
+        missing: list[_MissingFile] = []
         for relative, rows in rows_by_file.items():
             if relative in resolved.dated_file_paths:
                 _warn_objects_without_a_row(relative, rows)
                 continue
             scan = spool.find_scan(relative)
             if scan is None:
-                missing.append(relative)
+                missing.append(_MissingFile(relative, spool.find_attempt(relative), rows))
                 continue
             if not is_supported_layout(scan, context):
                 warn_unstageable_layout(scan, relative, context)
                 continue
             for key, frame in _reshape_by_series_key(scan, relative, rows, context).items():
                 parts.setdefault(key, []).append(frame)
-        _warn_missing_data_files(missing)
+        _report_missing_data_files(missing, dropped)
+        _warn_about_names_read_beside_the_xml(spool.list_names_read_beside_the_xml())
         staged = {
             key: self._sink_series(key, frames, staging_dir / _TIME_SERIES_SUBDIR, chronology.index)
             for key, frames in parts.items()
@@ -381,6 +388,18 @@ class StagePlexosXmlEnsemble(StagePlexosXml):
     sample_scope: ClassVar[SampleScope] = SampleScope.ALL
 
 
+class _FileAttempt(NamedTuple):
+    """Where the source looked for one Data File, and under which reading of its name."""
+
+    location: Location
+    by_file_name: bool
+
+
+def _is_absolute_filename(relative: str) -> bool:
+    """Whether the name states a path of its own machine rather than one beside the XML."""
+    return PureWindowsPath(relative).is_absolute() or relative.startswith(("/", "\\"))
+
+
 class _Spool:
     """Each data file beside the XML, copied to local scratch once and scanned from there.
 
@@ -394,26 +413,54 @@ class _Spool:
         self._xml_path = xml_path
         self._scratch_dir = scratch_dir
         self._scans: dict[str, pl.LazyFrame | None] = {}
+        self._attempts: dict[str, _FileAttempt] = {}
 
     def find_scan(self, relative: str) -> pl.LazyFrame | None:
         """The scanned data file, or None where the package omits it. The first call copies it."""
         if relative not in self._scans:
-            target = self._scratch_dir / f"{len(self._scans)}.csv"
-            try:
-                self._copy_csv(relative, target)
-            except OSError:
-                self._scans[relative] = None
-            else:
-                self._scans[relative] = _scan_csv(target)
+            self._scans[relative] = self._build_scan(relative)
         return self._scans[relative]
 
-    def _copy_csv(self, relative: str, target: Path) -> None:
+    def find_attempt(self, relative: str) -> _FileAttempt | None:
+        """Where the source last looked for one Data File, so a report names that path."""
+        return self._attempts.get(relative)
+
+    def list_names_read_beside_the_xml(self) -> list[str]:
+        """Each Data File the source read by its file name, because the model states a path."""
+        return sorted(
+            relative
+            for relative, attempt in self._attempts.items()
+            if attempt.by_file_name and self._scans.get(relative) is not None
+        )
+
+    def _build_scan(self, relative: str) -> pl.LazyFrame | None:
+        """Read the file under each name this reference can take, in order."""
+        target = self._scratch_dir / f"{len(self._scans)}.csv"
+        for attempt in self._list_attempts(relative):
+            self._attempts[relative] = attempt
+            try:
+                self._copy_csv(attempt.location, target)
+            except OSError:
+                continue
+            return _scan_csv(target)
+        return None
+
+    def _list_attempts(self, relative: str) -> list[_FileAttempt]:
+        """Each name the source reads one Data File reference by, in the order it tries them.
+
+        A model exported on one machine states a path that the reader's machine does not
+        hold, so the last element of such a name is read beside the XML as well.
+        """
+        attempts = [_FileAttempt(self._fs.resolve(self._xml_path, relative), False)]
+        if _is_absolute_filename(relative):
+            file_name = PureWindowsPath(relative).name
+            attempts.append(_FileAttempt(self._fs.resolve(self._xml_path, file_name), True))
+        return attempts
+
+    def _copy_csv(self, location: Location, target: Path) -> None:
         """Copy the data file to scratch in blocks. Raises ``OSError`` where it is absent."""
         target.parent.mkdir(parents=True, exist_ok=True)
-        with (
-            self._fs.open_read(self._fs.resolve(self._xml_path, relative)) as source,
-            open(target, "wb") as scratch,
-        ):
+        with self._fs.open_read(location) as source, open(target, "wb") as scratch:
             shutil.copyfileobj(source, scratch)
 
 
@@ -726,15 +773,62 @@ def _warn_objects_without_a_row(relative: str, rows: _Rows) -> None:
     )
 
 
-def _warn_missing_data_files(missing: list[str]) -> None:
+class _MissingFile(NamedTuple):
+    """One Data File the source read nothing for, and the property rows that read it."""
+
+    relative: str
+    attempt: _FileAttempt | None
+    rows: _Rows
+
+
+def _report_missing_data_files(missing: list[_MissingFile], dropped: DroppedRecords) -> None:
+    """Record each Data File the source read nothing for, and warn about all of them once."""
+    for file in sorted(missing):
+        looked_in = file.relative if file.attempt is None else str(file.attempt.location)
+        dropped.record_unread_data_file(file.relative, looked_in, _list_readers(file.rows))
+    _warn_missing_data_files(missing)
+
+
+def _list_readers(rows: _Rows) -> list[str]:
+    """Each object and property that reads one Data File, as the report names them."""
+    return sorted(
+        {
+            f"{row[PlexosPropertyCol.CHILD_CLASS]} {row[PlexosPropertyCol.CHILD_OBJECT]} "
+            f"{row[PlexosPropertyCol.PROPERTY]}"
+            for row in rows
+        }
+    )
+
+
+def _warn_about_names_read_beside_the_xml(names: list[str]) -> None:
+    """Name each Data File the source read by its file name rather than by its stated path."""
+    if not names:
+        return
+    log.warning(
+        "plexos: %d Data File(s) state a path of the machine the model was exported on, so "
+        "each one is read by its file name beside the XML: %s",
+        len(names),
+        name_a_few(names),
+    )
+
+
+def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
     if not missing:
         return
     log.warning(
         "plexos: %d Data File(s) named by the model are not in the package, "
         "so their profiles are left out: %s",
         len(missing),
-        name_a_few(sorted(missing)),
+        name_a_few([_describe_missing(file) for file in sorted(missing)]),
     )
+
+
+def _describe_missing(file: _MissingFile) -> str:
+    """One missing Data File, as the model names it and as the source looked for it."""
+    if file.attempt is None:
+        return file.relative
+    reading = " by its file name" if file.attempt.by_file_name else ""
+    return f"{file.relative} (the source looked{reading} in {file.attempt.location})"
 
 
 def _to_float(value: str) -> float | None:

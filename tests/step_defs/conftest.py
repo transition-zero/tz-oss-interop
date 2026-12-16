@@ -861,6 +861,18 @@ def load_script(name: str, path: Path) -> ModuleType:
     return module
 
 
+@when(parsers.parse('I run validate against the Plexos model "{xml_path}"'))
+def run_validate_plexos(monkeypatch: pytest.MonkeyPatch, xml_path: str) -> None:
+    invoke_validate(
+        monkeypatch,
+        "plexos",
+        "sienna",
+        "plexos-to-sienna",
+        user_mappings_path=PLEXOS_MAPPINGS_PATH,
+        source_path=str(Path(xml_path)),
+    )
+
+
 @when(
     parsers.parse(
         'I run the plexos-to-sienna chain against "{xml_path}" writing "{system_json_path}"'

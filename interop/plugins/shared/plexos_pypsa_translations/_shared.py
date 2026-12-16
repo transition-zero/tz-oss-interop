@@ -323,6 +323,26 @@ def read_property_rows(properties: pl.LazyFrame, plexos_class: PlexosClass) -> p
     )
 
 
+def read_property_data_files(
+    properties: pl.LazyFrame, plexos_class: PlexosClass, plexos_property: str
+) -> dict[str, str]:
+    """The data file each object of a class names for one property, by object.
+
+    The path is the one the XML spells, so a report names the file the model asked for.
+    """
+    rows = read_property_rows(properties, plexos_class)
+    if rows.is_empty():
+        return {}
+    named = rows.filter(
+        (pl.col(PlexosPropertyCol.PROPERTY) == plexos_property)
+        & pl.col(PlexosPropertyCol.DATA_FILE).is_not_null()
+    )
+    return {
+        row[PlexosPropertyCol.CHILD_OBJECT]: row[PlexosPropertyCol.DATA_FILE]
+        for row in named.iter_rows(named=True)
+    }
+
+
 def read_file_backed_properties(
     properties: pl.LazyFrame, plexos_class: PlexosClass
 ) -> dict[str, list[str]]:
