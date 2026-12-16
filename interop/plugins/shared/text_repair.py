@@ -84,10 +84,16 @@ _WIDE_DECODERS = {
 
 @dataclass(frozen=True)
 class RepairedText:
-    """The bytes a reader reads, and where an offset in them sits in the file it came from."""
+    """The bytes a reader reads, and where an offset in them sits in the file it came from.
+
+    ``wide_encoding`` names the encoding of a file that states more than one byte for each
+    character, which this pass reads as UTF-8 first. An offset of such a file states a place
+    in the UTF-8 text, so a reader that counts bytes states what it counted.
+    """
 
     data: bytes
     origin: TextOrigin
+    wide_encoding: str | None = None
 
 
 def repair_text_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedText:
@@ -102,20 +108,20 @@ def repair_text_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedTe
     _record_replaced_units(narrow, index, faults, unit)
     repair = _EncodingRepair(_repair_control_bytes(text, index, faults, unit), index, faults, unit)
     repaired = repair.build_bytes()
-    return RepairedText(repaired, TextOrigin(text, repair.shifts))
+    return RepairedText(repaired, TextOrigin(text, repair.shifts), narrow.encoding)
 
 
 class _NarrowText(NamedTuple):
-    """The file as UTF-8, and the wide encoding whose unit the reader could not read.
+    """The file as UTF-8, and the wide encoding that the file itself states.
 
-    ``replaced_encoding`` is None where every unit of the file read, which is every file
-    that states one byte for each character. ``replaced_at`` holds the offset in ``data``
-    of each replacement character that the decoder itself wrote, so a replacement character
-    the file states keeps its place and takes no finding.
+    ``encoding`` is None where the file states one byte for each character, which takes no
+    conversion at all. ``replaced_at`` holds the offset in ``data`` of each replacement
+    character that the decoder itself wrote, so a replacement character the file states
+    keeps its place and takes no finding.
     """
 
     data: bytes
-    replaced_encoding: str | None
+    encoding: str | None
     replaced_at: tuple[int, ...] = ()
 
 
@@ -123,7 +129,7 @@ def _record_replaced_units(
     narrow: _NarrowText, index: LineIndex, faults: ParseFaults, unit: str
 ) -> None:
     """One fault for each place where a unit of a wide encoding did not read."""
-    encoding = narrow.replaced_encoding
+    encoding = narrow.encoding
     if encoding is None:
         return
     for at in narrow.replaced_at:
@@ -165,7 +171,7 @@ def _build_narrow_bytes(data: bytes, encoding: str) -> _NarrowText:
     fault and the markup between them as text.
     """
     try:
-        return _NarrowText(_build_encoded(data.decode(encoding)), None)
+        return _NarrowText(_build_encoded(data.decode(encoding)), encoding)
     except (UnicodeDecodeError, LookupError):
         pass
     replaced = _ReplacedDecode(data, encoding)

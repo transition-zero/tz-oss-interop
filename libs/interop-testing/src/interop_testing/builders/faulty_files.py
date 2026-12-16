@@ -73,6 +73,14 @@ class FileFault(StrEnum):
     QUOTED_LINE_END = "a field holding a line end inside its quotes"
     RAGGED_ROW = "a row of too many fields"
     TRUNCATED_SEQUENCE = "a UTF-8 sequence that stops half way"
+    MISSPELT_FIELD_END = "an end tag of a field that names no open element"
+    BROKEN_SELF_CLOSING_RECORD = "a self-closing record whose tag is malformed"
+    ELEMENT_AFTER_THE_ROOT = "an element after the end tag of the root"
+    DOCTYPE_IN_A_COMMENT = "a comment of the prologue that states a document type declaration"
+    UNDECLARED_ENTITY = "a reference to an entity that no declaration states"
+    DECLARED_ENTITY = "an entity that the prologue declares with a name outside ASCII"
+    COMMENTED_SUBSET = "an entity declared after a comment of the subset"
+    COMMENTED_ENTITY_VALUE = "an entity whose value states the opener of a comment"
 
 
 def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
@@ -293,6 +301,85 @@ _WIDE_FAULTS = {
 }
 
 
+# One entity declaration of a document, whose name states a character outside ASCII, and
+# the reference that reads its value.
+_ENTITY_DECLARATION = '<!ENTITY caf\u00e9 "Beta">'.encode()
+_ENTITY_REFERENCE = "&caf\u00e9;".encode()
+
+# A comment of the internal subset, which states a ] and a > of its own.
+_COMMENT_IN_SUBSET = b"<!-- ] a note > -->"
+
+# An entity whose value states the opener of a comment, which closes nowhere in the file.
+_COMMENT_OPENER_ENTITY = b'<!ENTITY note "<!--">'
+
+
+def _build_declared(data: bytes, at: int, subset: bytes, reference: bytes) -> bytes:
+    """Put ``reference`` at ``at``, and a declaration holding ``subset`` before the root."""
+    with_reference = _build_inserted(data, at, reference)
+    root = with_reference.index(b"<", with_reference.index(b"?>") + 2)
+    declaration = b"<!DOCTYPE MasterDataSet [" + subset + b"]>\n"
+    return _build_inserted(with_reference, root, declaration)
+
+
+def _write_declared_entity(data: bytes, at: int, width: int) -> bytes:
+    """Declare an entity whose name states a character outside ASCII, and read it."""
+    return _build_declared(data, at + width, _ENTITY_DECLARATION, _ENTITY_REFERENCE)
+
+
+def _write_commented_subset(data: bytes, at: int, width: int) -> bytes:
+    """Declare that entity after a comment that states the close of the subset."""
+    return _build_declared(
+        data, at + width, _COMMENT_IN_SUBSET + _ENTITY_DECLARATION, _ENTITY_REFERENCE
+    )
+
+
+def _write_commented_entity_value(data: bytes, at: int, width: int) -> bytes:
+    """Declare an entity whose value states the opener of a comment, and put a bare & in a name."""
+    return _build_declared(data, at + width, _COMMENT_OPENER_ENTITY, b" & ")
+
+
+def _write_undeclared_entity(data: bytes, at: int, width: int) -> bytes:
+    """Put a reference such as "&nbsp;" after the named text, which no declaration states.
+
+    A parser refuses the whole record over such a reference, so the repair escapes it and
+    the name reads as the text that the file holds.
+    """
+    return _build_inserted(data, at + width, b"&nbsp;")
+
+
+def _write_misspelt_field_end(data: bytes, at: int, width: int) -> bytes:
+    """Take one character out of the name of the end tag that closes the field.
+
+    A real export writes such a tag where a name was cut short, and a parser stops at it.
+    The reader must still end the record at the record's own end tag.
+    """
+    start = data.index(b"</", at + width)
+    end = data.index(b">", start)
+    return data[: end - 1] + data[end:]
+
+
+def _write_broken_self_closing_record(data: bytes, at: int, width: int) -> bytes:
+    """Put a self-closing record whose tag states no value after the record of the text."""
+    name = _build_record_name(data, at)
+    end = data.index(b"</" + name + b">", at + width) + len(name) + 3
+    return _build_inserted(data, end, b"<t_broken attribute=/>")
+
+
+def _write_element_after_the_root(data: bytes, at: int, width: int) -> bytes:
+    """Put one more element after the end tag of the root, which no document holds."""
+    return data.rstrip() + b"\n<t_object><name>Outside</name></t_object>\n"
+
+
+def _write_doctype_in_a_comment(data: bytes, at: int, width: int) -> bytes:
+    """Put a comment that states the text of a document type declaration before the root.
+
+    A reader that reads the bytes rather than the markup takes such a comment for a
+    declaration, and then leaves every & of the document as it stands.
+    """
+    start = data.index(b"<", data.index(b"?>") + 2)
+    return _build_inserted(data, start, b"<!-- <!DOCTYPE MasterDataSet> -->\n")
+
+
 _WRITERS = {
     FileFault.CONTROL_CHARACTER: _write_control_character,
     FileFault.INVALID_UTF8_BYTE: _write_invalid_utf8_byte,
@@ -304,4 +391,12 @@ _WRITERS = {
     FileFault.UNCLOSED_RECORD: _write_unclosed_record,
     FileFault.RAGGED_ROW: _write_ragged_row,
     FileFault.TRUNCATED_SEQUENCE: _write_truncated_sequence,
+    FileFault.MISSPELT_FIELD_END: _write_misspelt_field_end,
+    FileFault.BROKEN_SELF_CLOSING_RECORD: _write_broken_self_closing_record,
+    FileFault.ELEMENT_AFTER_THE_ROOT: _write_element_after_the_root,
+    FileFault.DOCTYPE_IN_A_COMMENT: _write_doctype_in_a_comment,
+    FileFault.UNDECLARED_ENTITY: _write_undeclared_entity,
+    FileFault.DECLARED_ENTITY: _write_declared_entity,
+    FileFault.COMMENTED_SUBSET: _write_commented_subset,
+    FileFault.COMMENTED_ENTITY_VALUE: _write_commented_entity_value,
 }

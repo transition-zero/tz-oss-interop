@@ -451,3 +451,102 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     Then the PyPSA network "outputs/network.nc" has 1 generator
     And the file "validation-report.md" contains "the Read Order is no number, so this scenario ranks unranked"
     And the log contains "scenario(s) state a Read Order that is no number"
+
+  Scenario: a comment of the prologue that states a declaration keeps the repair of an ampersand
+    A reader that searched the bytes for a declaration would read such a comment as one,
+    leave every & of the document as it stands, and lose each record that holds one.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GasOil, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a comment of the prologue that states a document type declaration inside "Gas"
+    And the file "inputs/model.xml" holds a reference to an entity that no declaration states inside "Gas"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "Gas&nbsp;Oil"
+
+  Scenario: an end tag that names no open element costs one record and no field
+    The end tag names the field that it meant to close, so a walk that held that field open
+    would end the record inside itself and read one of its fields as a record of its own.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an end tag of a field that names no open element inside "CoalUnit"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
+    And the file "validation-report.md" contains "the XML is not well formed here (mismatched tag)"
+    And the file "validation-report.md" does not contain "the name that starts here"
+
+  Scenario: a self-closing record that states no value is named as the record it is
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a self-closing record whose tag is malformed inside "CoalUnit"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the file "validation-report.md" contains "one t_broken is left out"
+
+  Scenario: an element after the end tag of the root reaches no record of the model
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an element after the end tag of the root inside "CoalUnit"
+    And the file "inputs/model.xml" holds a record that never closes inside "10.0"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the file "validation-report.md" contains "the document stops here, and this t_data with everything after it is left out"
+
+  Scenario: a wide model states the count of what a fault cost in the bytes the reader read
+    The file states two bytes for each character, and the reader reads it as UTF-8 first,
+    so a count of bytes is a count of that text.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a mismatched tag inside "CoalUnit"
+    And the file "inputs/model.xml" is written as UTF-16
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the file "validation-report.md" contains "byte(s) of the document read as UTF-8"
+
+  Scenario: an entity whose name states a character outside ASCII reads its value
+    The rules of the format allow such a name, so a reader that read an ASCII name alone
+    would escape the reference and write the text of it into the name of a component.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an entity that the prologue declares with a name outside ASCII inside "GridNode"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNodeBeta"
+
+  Scenario: an entity declared after a comment of the subset reaches the parser that starts again
+    The comment states a ] and a > of its own, so a reader that stopped the declaration at
+    the first of them would hand the next parser an entity that no quote closes.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an entity declared after a comment of the subset inside "GridNode"
+    And the file "inputs/model.xml" holds a mismatched tag inside "Turbine"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "CoalUnit" has bus "GridNodeBeta"
+
+  Scenario: an entity whose value states the opener of a comment leaves the rest of the document alone
+    A reader that read the bytes rather than the markup would take the rest of the file for
+    one comment, and then state that the document holds no root element at all.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GasOil, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an entity whose value states the opener of a comment inside "GasOil"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GasOil & "

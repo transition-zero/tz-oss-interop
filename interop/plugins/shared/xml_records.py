@@ -39,7 +39,9 @@ from interop.plugins.shared.text_repair import RepairedText, repair_text_bytes
 
 # An & that starts no entity reference and no character reference, as a name such as
 # "Gas & Oil" holds.
-_BARE_AMPERSAND = re.compile(rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_][A-Za-z0-9_.:-]*);)")
+_BARE_AMPERSAND = re.compile(
+    rb"&(?!(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_\x80-\xff][A-Za-z0-9_.:\x80-\xff-]*);)"
+)
 
 # An & that starts no character reference and none of the five entity references that the
 # rules of XML predefine, such as the & of "&nbsp;", which costs a parser the whole record
@@ -118,7 +120,7 @@ def repair_xml_bytes(data: bytes, faults: ParseFaults, unit: str) -> RepairedTex
     text = repair_text_bytes(data, faults, unit)
     _record_declared_encoding(text.data, text.origin, faults, unit)
     repaired, shifts = _repair_bare_ampersands(text.data, text.origin, faults, unit)
-    return RepairedText(repaired, TextOrigin.build_over(text.origin, shifts))
+    return RepairedText(repaired, TextOrigin.build_over(text.origin, shifts), text.wide_encoding)
 
 
 def _record_declared_encoding(
@@ -173,7 +175,7 @@ def _repair_bare_ampersands(
     if b"&" not in data:
         return data, []
     literals = _LiteralCursor(_list_literal_spans(data))
-    pattern = _BARE_AMPERSAND if _DOCTYPE in data else _UNDECLARED_ENTITY
+    pattern = _BARE_AMPERSAND if _find_doctype_at(data) != -1 else _UNDECLARED_ENTITY
     repair = _AmpersandRepair(data)
     for match in pattern.finditer(data):
         at = match.start()
@@ -223,9 +225,17 @@ def _list_literal_spans(data: bytes) -> list[tuple[int, int]]:
     The walk takes the earliest opener at each step, because an opener of one kind inside a
     span of another kind is content and opens nothing. A scan of one kind at a time would
     read the "<![CDATA[" of a comment as a section that holds the rest of the file.
+
+    The document type declaration is one span of its own, because an entity of it can state
+    the opener of a comment inside its quotes, and because the & of an entity declaration
+    stands for the entity and not for the character.
     """
     spans: list[tuple[int, int]] = []
     at = 0
+    doctype_at = _find_doctype_at(data)
+    if doctype_at != -1:
+        at = _find_doctype_end(data, doctype_at)
+        spans.append((doctype_at, at))
     openers = _OpenerScan(data)
     while (span := openers.find_span(at)) is not None:
         spans.append(span)
@@ -365,16 +375,27 @@ class _RecordWalk:
         """Where the record's own end tag ends it, or None where this tag closes nothing.
 
         An end tag closes the element of its own name, and every element that the document
-        opened inside it states no end tag of its own. An end tag that names no open
-        element closes nothing, such as the "</nam>" of a misspelt end tag, so the walk
-        steps over it and the record still ends at its own end tag.
+        opened inside it states no end tag of its own.
         """
         if tag.name not in self._open_names:
-            return None
+            return self._find_misspelt_end()
         while self._open_names.pop() != tag.name:
             pass
         if not self._open_names:
             return _RecordEnd(at=tag.end, is_closed=True)
+        return None
+
+    def _find_misspelt_end(self) -> _RecordEnd | None:
+        """An end tag that names no open element closes the element opened last.
+
+        The "</nam>" of a misspelt "</name>" means the field that it names, so a walk that
+        held that field open would read the next field as a field of the field. The record
+        would then end inside itself, and the reader would start again on one of its fields
+        and read that field as a record of its own. A stray end tag outside every field
+        closes nothing, because the record itself stays open until its own end tag.
+        """
+        if len(self._open_names) > _RECORD_LEVEL:
+            self._open_names.pop()
         return None
 
 
@@ -401,10 +422,25 @@ def _find_doctype(data: bytes) -> bytes:
     The declaration holds the entity declarations of the document, which a parser that
     starts again after a fault needs as much as the first parser did.
     """
-    at = data.find(_DOCTYPE)
+    at = _find_doctype_at(data)
     if at == -1:
         return b""
     return data[at : _find_doctype_end(data, at)]
+
+
+def _find_doctype_at(data: bytes) -> int:
+    """Where the document type declaration starts, or -1 where the prologue states none.
+
+    Only a declaration before the root element declares an entity, and a comment of the
+    prologue can state the text of a declaration, so the walk reads the markup and not the
+    bytes. The walk steps over a comment and over a processing instruction itself.
+    """
+    for tag in _list_tags(data, 0):
+        if tag.kind is not _TagKind.OTHER:
+            return -1
+        if data.startswith(_DOCTYPE, tag.at):
+            return tag.at
+    return -1
 
 
 def _find_doctype_end(data: bytes, at: int) -> int:
@@ -436,17 +472,35 @@ def _find_subset_end(data: bytes, at: int) -> int:
 
 
 def _find_outside_quotes(data: bytes, at: int, wanted: bytes) -> int:
-    """The first ``wanted`` at or after ``at`` that sits outside every quoted value."""
+    """The first ``wanted`` at or after ``at`` that no quoted value and no comment holds.
+
+    A comment of the internal subset can state a ] and a > of its own, and a declaration cut
+    short at one of them would state an entity that the restarted parser never reads.
+    """
     cursor = at
     while cursor < len(data):
         byte = data[cursor : cursor + 1]
         if byte in _QUOTE_BYTES:
-            cursor = _find_quote_end(data, cursor)
+            cursor = _find_declared_quote_end(data, cursor)
+            continue
+        literal = _find_literal_end(data, cursor)
+        if literal is not None:
+            cursor = literal
             continue
         if byte == wanted:
             return cursor
         cursor += 1
     return -1
+
+
+def _find_declared_quote_end(data: bytes, at: int) -> int:
+    """Just after the quoted value of a declaration that starts at ``at``.
+
+    The rules of the format allow a < inside such a value, which a value of a start tag
+    forbids, so the walk runs to the quote that closes it.
+    """
+    end = data.find(data[at : at + 1], at + 1)
+    return len(data) if end == -1 else end + 1
 
 
 def find_root_name(data: bytes) -> str | None:
@@ -469,12 +523,19 @@ def _list_tags(data: bytes, at: int) -> Iterator[_Tag]:
 
     A comment, a CDATA section and an attribute value can each hold text that reads like a
     tag. A reader that searches the bytes for one finds a record the document never stated,
-    or walks past the end of the record it was reading, so this steps over all three.
+    or walks past the end of the record it was reading, so this steps over all three. A
+    document type declaration is one piece too, because an entity of it can state a whole
+    tag inside its quotes.
     """
     while True:
         at = data.find(b"<", at)
         if at == -1:
             return
+        if data.startswith(_DOCTYPE, at):
+            end = _find_doctype_end(data, at)
+            yield _Tag(at=at, end=end, kind=_TagKind.OTHER, name="")
+            at = end
+            continue
         literal = _find_literal_end(data, at)
         if literal is not None:
             yield _Tag(at=at, end=literal, kind=_TagKind.OTHER, name="")
@@ -594,6 +655,8 @@ class _RecordReader:
         self._root_tag = self._build_root_tag()
         self._root = _find_doctype(self._data) + self._root_tag
         self._root_end = self._find_root_end()
+        self._root_close = self._find_root_close()
+        self._wide_encoding = repaired.wide_encoding
         self._records: list[XmlRecord] = []
         self._depth = 0
         self._open_record: str | None = None
@@ -692,7 +755,7 @@ class _RecordReader:
 
     def _build_record_recovery(self, broken: _Tag) -> _Recovery:
         """The recovery for a fault that costs the record starting at ``broken``."""
-        end = self._find_record_end(broken.at, broken.name)
+        end = self._find_record_end(broken)
         return _Recovery(
             next_at=None if end is None else self._find_record_start(end.at),
             lost_from=broken.at,
@@ -718,15 +781,17 @@ class _RecordReader:
         return self._find_tag_holding_fault()
 
     def _find_tag_holding_fault(self) -> _Tag | None:
-        """The start tag the fault sits inside, where that tag starts after the root tag.
+        """The tag of the record the fault sits inside, where it starts after the root tag.
 
         A fault at the first byte of a whole tag belongs to the bytes before that tag, and
-        the tag itself still reads, so only a tag that the bytes cut short counts there.
+        the tag itself still reads, so only a tag that the bytes cut short counts there. A
+        self-closing tag is a record of its own, so a fault inside one costs that record and
+        not the bytes between two records.
         """
         for tag in _list_tags(self._data, self._safe_at):
             if tag.at > self._fault_at:
                 return None
-            if tag.kind is not _TagKind.START or tag.at < self._root_end:
+            if tag.kind not in (_TagKind.START, _TagKind.EMPTY) or tag.at < self._root_end:
                 continue
             if self._is_holding_fault(tag):
                 return tag
@@ -741,10 +806,16 @@ class _RecordReader:
         """Whether the bytes of the tag state its own end, which a cut-short tag does not."""
         return self._data[tag.end - 1 : tag.end] == b">"
 
-    def _find_record_end(self, record_at: int, name: str) -> _RecordEnd | None:
-        """Where the record that starts at ``record_at`` ends, or None where it never does."""
-        walk = _RecordWalk(name)
-        for tag in _list_tags(self._data, record_at):
+    def _find_record_end(self, broken: _Tag) -> _RecordEnd | None:
+        """Where the record that ``broken`` starts ends, or None where it never does.
+
+        A self-closing tag opens and closes one record, so such a record ends with its own
+        tag and the walk would otherwise read the record after it as part of it.
+        """
+        if broken.kind is _TagKind.EMPTY:
+            return _RecordEnd(at=broken.end, is_closed=True)
+        walk = _RecordWalk(broken.name)
+        for tag in _list_tags(self._data, broken.at):
             end = walk.find_end(tag)
             if end is not None:
                 return end
@@ -754,9 +825,13 @@ class _RecordReader:
         """The next record at or after ``at``, and after the offset the last parser began at.
 
         A parser that began where the last one began would read the same bytes and stop at
-        the same fault, so the reader would never reach the end of the document.
+        the same fault, so the reader would never reach the end of the document. An element
+        after the root's own end tag sits outside the document, so no reader starts there and
+        a record of such an element reaches no caller.
         """
         for tag in _list_tags(self._data, self._safe_at):
+            if tag.at >= self._root_close:
+                return None
             if tag.kind not in (_TagKind.START, _TagKind.EMPTY):
                 continue
             if tag.at >= at and tag.at > self._resumed_at:
@@ -799,10 +874,20 @@ class _RecordReader:
 
     def _build_lost_outcome(self, recovery: _Recovery) -> str:
         """What the reader left out where it starts again later in the document."""
-        lost = self._build_lost_bytes(recovery)
+        lost = f"{self._build_lost_bytes(recovery)} {self._build_counted_bytes()}"
         if recovery.is_record_lost:
-            return f"one {recovery.unit} is left out, which is {lost} byte(s)"
-        return f"the bytes up to the next record are left out, which is {lost} byte(s)"
+            return f"one {recovery.unit} is left out, which is {lost}"
+        return f"the bytes up to the next record are left out, which is {lost}"
+
+    def _build_counted_bytes(self) -> str:
+        """What the count of the lost bytes counts, which a wide file states in its own way.
+
+        A file that states more than one byte for each character reaches this reader as
+        UTF-8, so the count is of that text and not of the bytes the file holds.
+        """
+        if self._wide_encoding is None:
+            return "byte(s)"
+        return "byte(s) of the document read as UTF-8"
 
     def _build_lost_bytes(self, recovery: _Recovery) -> int:
         """How many bytes of the file the reader left out, which is not how many it read.
@@ -856,6 +941,17 @@ class _RecordReader:
             if tag.kind in (_TagKind.START, _TagKind.EMPTY):
                 return tag.end
         return 0
+
+    def _find_root_close(self) -> int:
+        """Where the root's own end tag starts, or the end of the document where it states none.
+
+        The document ends there, whatever bytes follow, so an element after it is no record
+        of this document.
+        """
+        for tag in _list_tags(self._data, 0):
+            if tag.kind is _TagKind.END and tag.name == self._root_name:
+                return tag.at
+        return len(self._data)
 
     def _build_parser(self, cursor: int, *, is_first: bool) -> expat.XMLParserType:
         """A parser for the bytes from ``cursor``, under a root tag where that is not byte 0.
