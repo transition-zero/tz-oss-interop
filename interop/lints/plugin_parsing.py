@@ -23,6 +23,7 @@ import argparse
 import ast
 import sys
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -98,41 +99,105 @@ def check_plugin_parsing(plugin_roots: Iterable[Path]) -> list[str]:
 # The nodes that can parse an input: a call of a library, and an import of a parser module.
 _Checked = ast.Call | ast.Import | ast.ImportFrom
 
+# The nodes that open a scope of their own, so a name inside one hides the name outside it.
+_SCOPED_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+
 
 class _Assignment(NamedTuple):
-    """One assignment of a module: what it binds, and the names it binds it to."""
+    """One assignment of a scope: what it binds, and the names it binds it to."""
 
     value: ast.expr
     targets: list[str]
 
 
+# A name that stands for a forbidden method of an object, such as ``model_validate_json``.
+_METHOD_ORIGIN = "method:"
+
+
+@dataclass
+class _Scope:
+    """What the names of one lexical scope stand for, and which names it binds at all.
+
+    A name that the scope binds to something other than an import stands for nothing, so a
+    local ``reader`` hides the ``reader`` that another function imports.
+    """
+
+    parent: _Scope | None = None
+    origins: dict[str, set[str]] = field(default_factory=dict)
+    bound: set[str] = field(default_factory=set)
+    assignments: list[_Assignment] = field(default_factory=list)
+
+    def add_binding(self, name: str, origin: str | None = None) -> None:
+        """Bind one name, with the module path behind it where an import gives it one."""
+        self.bound.add(name)
+        if origin is not None:
+            self.origins.setdefault(name, set()).add(origin)
+
+    def find_origins(self, name: str) -> set[str] | None:
+        """What the nearest scope that binds the name gives it, or None where none binds it.
+
+        An empty set says that a scope binds the name to something that is not an import.
+        """
+        scope: _Scope | None = self
+        while scope is not None:
+            if name in scope.bound:
+                return scope.origins.get(name, set())
+            scope = scope.parent
+        return None
+
+
+class _ScopeTree(NamedTuple):
+    """Every scope of one module, the module's own first, and the scope of each call."""
+
+    scopes: list[_Scope]
+    by_node: dict[_Checked, _Scope]
+
+
 def _list_file_reasons(path: Path) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    origins = _build_import_origins(tree)
+    scopes = _build_scopes(tree)
     return [
         f"{path}:{node.lineno}: {reason}"
-        for node in ast.walk(tree)
-        if isinstance(node, _Checked)
-        for reason in _list_reasons(node, origins)
+        for node, scope in scopes.by_node.items()
+        for reason in _list_reasons(node, scope)
     ]
 
 
-def _build_import_origins(tree: ast.Module) -> dict[str, set[str]]:
-    """What each name of a module stands for, so an alias names the same call.
+def _build_scopes(tree: ast.Module) -> _ScopeTree:
+    """One scope for the module, and one for each function, lambda and class inside it."""
+    module = _Scope()
+    scopes = _ScopeTree(scopes=[module], by_node={})
+    _add_node(tree, module, scopes)
+    for scope in scopes.scopes:
+        _add_assigned_names(scope)
+    return scopes
 
-    ``import polars as pl`` makes ``pl`` stand for ``polars`` and ``from json import loads``
-    makes ``loads`` stand for ``json.loads``. An assignment binds a name too, so
-    ``parse = json.loads`` makes ``parse`` stand for the same call. A name takes every
-    origin that the module gives it anywhere, because one function can import a name
-    that another one already holds, and a check that kept the last of them would read
-    past the first.
-    """
-    origins: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
-        for name, origin in _list_bindings(node):
-            origins.setdefault(name, set()).add(origin)
-    _add_assigned_names(tree, origins)
-    return origins
+
+def _add_node(node: ast.AST, scope: _Scope, scopes: _ScopeTree) -> None:
+    """Record the scope of each checked node, and the names that each node binds."""
+    if isinstance(node, _Checked):
+        scopes.by_node[node] = scope
+    for name, origin in _list_bindings(node):
+        scope.add_binding(name, origin)
+    for name in _list_bound_names(node):
+        scope.add_binding(name)
+    if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+        targets = _list_targets(node)
+        scope.assignments.append(_Assignment(node.value, targets))
+        for target in targets:
+            scope.add_binding(target)
+    inner = _build_inner_scope(node, scope, scopes)
+    for child in ast.iter_child_nodes(node):
+        _add_node(child, inner, scopes)
+
+
+def _build_inner_scope(node: ast.AST, scope: _Scope, scopes: _ScopeTree) -> _Scope:
+    """The scope that the children of one node sit in, which a definition makes a new one."""
+    if not isinstance(node, _SCOPED_NODES):
+        return scope
+    inner = _Scope(parent=scope)
+    scopes.scopes.append(inner)
+    return inner
 
 
 def _list_bindings(node: ast.AST) -> list[tuple[str, str]]:
@@ -156,75 +221,95 @@ def _build_import_binding(alias: ast.alias) -> tuple[str, str]:
     return (alias.name.split(".")[0], alias.name)
 
 
-def _add_assigned_names(tree: ast.Module, origins: dict[str, set[str]]) -> None:
+def _list_bound_names(node: ast.AST) -> list[str]:
+    """Each name one node binds to something that no import gives a module path.
+
+    A parameter, a loop variable and a ``with`` target all hide an import of the same name,
+    so each of them binds the name with no origin behind it.
+    """
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return [node.name]
+    if isinstance(node, ast.ExceptHandler):
+        return [node.name] if node.name else []
+    if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+        return _list_target_names(node.target)
+    if isinstance(node, ast.withitem):
+        return [] if node.optional_vars is None else _list_target_names(node.optional_vars)
+    if isinstance(node, ast.NamedExpr):
+        return _list_target_names(node.target)
+    return []
+
+
+def _list_target_names(target: ast.expr) -> list[str]:
+    """Each plain name that one assignment target holds, through a tuple or a list."""
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, ast.Tuple | ast.List):
+        return [name for element in target.elts for name in _list_target_names(element)]
+    return []
+
+
+def _add_assigned_names(scope: _Scope) -> None:
     """Follow an assignment that names an import, such as ``parse = json.loads``.
 
     One round follows one step of a chain, so the pass runs once for each assignment the
-    module states. A module states no chain longer than that, and the bound ends a module
+    scope states. A scope states no chain longer than that, and the bound ends a scope
     that assigns a name to itself, such as ``path = path.parent``.
     """
-    assignments = _list_assignments(tree)
-    for _ in assignments:
-        if not _add_one_round_of_names(assignments, origins):
+    for _ in scope.assignments:
+        if not _add_one_round_of_names(scope):
             return
 
 
-def _list_assignments(tree: ast.Module) -> list[_Assignment]:
-    """Each assignment of the module, with the type that one of them may state.
-
-    A name that states a type, such as ``reader: Callable = pl.read_csv``, binds the name
-    as a plain assignment does, and the check reads both the same way.
-    """
-    return [
-        _Assignment(node.value, [target for target in _list_targets(node)])
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None
-    ]
-
-
-def _list_targets(node: ast.Assign | ast.AnnAssign) -> list[str]:
-    """Each plain name that one assignment binds."""
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    return [target.id for target in targets if isinstance(target, ast.Name)]
-
-
-def _add_one_round_of_names(
-    assignments: Sequence[_Assignment], origins: dict[str, set[str]]
-) -> bool:
+def _add_one_round_of_names(scope: _Scope) -> bool:
     """Add the origins of each assigned name, and say whether that added anything."""
     added = False
-    for assignment in assignments:
-        found = _list_assigned_origins(assignment.value, origins)
+    for assignment in scope.assignments:
+        found = _list_assigned_origins(assignment.value, scope)
         for target in assignment.targets:
-            known = origins.setdefault(target, set())
+            known = scope.origins.setdefault(target, set())
             added = added or not found <= known
             known.update(found)
     return added
 
 
-def _list_assigned_origins(value: ast.expr, origins: dict[str, set[str]]) -> set[str]:
-    """What the right side of an assignment stands for, where it names an import.
+def _list_targets(node: ast.Assign | ast.AnnAssign) -> list[str]:
+    """Each plain name that one assignment binds."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    return [name for target in targets for name in _list_target_names(target)]
+
+
+def _list_assigned_origins(value: ast.expr, scope: _Scope) -> set[str]:
+    """What the right side of an assignment stands for, where it names a parser.
 
     A name that no import binds stands for nothing here, because a local name such as the
-    ``path`` of ``path = path.parent`` names no module that the check reads.
+    ``path`` of ``path = path.parent`` names no module that the check reads. A method such
+    as ``Input.model_validate_json`` stands for the method itself, whose receiver the check
+    cannot name.
     """
     if not isinstance(value, ast.Name | ast.Attribute):
         return set()
+    if isinstance(value, ast.Attribute) and value.attr in FORBIDDEN_METHODS:
+        return {f"{_METHOD_ORIGIN}{value.attr}"}
     head, _, rest = ast.unparse(value).partition(".")
-    found = origins.get(head)
-    if found is None:
+    found = scope.find_origins(head)
+    if not found:
         return set()
     return {f"{origin}.{rest}" if rest else origin for origin in found}
 
 
-def _list_reasons(node: _Checked, origins: dict[str, set[str]]) -> list[str]:
+def _list_reasons(node: _Checked, scope: _Scope) -> list[str]:
     if isinstance(node, ast.Call):
-        return _list_call_reasons(node, origins)
+        return _list_call_reasons(node, scope)
     return _list_import_reasons(node)
 
 
-def _list_call_reasons(node: ast.Call, origins: dict[str, set[str]]) -> list[str]:
-    for called in _list_origins(ast.unparse(node.func), origins):
+def _list_call_reasons(node: ast.Call, scope: _Scope) -> list[str]:
+    for called in _list_origins(ast.unparse(node.func), scope):
+        if called.startswith(_METHOD_ORIGIN):
+            return [_build_method_reason(called.removeprefix(_METHOD_ORIGIN))]
         reader = _find_forbidden_call(called)
         if reader is not None:
             return [f"a source must not call {called}; read the file with {reader}"]
@@ -234,19 +319,29 @@ def _list_call_reasons(node: ast.Call, origins: dict[str, set[str]]) -> list[str
                 f"a source must not call {called}; read the file with {FORBIDDEN_MODULES[module]}"
             ]
     if isinstance(node.func, ast.Attribute) and node.func.attr in FORBIDDEN_METHODS:
-        reader = FORBIDDEN_METHODS[node.func.attr]
-        return [
-            f"a source must not call {node.func.attr} over the bytes of an input; "
-            f"read the document with {reader}, then validate the object it gives"
-        ]
+        return [_build_method_reason(node.func.attr)]
     return []
 
 
-def _list_origins(called: str, origins: dict[str, set[str]]) -> list[str]:
-    """The call as the library states it, once for each origin that its first name holds."""
+def _build_method_reason(method: str) -> str:
+    """The message for a call of a validation method, however the module names it."""
+    return (
+        f"a source must not call {method} over the bytes of an input; "
+        f"read the document with {FORBIDDEN_METHODS[method]}, then validate the object it gives"
+    )
+
+
+def _list_origins(called: str, scope: _Scope) -> list[str]:
+    """The call as the library states it, once for each origin that its first name holds.
+
+    A name that no scope binds stands for itself, because a module that calls ``json.loads``
+    with no import of ``json`` still names that call.
+    """
     head, _, rest = called.partition(".")
-    found = sorted(origins.get(head, {head}))
-    return [f"{origin}.{rest}" if rest else origin for origin in found]
+    found = scope.find_origins(head)
+    if found is None:
+        return [called]
+    return sorted(f"{origin}.{rest}" if rest else origin for origin in found)
 
 
 def _find_forbidden_call(called: str) -> str | None:

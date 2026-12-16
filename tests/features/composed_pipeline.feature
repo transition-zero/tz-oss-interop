@@ -184,6 +184,15 @@ Feature: composed pipeline
     When I run translate pipeline "alpha-to-gamma" answering the mappings prompt
     Then the file "outputs/final.json" contains "the default"
 
+  Scenario: cancelling an optional mappings prompt stops the translation
+    The widget answers nothing at all when the user cancels, which is not the empty answer
+    that keeps the defaults, so the run stops and writes no output.
+    Given a step plugin "report_setting" reading a mappings schema of defaults
+    And a pipeline "beta-to-gamma" reporting its setting and writing to "outputs/final.json"
+    And a composed pipeline "alpha-to-gamma" chaining "alpha-to-beta" then "beta-to-gamma"
+    When I run translate pipeline "alpha-to-gamma" cancelling the mappings prompt
+    Then the file "outputs/final.json" does not exist
+
   Scenario: a mappings file a later leg derives cannot satisfy an earlier one
     Given a step plugin "report_carriers" recording the carriers it was given
     And a carrier mappings file "inputs/carriers.yaml" naming "gas_cc"

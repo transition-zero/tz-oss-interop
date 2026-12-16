@@ -269,7 +269,7 @@ def path_rejections() -> Iterator[list[tuple[str, str]]]:
 
 
 def _stub_questionary_path_by_prompt(
-    monkeypatch: pytest.MonkeyPatch, answers_by_prompt: Mapping[str, str | list[str]]
+    monkeypatch: pytest.MonkeyPatch, answers_by_prompt: Mapping[str, str | None | list[str]]
 ) -> None:
     """Stub questionary.path: record each prompt and return its named answer.
 
@@ -278,7 +278,8 @@ def _stub_questionary_path_by_prompt(
     answer the prompt's default is returned, mirroring the real widget where
     pressing Enter submits the prefilled text. Like the real widget, a
     validator rejection re-asks: a list of answers is consumed in order until
-    one passes, and each rejection is recorded with its message.
+    one passes, and each rejection is recorded with its message. An answer of
+    None is the Ctrl-C of the real widget, which runs no validator.
     """
 
     class _StubPrompt:
@@ -295,11 +296,11 @@ def _stub_questionary_path_by_prompt(
             self._validate = validate
             _recorded_prompt_defaults.append((message, default))
 
-        def ask(self) -> str:
+        def ask(self) -> str | None:
             _recorded_path_prompts.append(self._message)
             for key, answers in answers_by_prompt.items():
                 if _prompt_matches(self._message, key):
-                    return self._first_valid_answer(answers)
+                    return None if answers is None else self._first_valid_answer(answers)
             return self._first_valid_answer(self._default)
 
         def _first_valid_answer(self, answers: str | list[str]) -> str:
@@ -407,6 +408,16 @@ def invoke_translate(
         else field_answers
     )
     _stub_questionary_path_by_prompt(monkeypatch, path_answers)
+    _dispatch(Command.TRANSLATE, make_container())
+
+
+def invoke_translate_cancelling_mappings_prompt(
+    monkeypatch: pytest.MonkeyPatch, src: str, dst: str, pipeline: str
+) -> None:
+    """Dispatch translate and cancel at the user-mappings prompt, as Ctrl-C does."""
+    stub_questionary_attr(monkeypatch, "select", iter([src, dst, pipeline]))
+    _stub_questionary_text_by_prompt(monkeypatch, {})
+    _stub_questionary_path_by_prompt(monkeypatch, {"User mappings file?": None})
     _dispatch(Command.TRANSLATE, make_container())
 
 

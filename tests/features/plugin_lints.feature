@@ -55,6 +55,21 @@ Feature: a project lints its own plugins
     Then the lint exit code is 1
     And the lint output contains "a source must not call json.loads"
 
+  Scenario: a source that keeps a validation method in a name is rejected
+    A name that holds the method of a model parses the bytes of an input as the method
+    itself does, so a check that read the call alone would pass this source.
+    Given a project-local source "stage_rows" that keeps a validation method in a name
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not call model_validate_json"
+
+  Scenario: a source whose own name hides an import passes the parsing lint
+    One function imports a parser under a short name, and a method of the same file binds
+    that name to a mapping of its own. The call on the mapping parses nothing.
+    Given a project-local source "stage_rows" whose own name hides an import
+    When I run the plugin-parsing lint
+    Then the lint exit code is 0
+
   Scenario: a source that imports everything from a parser module is rejected
     Such an import binds names that no import statement lists, so the check cannot name
     what the call after it stands for.

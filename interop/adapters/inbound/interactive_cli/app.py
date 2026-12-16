@@ -168,10 +168,13 @@ def _prompt_user_mappings(
     """Prompt for a user-mappings file when the pipeline reads one.
 
     Returns the resolved Location, None when the run reads no file or the user
-    escaped an optional prompt, or the cancelled sentinel when the user escaped
-    a required prompt (the caller then aborts, having already recorded the
-    details gathered so far). The chosen path is recorded in `details` for
-    history replay.
+    answered an optional prompt with nothing, or the cancelled sentinel when the
+    user cancelled the prompt or answered a required prompt with nothing (the
+    caller then aborts, having already recorded the details gathered so far).
+    The chosen path is recorded in `details` for history replay.
+
+    Questionary answers None when the user cancels, which is not the same as the
+    empty answer that keeps the defaults of an optional prompt.
     """
     if not needed.is_offered:
         return None
@@ -179,7 +182,9 @@ def _prompt_user_mappings(
         f"{_build_prompt(prompt, needed)}  {PATH_PROMPT_HINT}",
         default=_build_default_path(needed, replay),
     ).ask()
-    if mapping_path_str is None or not mapping_path_str.strip():
+    if mapping_path_str is None:
+        return _MAPPINGS_CANCELLED
+    if not mapping_path_str.strip():
         if needed is UserMappingsNeed.OPTIONAL:
             return None
         _print_mappings_required()

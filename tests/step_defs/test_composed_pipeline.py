@@ -6,7 +6,11 @@ import yaml
 from interop_testing import write_pipeline, write_project_plugin
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.step_defs.conftest import invoke_main, invoke_translate
+from tests.step_defs.conftest import (
+    invoke_main,
+    invoke_translate,
+    invoke_translate_cancelling_mappings_prompt,
+)
 
 scenarios("../features/composed_pipeline.feature")
 
@@ -780,6 +784,13 @@ def run_translate_with_user_mappings(
 @when(parsers.parse('I run translate pipeline "{pipeline}" answering the mappings prompt'))
 def run_translate_answering_mappings_prompt(monkeypatch: pytest.MonkeyPatch, pipeline: str) -> None:
     invoke_translate(monkeypatch, "alpha", "gamma", pipeline, user_mappings_path="")
+
+
+@when(parsers.parse('I run translate pipeline "{pipeline}" cancelling the mappings prompt'))
+def run_translate_cancelling_mappings_prompt(
+    monkeypatch: pytest.MonkeyPatch, pipeline: str
+) -> None:
+    invoke_translate_cancelling_mappings_prompt(monkeypatch, "alpha", "gamma", pipeline)
 
 
 @when(parsers.parse('I run translate headlessly with pipeline "{pipeline}" keeping staging'))

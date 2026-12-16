@@ -64,6 +64,27 @@ class WriteReport(TranslationStep):
 """
 
 
+_IMPORT_UNDER_A_SHORT_NAME = """\
+import json as reader
+
+
+class Cache:
+    def load(self, key: str) -> str:
+        return key
+
+
+def build_text(rows: dict) -> str:
+    return reader.dumps(rows)\
+"""
+
+
+_NAME_OF_ITS_OWN = """\
+        reader = Cache()
+        reader.load("rows")
+        faults = self._faults.build_faults(str(params.path))\
+"""
+
+
 _SOURCE_TEMPLATE = """\
 from pathlib import Path
 from typing import ClassVar
@@ -160,6 +181,32 @@ def given_source_keeping_a_typed_parser(name: str) -> None:
         _SOURCE_TEMPLATE.format(name=name, read="parse").replace(
             "import polars as pl",
             "import json\nfrom collections.abc import Callable\n\nparse: Callable = json.loads",
+        ),
+    )
+
+
+@given(parsers.parse('a project-local source "{name}" that keeps a validation method in a name'))
+def given_source_keeping_a_validation_method(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="parse").replace(
+            "import polars as pl",
+            "parse = StageRowsParams.model_validate_json",
+        ),
+    )
+
+
+@given(parsers.parse('a project-local source "{name}" whose own name hides an import'))
+def given_source_hiding_an_import_in_a_name(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="read_csv_tolerantly")
+        .replace("import polars as pl", _IMPORT_UNDER_A_SHORT_NAME)
+        .replace(
+            "        faults = self._faults.build_faults(str(params.path))",
+            _NAME_OF_ITS_OWN,
         ),
     )
 
