@@ -358,6 +358,10 @@ _REVERSE_BOUND_NOTE = (
     "PLEXOS enforces the limit of this line, so the ratings state its reverse flow"
 )
 _STAND_IN_NOTE = "PLEXOS enforces the limit of this line, so the rating bounds the flow"
+_FORWARD_MINIMUM_DERIVATION = (
+    "Min Flow over the flow limit of the line, which is the share of its capacity that the "
+    "line must carry forward, because SiennaSchemas holds no forward minimum"
+)
 _RATING_SERIES_DERIVATION = (
     "{property}, which the window dates, so a companion parquet states the share of the "
     "peak that each snapshot holds"
@@ -1828,13 +1832,28 @@ def _derive_ratings(line: StagedLine, window: _WindowValues) -> Decision:
         return _derive_unrated_ratings(line)
     multiple = find_limit_multiple(line.properties, window.limit) or 1.0
     forward = bound.megawatts * multiple
-    reverse = _build_reverse_bound(line, bound, window) * multiple
+    reverse = _build_lifted_reverse_bound(line, bound, window, multiple)
     derivation = _LIMITS_DERIVATION if multiple == 1.0 else _LIFTED_LIMITS_DERIVATION
     return Decision.derived(
         _build_ratings(forward, reverse),
         _build_bound_sources(line, bound, window),
         derivation,
     )
+
+
+def _build_lifted_reverse_bound(
+    line: StagedLine, bound: _FlowBound, window: _WindowValues, multiple: float
+) -> float:
+    """What the line carries against its forward direction, with an unenforced limit lifted.
+
+    A limit the model never enforces binds in neither direction, so a one way line of such a
+    limit states the lifted capacity against its reverse flow as well. The sidecar states the
+    same reverse bound to the PyPSA leg, so both readers of the system agree.
+    """
+    reverse = _build_reverse_bound(line, bound, window) * multiple
+    if multiple == 1.0 or reverse != 0.0:
+        return reverse
+    return bound.megawatts * multiple
 
 
 def _derive_forward_bound(line: StagedLine, window: _WindowValues) -> Decision:
@@ -1859,11 +1878,25 @@ def _derive_reverse_bound(line: StagedLine, window: _WindowValues) -> Decision:
     multiple, and the reader prefers this field to the ratings, so the sidecar states it.
     """
     multiple = find_limit_multiple(line.properties, window.limit)
-    if multiple is None:
+    if multiple is not None:
+        return Decision.derived(
+            -multiple, [_build_enforcement_source(line, window)], _LIFTED_REVERSE_DERIVATION
+        )
+    return _derive_forward_minimum(line, window)
+
+
+def _derive_forward_minimum(line: StagedLine, window: _WindowValues) -> Decision:
+    """The share of its capacity that the line must carry forward, where the model states one.
+
+    A Sienna branch holds no forward minimum, so a positive Min Flow travels in the sidecar
+    as the lower bound of the flow, which the PyPSA leg reads back in megawatts.
+    """
+    bound = _choose_flow_bound(line, window)
+    min_flow = _find_min_flow(line, window)
+    if bound is None or min_flow is None or min_flow <= 0.0 or bound.megawatts <= 0.0:
         return Decision.default(None, _REVERSE_BOUND_NOTE)
-    return Decision.derived(
-        -multiple, [_build_enforcement_source(line, window)], _LIFTED_REVERSE_DERIVATION
-    )
+    source = SourceValue(PlexosClass.LINE, line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW)
+    return Decision.derived(min_flow / bound.megawatts, [source], _FORWARD_MINIMUM_DERIVATION)
 
 
 def _derive_stand_in_limit(line: StagedLine, window: _WindowValues) -> Decision:

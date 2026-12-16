@@ -428,7 +428,7 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
 | `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
-| `operational_flow_limit.to_from_max` | MW | `0.0` where `from_to_max` is 0.0, whatever the `Min Flow`, because no flow passes a forward limit of zero. Otherwise `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way, else `0.0`. | `derived` |
+| `operational_flow_limit.to_from_max` | MW | `0.0` where `from_to_max` is 0.0, whatever the `Min Flow`, because no flow passes a forward limit of zero. Otherwise `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way or where an `Enforce Limits` of Never lifts the limit, else `0.0`. | `derived` |
 | `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
@@ -454,6 +454,14 @@ impedance was an electrical line whose rating holds in both directions. A line t
 one bounds keeps that symmetry where it names no `Min Flow`. Every other transport line moves
 power one way unless a negative `Min Flow` opens the other. The `plexos-to-pypsa` leg reads
 the same rule into `p_min_pu`.
+
+An `Enforce Limits` of Never binds the line in neither direction, so the reverse flow of
+such a line stands at the lifted capacity and not at zero. The sidecar states the same
+reverse bound to the `plexos-to-pypsa` leg, so both readers of the system agree.
+
+A positive `Min Flow` is a lower bound on the forward flow, which no Sienna field holds, so
+the share of the capacity that the line must carry travels in the sidecar as `p_min_pu` and
+the `plexos-to-pypsa` leg reads it back in megawatts.
 
 ### A line that states zero impedance
 

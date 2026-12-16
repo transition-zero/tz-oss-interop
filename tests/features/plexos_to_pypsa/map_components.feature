@@ -658,3 +658,20 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" has 0 loads
     And the log contains "name a Data File for their Load that staged no series"
     And the file "decisions.md" contains "names the Data File Demand\DE00.csv for its Load, which staged no series for it"
+
+  Scenario: a positive Min Flow reaches the link as the lower bound of its flow
+    A Sienna branch holds no forward minimum, so the share of the capacity that the line
+    must carry travels in the sidecar and the link reads it back as a lower bound.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North" to "South" with max flow 100 min flow 20
+    And the model contains property "Enforce Limits" of 2 on line "North_South"
+    And line "North_South" states "Min Flow" of 30 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 100
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is 0.2
