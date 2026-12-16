@@ -68,6 +68,9 @@ _FIELD_LIMIT = 2**31 - 1
 # Every control character a repair would replace, so one C-level test over a block says
 # whether the block holds a fault at all.
 _FORBIDDEN_CONTROL_BYTES = bytes(byte for byte in range(0x20) if byte not in (0x09, 0x0A, 0x0D))
+
+# The most bytes one UTF-8 sequence states, so the scan knows a sequence a block cut short.
+_SEQUENCE_BYTES = 4
 _TO_SPACES = bytes.maketrans(_FORBIDDEN_CONTROL_BYTES, b" " * len(_FORBIDDEN_CONTROL_BYTES))
 
 
@@ -193,20 +196,58 @@ def record_ragged_rows_of_bytes(content: bytes, faults: ParseFaults) -> None:
 def _write_in_blocks(source: IO[bytes], target: Path) -> _CopyReport:
     """Copy the file in blocks, and say what its bytes hold that the rules of CSV forbid.
 
-    A UTF-8 sequence that straddles two blocks reads as a fault here, which only asks the
-    repair pass to look. That pass reads the whole file, so it answers exactly.
+    A UTF-8 sequence that straddles two blocks is no fault, so the test holds the last bytes
+    of each block over and reads them with the block that follows. A file of valid
+    characters then pays for no repair pass at all.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
-    has_forbidden_byte = False
+    forbidden = _ForbiddenByteScan()
     has_quote = False
     line_ends = _LineEndScan()
     with open(target, "wb") as scratch:
         while block := source.read(_BLOCK_BYTES):
-            has_forbidden_byte = has_forbidden_byte or _has_forbidden_byte(block)
+            forbidden.add_block(block)
             has_quote = has_quote or _QUOTE_BYTE in block
             line_ends.add_block(block)
             scratch.write(block)
-    return _CopyReport(has_forbidden_byte, has_quote, line_ends.has_lone_return)
+    return _CopyReport(forbidden.has_forbidden_byte, has_quote, line_ends.has_lone_return)
+
+
+class _ForbiddenByteScan:
+    """Whether a block of a file holds a byte that the rules of the format forbid.
+
+    A UTF-8 sequence of up to four bytes can straddle the end of a block, so the scan holds
+    the bytes of such a sequence over and reads them with the next block. Without that, a
+    file of valid characters asks for a repair pass that reads the whole file.
+    """
+
+    def __init__(self) -> None:
+        self._has_forbidden_byte = False
+        self._held_over = b""
+
+    @property
+    def has_forbidden_byte(self) -> bool:
+        """Whether the file holds a control character or a byte that starts no sequence."""
+        return self._has_forbidden_byte or bool(self._held_over)
+
+    def add_block(self, block: bytes) -> None:
+        """Read one block, with the bytes that the block before it held over."""
+        data = self._held_over + block
+        self._held_over = b""
+        if data.translate(_TO_SPACES) != data:
+            self._has_forbidden_byte = True
+            return
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as fault:
+            self._add_decode_fault(data, fault)
+
+    def _add_decode_fault(self, data: bytes, fault: UnicodeDecodeError) -> None:
+        """Hold a sequence that the end of the block cut short, and name every other fault."""
+        if fault.end == len(data) and len(data) - fault.start < _SEQUENCE_BYTES:
+            self._held_over = data[fault.start :]
+            return
+        self._has_forbidden_byte = True
 
 
 class _LineEndScan:
@@ -289,6 +330,12 @@ class _LineFaults(NamedTuple):
     reasons: dict[int, str]
     line_end_at: int | None
     quoted_from: int | None = None
+    inside_field_at: frozenset[int] = frozenset()
+    """Each line whose own line end sits inside a field that a quote opened.
+
+    The rules of the format allow a field to hold a carriage return, so such a line end is
+    the value of the field and the repair writes it as the file states it.
+    """
     """The first line of the row that no line closes, from which each line writes again.
 
     A later line of such a row can hold a quote of its own, so a repair of the opening line
@@ -327,13 +374,34 @@ class _LineScan:
         self._line_end_at: int | None = None
         self._is_inside_field = False
         self._opened_at = 0
+        self._inside_field_at: set[int] = set()
+        self._faulty_inside: list[int] = []
 
     def build_faults(self) -> _LineFaults:
         """The fault of each line, with the field that no line closed named at its start."""
         if not self._is_inside_field:
-            return _LineFaults(self._reasons, self._line_end_at)
+            return _LineFaults(
+                self._reasons, self._line_end_at, None, frozenset(self._inside_field_at)
+            )
+        self._reject_open_field()
+        return _LineFaults(
+            self._reasons, self._line_end_at, self._opened_at, frozenset(self._inside_field_at)
+        )
+
+    def _reject_open_field(self) -> None:
+        """Name the line that opened a field no line closed, and each line it swallowed.
+
+        A line inside such a field is a row of its own, so a quote of that line sits where
+        the rules of the format allow none and the report names that line too. A field that
+        closes keeps those lines as the value that the file states.
+        """
         self._reasons[self._opened_at] = _QUOTE_NOT_CLOSED
-        return _LineFaults(self._reasons, self._line_end_at, self._opened_at)
+        for number in self._faulty_inside:
+            self._reasons.setdefault(number, _QUOTE_INSIDE_FIELD)
+        self._faulty_inside = []
+        self._inside_field_at -= {
+            number for number in self._inside_field_at if number >= self._opened_at
+        }
 
     def add_line(self, number: int, line: str) -> None:
         """Read one line, which may continue a field that an earlier line opened."""
@@ -343,19 +411,25 @@ class _LineScan:
         else:
             self._add_fresh_line(number, content)
         self._add_line_end(number, line)
+        if self._is_inside_field:
+            self._inside_field_at.add(number)
 
     def _add_continued_line(self, number: int, content: str) -> None:
         """Read a line that sits inside a field which an earlier line opened.
 
         A faulty quote in such a line proves that the field was no field at all, so the
         line that opened it holds the fault and this line reads again on its own. The pass
-        that writes the file reads each faulty line on its own, so both passes agree.
+        that writes the file reads each faulty line on its own, so both passes agree. A line
+        that holds a quote the rules forbid, read on its own, waits for the field to close:
+        it is a fault of that line alone where no line closes the field.
         """
         fields = _build_continued_fields(content)
         if not fields.has_faulty_quote:
+            if _build_fields(content).has_faulty_quote:
+                self._faulty_inside.append(number)
             self._set_open_field(number, fields)
             return
-        self._reasons[self._opened_at] = _QUOTE_NOT_CLOSED
+        self._reject_open_field()
         self._is_inside_field = False
         self._add_fresh_line(number, content)
 
@@ -381,6 +455,7 @@ class _LineScan:
         """Keep whether a field is open, and where the line that opened it sits."""
         if fields.is_closed:
             self._is_inside_field = False
+            self._faulty_inside = []
             return
         if not self._is_inside_field:
             self._opened_at = number
@@ -390,11 +465,17 @@ class _LineScan:
 def _write_repaired_lines(
     source: IO[str], target: IO[str], faults: ParseFaults, found: _LineFaults
 ) -> None:
-    """Write each line again, and record one fault for each fault that the scan found."""
+    """Write each line again, and record one fault for each fault that the scan found.
+
+    A line whose end sits inside a quoted field keeps its own bytes, because the rules of
+    the format state that end as the value of the field and not as the end of a row.
+    """
     for number, line in enumerate(source, start=1):
         reason = found.reasons.get(number)
         if found.wants_quoted_line(number, reason):
             target.write(_build_quoted_line(number, line))
+        elif number in found.inside_field_at:
+            target.write(line)
         else:
             target.write(_build_kept_line(line))
     for number, reason in sorted(found.reasons.items()):
@@ -531,16 +612,6 @@ class _FieldReader:
             self._field.append(_QUOTE)
             self._has_faulty_quote = True
             self._is_quoted = False
-
-
-def _has_forbidden_byte(block: bytes) -> bool:
-    if block.translate(_TO_SPACES) != block:
-        return True
-    try:
-        block.decode("utf-8")
-    except UnicodeDecodeError:
-        return True
-    return False
 
 
 def _repair_in_place(path: Path, faults: ParseFaults) -> None:

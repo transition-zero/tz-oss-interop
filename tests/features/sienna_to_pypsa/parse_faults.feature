@@ -52,3 +52,15 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     Then the printed output contains "inputs/system.json states no JSON at line 8, column 16"
     And the printed output contains "Unterminated string starting at"
     And the printed output contains "The character there is U+0022"
+
+  Scenario: a number of more digits than the reader reads is named where it sits
+    The standard library states no place for such a number, so the reader finds it. A string
+    of the document can state as many digits, and the reader read every string of it, so the
+    place must be the place of the number itself.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system is saved as "inputs/system.json"
+    And the file "inputs/system.json" holds a string of many digits before a number of as many digits inside "node_a"
+    When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the printed output contains "inputs/system.json states no JSON at line 9, column 18"
+    And the printed output contains "Exceeds the limit"

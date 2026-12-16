@@ -550,3 +550,30 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 generator
     And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GasOil & "
+
+  Scenario: a line inside a field that no line closes takes the fault of its own quote
+    The quote of such a line sits where the rules of the format allow none, because the line
+    is a row of its own once no line closes the field that swallowed it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind2 | 2026 | 1     | 1   | 90    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a quote that opens a field no line closes inside "Wind1"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding two quotes the rules forbid inside "Wind2"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" contains "a quote opens a field that no line of the file closes"
+    And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 3 |"

@@ -15,6 +15,7 @@ import bisect
 import json
 import re
 import sys
+from collections.abc import Sequence
 from typing import IO, Any, NoReturn
 
 from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaults
@@ -102,15 +103,22 @@ def _list_string_control_bytes(data: bytes) -> list[int]:
     """Each offset of a control character that sits inside a string and not between two.
 
     A document states a newline between two values and the rules allow it there, so what
-    makes one a fault is the string around it. An odd number of quotes before the character
-    is what states that.
+    makes one a fault is the string around it.
     """
-    quotes = [match.end() for match in _UNESCAPED_QUOTE.finditer(data)]
+    quotes = _list_quote_ends(data)
     return [
-        at
-        for at in list_byte_offsets(data, _STRING_CONTROL_BYTES)
-        if bisect.bisect_right(quotes, at) % 2 == 1
+        at for at in list_byte_offsets(data, _STRING_CONTROL_BYTES) if _is_inside_string(quotes, at)
     ]
+
+
+def _list_quote_ends(data: bytes) -> list[int]:
+    """Just after each quote of the document that opens or closes a string."""
+    return [match.end() for match in _UNESCAPED_QUOTE.finditer(data)]
+
+
+def _is_inside_string(quotes: Sequence[int], at: int) -> bool:
+    """Whether ``at`` sits inside a string, which an odd number of quotes before it states."""
+    return bisect.bisect_right(quotes, at) % 2 == 1
 
 
 def _build_fault_message(
@@ -142,11 +150,19 @@ def _build_value_fault_message(repaired: RepairedText, file_name: str, error: Va
 
 
 def _find_long_number(repaired: RepairedText) -> str | None:
-    """The place of the first number of more digits than the reader reads, or None."""
+    """The place of the first number of more digits than the reader reads, or None.
+
+    A string can state as many digits as a number does, and the reader read every string
+    that the document states, so a run of digits inside one is no fault of the document.
+    """
     limit = sys.get_int_max_str_digits()
+    quotes = _list_quote_ends(repaired.data)
     for match in _DIGITS.finditer(repaired.data):
-        if match.end() - match.start() > limit:
-            return repaired.origin.build_place(match.start()).stated
+        if match.end() - match.start() <= limit:
+            continue
+        if _is_inside_string(quotes, match.start()):
+            continue
+        return repaired.origin.build_place(match.start()).stated
     return None
 
 

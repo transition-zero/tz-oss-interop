@@ -15,6 +15,7 @@ the model it means with one thing wrong, and the expected output is the rest of 
 from __future__ import annotations
 
 import codecs
+import re
 from enum import StrEnum
 from pathlib import Path
 
@@ -81,6 +82,10 @@ class FileFault(StrEnum):
     DECLARED_ENTITY = "an entity that the prologue declares with a name outside ASCII"
     COMMENTED_SUBSET = "an entity declared after a comment of the subset"
     COMMENTED_ENTITY_VALUE = "an entity whose value states the opener of a comment"
+    QUOTED_CARRIAGE_RETURN = "a field holding a carriage return inside its quotes"
+    UNCLOSED_QUOTE = "a quote that opens a field no line closes"
+    DOUBLED_QUOTE = "a field holding two quotes the rules forbid"
+    LONG_NUMBERS = "a string of many digits before a number of as many digits"
 
 
 def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
@@ -226,6 +231,47 @@ def _write_quoted_line_end(data: bytes, at: int, width: int) -> bytes:
     """
     text = data[at : at + width]
     return data[:at] + b'"' + text[:1] + b"\n" + text[1:] + b'"' + data[at + width :]
+
+
+def _write_quoted_carriage_return(data: bytes, at: int, width: int) -> bytes:
+    """Put the named text inside quotes, with a carriage return inside them.
+
+    Polars reads no line end in such a byte, so a repair that wrote a newline in its place
+    would state two rows where the file states one field.
+    """
+    text = data[at : at + width]
+    return data[:at] + b'"' + text[:1] + b"\r" + text[1:] + b'"' + data[at + width :]
+
+
+def _write_unclosed_quote(data: bytes, at: int, width: int) -> bytes:
+    """Open a field with a quote at the start of the field after the named text."""
+    comma = data.index(b",", at + width)
+    return _build_inserted(data, comma + 1, bytes([BARE_QUOTE]))
+
+
+def _write_doubled_quote(data: bytes, at: int, width: int) -> bytes:
+    """Put two quotes after the named text, which the rules of the format allow nowhere."""
+    return _build_inserted(data, at + width, bytes([BARE_QUOTE]) * 2)
+
+
+# More digits than the standard library reads as one integer, which is 4300 by default.
+_LONG_DIGITS = b"9" * 5000
+
+# One number that a document states after a name, such as the 380.0 of "base_voltage": 380.0.
+_STATED_NUMBER = re.compile(rb":\s*(-?[0-9]+(?:\.[0-9]+)?)")
+
+
+def _write_long_numbers(data: bytes, at: int, width: int) -> bytes:
+    """State many digits in the string that holds the named text, and in the number after it.
+
+    The standard library reads the string and refuses the number, so a reader that searched
+    the digits of the document would name the string that it had already read.
+    """
+    with_string = data[:at] + _LONG_DIGITS + data[at + width :]
+    match = _STATED_NUMBER.search(with_string, at + len(_LONG_DIGITS))
+    if match is None:
+        raise AssertionError("the document states no number after the named text")
+    return with_string[: match.start(1)] + _LONG_DIGITS + with_string[match.end(1) :]
 
 
 def _write_bare_ampersand(data: bytes, at: int, width: int) -> bytes:
@@ -399,4 +445,8 @@ _WRITERS = {
     FileFault.DECLARED_ENTITY: _write_declared_entity,
     FileFault.COMMENTED_SUBSET: _write_commented_subset,
     FileFault.COMMENTED_ENTITY_VALUE: _write_commented_entity_value,
+    FileFault.QUOTED_CARRIAGE_RETURN: _write_quoted_carriage_return,
+    FileFault.UNCLOSED_QUOTE: _write_unclosed_quote,
+    FileFault.DOUBLED_QUOTE: _write_doubled_quote,
+    FileFault.LONG_NUMBERS: _write_long_numbers,
 }
