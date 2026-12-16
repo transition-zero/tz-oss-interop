@@ -298,8 +298,9 @@ multiple of a million, which no flow of a real network reaches. A `Link` lifts t
 multiple off its reverse flow, because PyPSA reads both bounds of a link as a multiple of
 its rating. The rating itself travels
 unchanged, so a report still shows the number the model states. Such a line carries no
-rating series and no outage derate, because either one would put the limit back, and
-`decisions.md` names each line whose outage reaches no column that way.
+rating series, because a series would put the limit back. It carries its outage derate,
+which the multiple of a million rides in, so the line keeps a lifted limit at every
+snapshot that leaves it a circuit and a limit of zero where no circuit of it is in service.
 
 A flow limit that changes inside the window arrives as the peak of the window, with the
 share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
@@ -318,9 +319,14 @@ parallel to it too. Only the user can choose what to run in its place, so `decis
 names each line it happens to and one warning counts them.
 
 A derate divides the circuits out of a line by the circuits it runs, and a PyPSA column
-holds one circuit count for the whole run. So a line whose model dates its `Units` to more
-than one count, and a line that loses more circuits than it runs, carry no derate at all,
-and `decisions.md` names each one.
+holds one circuit count for the whole run. So a line that loses more circuits than it runs
+carries no derate at all, and `decisions.md` names each one.
+
+A model that dates its `Units` and takes no circuit of the line out states how many
+circuits stand at each snapshot. The derate of such a line is its `Units` over the highest
+count of the window, so a snapshot that leaves it no circuit holds a limit of zero. A model
+that dates its `Units` and its `Units Out` together states two counts the one column cannot
+divide, so that line carries no derate, and `decisions.md` names it.
 
 A `Link` that moves power either way carries its derate on both bounds, so a snapshot that
 takes every circuit out stops the flow in both directions. A dated rating narrows the

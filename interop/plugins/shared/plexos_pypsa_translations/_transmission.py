@@ -58,7 +58,6 @@ from interop.plugins.shared.plexos_pypsa_translations._shared import (
     build_banded_properties,
     built_bus_names,
     collapse_properties_by_object,
-    outage_time_series,
     read_unstaged_placeholders,
     relate_child,
 )
@@ -335,15 +334,6 @@ _BANDED_REVERSE_BOUND = SkipGroup(
     counted="Line(s)",
     reason="carry a dated reverse flow limit of several bands",
     outcome="so each one keeps the tightest band",
-)
-_LOST_OUTAGE_NOTE = (
-    "the model takes circuits of this line out inside the window, and an Enforce Limits of "
-    "Never already fills the flow limit of every snapshot, so the outage reaches no column"
-)
-_LOST_OUTAGE = SkipGroup(
-    counted="Line(s)",
-    reason="lose circuits inside the window and state an Enforce Limits of Never",
-    outcome="so each one carries its full flow at every snapshot",
 )
 
 # A PyPSA Line prices its flow nowhere, so both wheeling charges are recorded as dropped.
@@ -1611,12 +1601,11 @@ def _report_outage_series(
     """Record the derate that the circuits out of each line write into its limit column."""
     mapped = MappedColumns((target.attribute,))
     readings = _build_staged_readings(state)
-    circuits_by_line = _build_circuits_by_line(lines, inputs)
-    for name, circuits in sorted(circuits_by_line.items()):
-        if not _is_staged(readings, PlexosProperty.UNITS_OUT, name):
+    for name, derate in sorted(_build_derate_by_line(lines, inputs).items()):
+        if not _is_staged(readings, derate.plexos_property, name):
             continue
-        source = _build_line_source(name, PlexosProperty.UNITS, circuits)
-        decision = Decision.derived(PlexosProperty.UNITS_OUT, [source], _DERATE_SHARE_DERIVATION)
+        source = _build_line_source(name, PlexosProperty.UNITS, derate.circuits)
+        decision = Decision.derived(derate.plexos_property, [source], _DERATE_SHARE_DERIVATION)
         reporter.record(name, mapped, decision)
 
 
@@ -1637,10 +1626,10 @@ def _report_reverse_series(
     mapped = MappedColumns((PyPSALinkCol.P_MIN_PU,))
     peak_by_line = _build_link_peaks(lines, inputs)
     rated_names = _build_rated_reverse_names(lines, inputs)
-    circuits_by_line = _build_circuits_by_line(lines, inputs)
+    derate_by_line = _build_derate_by_line(lines, inputs)
     readings = _build_staged_readings(state)
     for name in sorted(reverse_by_line):
-        steps = _list_reverse_steps(name, peak_by_line, rated_names, circuits_by_line)
+        steps = _list_reverse_steps(name, peak_by_line, rated_names, derate_by_line)
         for plexos_property, derivation in steps:
             if not _is_staged(readings, plexos_property, name):
                 continue
@@ -1653,7 +1642,7 @@ def _list_reverse_steps(
     name: str,
     peak_by_line: dict[str, _LinkPeak],
     rated_names: frozenset[str],
-    circuits_by_line: dict[str, float],
+    derate_by_line: dict[str, _Derate],
 ) -> list[tuple[str, str]]:
     """Each property that narrows one link's reverse bound, with what its share means.
 
@@ -1663,8 +1652,9 @@ def _list_reverse_steps(
     steps = []
     if name in rated_names and name in peak_by_line:
         steps.append((peak_by_line[name].plexos_property, _REVERSE_SHARE_DERIVATION))
-    if name in circuits_by_line:
-        steps.append((PlexosProperty.UNITS_OUT, _REVERSE_DERATE_DERIVATION))
+    derate = derate_by_line.get(name)
+    if derate is not None:
+        steps.append((derate.plexos_property, _REVERSE_DERATE_DERIVATION))
     return steps
 
 
@@ -1729,7 +1719,7 @@ def _append_reverse_series(
     """
     rows: list[dict[str, Any]] = []
     peak_by_line = _build_link_peaks(lines, inputs)
-    circuits_by_line = _build_circuits_by_line(lines, inputs)
+    derate_by_line = _build_derate_by_line(lines, inputs)
     rated_names = _build_rated_reverse_names(lines, inputs)
     readings = _build_staged_readings(state)
     for name, reverse in sorted(reverse_by_line.items()):
@@ -1738,7 +1728,7 @@ def _append_reverse_series(
         rows.extend(rated)
         rows.extend(
             _list_reverse_outage_rows(
-                readings, name, circuits_by_line.get(name), reverse if not rated else None
+                readings, name, derate_by_line.get(name), reverse if not rated else None
             )
         )
     append_metadata(state, rows)
@@ -1758,7 +1748,7 @@ class _StagedReading(NamedTuple):
 def _build_staged_readings(state: State) -> dict[str, _StagedReading]:
     """One reading of each staged property that a reverse bound rides on."""
     readings = {}
-    for plexos_property in (*_RATED_PROPERTIES, PlexosProperty.UNITS_OUT):
+    for plexos_property in (*_RATED_PROPERTIES, PlexosProperty.UNITS_OUT, PlexosProperty.UNITS):
         staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
         if staged is None:
             continue
@@ -1819,7 +1809,7 @@ def _list_reverse_rating_rows(
 def _list_reverse_outage_rows(
     readings: dict[str, _StagedReading],
     name: str,
-    circuits: float | None,
+    derate: _Derate | None,
     reverse: float | None,
 ) -> list[dict[str, Any]]:
     """The share of its circuits that one link keeps, against its reverse flow.
@@ -1827,67 +1817,124 @@ def _list_reverse_outage_rows(
     ``reverse`` is the bound itself where no dated rating carries it already, because the
     sink multiplies the rows of one attribute together and one row alone holds the bound.
     """
-    if not circuits:
+    if derate is None:
         return []
-    reading = readings.get(PlexosProperty.UNITS_OUT)
+    reading = readings.get(derate.plexos_property)
     if reading is None or name not in reading.components:
         return []
     scale = FULL_AVAILABILITY if reverse is None else reverse
+    reverse_derate = _Derate(derate.plexos_property, derate.circuits, scale)
     return [
         metadata_row(
             component_table=PyPSADestinationTable.LINKS,
             component_name=name,
             attribute=PyPSALinkCol.P_MIN_PU,
             source_owner_type=PlexosClass.LINE,
-            source_series_name=PlexosProperty.UNITS_OUT,
-            scaling_factor=-scale / circuits,
-            offset=scale,
+            source_series_name=derate.plexos_property,
+            scaling_factor=reverse_derate.build_scaling(),
+            offset=reverse_derate.build_offset(),
             timing=reading.timing,
         )
     ]
 
 
+class _Derate(NamedTuple):
+    """How the circuits one line keeps in service narrow its limit at each snapshot.
+
+    ``plexos_property`` is the staged series the column rides on. ``lift`` is the multiple
+    that a limit PLEXOS never enforces carries, which is one where PLEXOS enforces the limit,
+    and the bound itself on a reverse column.
+    """
+
+    plexos_property: str
+    circuits: float
+    lift: float = FULL_AVAILABILITY
+
+    def build_scaling(self) -> float:
+        """What the sink multiplies each staged value of the series by."""
+        if self.plexos_property == PlexosProperty.UNITS_OUT:
+            return -self.lift / self.circuits
+        return self.lift / self.circuits
+
+    def build_offset(self) -> float:
+        """What the sink adds to each scaled value of the series."""
+        if self.plexos_property == PlexosProperty.UNITS_OUT:
+            return self.lift
+        return 0.0
+
+
 def _list_outage_rows(
     state: State, lines: list[StagedLine], inputs: _BranchInputs, target: _SeriesTarget
 ) -> list[dict[str, Any]]:
-    """Derate each line by the circuits its model dates out of service."""
-    return outage_time_series(
-        state,
-        PlexosClass.LINE,
-        target.table,
-        target.attribute,
-        _build_circuits_by_line(lines, inputs),
-    )
+    """Derate each line by the circuits its model keeps in service at each snapshot."""
+    readings = _build_staged_readings(state)
+    rows = []
+    for name, derate in sorted(_build_derate_by_line(lines, inputs).items()):
+        reading = readings.get(derate.plexos_property)
+        if reading is None or name not in reading.components:
+            continue
+        rows.append(
+            metadata_row(
+                component_table=target.table,
+                component_name=name,
+                attribute=target.attribute,
+                source_owner_type=PlexosClass.LINE,
+                source_series_name=derate.plexos_property,
+                scaling_factor=derate.build_scaling(),
+                offset=derate.build_offset(),
+                timing=reading.timing,
+            )
+        )
+    return rows
 
 
-def _build_circuits_by_line(lines: list[StagedLine], inputs: _BranchInputs) -> dict[str, float]:
-    """How many circuits each line that an outage can derate runs.
+def _build_derate_by_line(lines: list[StagedLine], inputs: _BranchInputs) -> dict[str, _Derate]:
+    """The derate each line carries, for the lines whose circuits narrow their limit."""
+    derates = {}
+    for line in lines:
+        derate = _find_derate(line, inputs.build_window(line))
+        if derate is not None:
+            derates[line.name] = derate
+    return derates
 
-    The count comes from the window, so the number that divides the derate is the number the
-    guard read: a model that dates Units holds a placeholder in its XML file.
+
+def _find_derate(line: StagedLine, window: _LineWindow) -> _Derate | None:
+    """How the circuits of one line narrow its limit, or None where they narrow none.
+
+    A line whose limit PLEXOS never enforces empties at a full outage as any other line does,
+    so its derate carries the multiple that lifts the limit and the column still reaches zero
+    where no circuit of the line stays in service.
     """
-    windows = {line.name: inputs.build_window(line) for line in lines}
-    return {
-        line.name: windows[line.name].service.build_circuit_span(line.properties).highest
-        for line in lines
-        if _can_carry_a_derate(line, windows[line.name])
-    }
+    if not _derive_active(line, window).value:
+        return None
+    circuits = window.service.build_circuit_span(line.properties)
+    lift = find_limit_multiple(line.properties, window.limit) or FULL_AVAILABILITY
+    if _is_derate_usable(line, window):
+        return _Derate(PlexosProperty.UNITS_OUT, circuits.highest, lift)
+    if _is_dated_by_its_circuits(line, window):
+        return _Derate(PlexosProperty.UNITS, circuits.highest, lift)
+    return None
+
+
+def _is_dated_by_its_circuits(line: StagedLine, window: _LineWindow) -> bool:
+    """Whether the circuits the line runs date its limit, because no circuit of it is out.
+
+    A model that dates Units alone states how many circuits stand at each snapshot, so the
+    share of its highest count is the share of the limit that the snapshot holds.
+    """
+    circuits = window.service.build_circuit_span(line.properties)
+    outage = window.service.build_outage_span(line.properties)
+    return (
+        not circuits.is_steady
+        and outage.highest <= NO_OUTAGE
+        and circuits.highest > _NO_CIRCUIT
+        and circuits.lowest >= _NO_CIRCUIT
+    )
 
 
 def _can_carry_a_derate(line: StagedLine, window: _LineWindow) -> bool:
-    """Whether the outage of the line reaches a column at all."""
-    return _can_carry_a_series(line, window) and _is_derate_usable(line, window)
-
-
-def _can_carry_a_series(line: StagedLine, window: _LineWindow) -> bool:
-    """Whether a series of the line reaches the network at all.
-
-    A derate and the multiple that lifts a limit off a line fill the same column, so a line
-    whose limit PLEXOS never enforces takes no series: the derate would put the limit back.
-    """
-    return bool(_derive_active(line, window).value) and (
-        find_limit_multiple(line.properties, window.limit) is None
-    )
+    """Whether the circuits of the line reach a column at all."""
+    return _find_derate(line, window) is not None
 
 
 # --- what the window states and the network cannot hold -----------------------
@@ -1927,18 +1974,6 @@ def _list_loss_reasons(
                 _DATED_LIMIT,
                 _DATED_LIMIT_NOTE,
                 _build_line_source(line.name, PlexosProperty.ENFORCE_LIMITS, None),
-            )
-        )
-    if _is_outage_lost(line, window):
-        reasons.append(
-            (
-                _LOST_OUTAGE,
-                _LOST_OUTAGE_NOTE,
-                _build_line_source(
-                    line.name,
-                    PlexosProperty.UNITS_OUT,
-                    window.service.build_outage_span(line.properties).highest,
-                ),
             )
         )
     reasons.extend(_list_service_reasons(line, window))
@@ -1981,7 +2016,7 @@ def _list_service_reasons(
         return []
     if window.service.is_steady:
         return _list_static_outage_reasons(line, window)
-    if _is_derate_usable(line, window):
+    if _find_derate(line, window) is not None:
         return []
     circuits = window.service.build_circuit_span(line.properties)
     if not circuits.is_steady:
@@ -2040,13 +2075,6 @@ def _list_reverse_reasons(
     if PlexosProperty.MIN_FLOW in line.banded:
         return [(_BANDED_REVERSE_BOUND, _BANDED_REVERSE_BOUND_NOTE, source)]
     return [(_LOST_REVERSE_BOUND, _LOST_REVERSE_BOUND_NOTE, source)]
-
-
-def _is_outage_lost(line: StagedLine, window: _LineWindow) -> bool:
-    """Whether an outage of the line reaches no column, because a lifted limit fills it."""
-    return not window.service.is_steady and (
-        find_limit_multiple(line.properties, window.limit) is not None
-    )
 
 
 def _list_unread_limit_reasons(
