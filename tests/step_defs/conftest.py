@@ -836,6 +836,19 @@ def given_plexos_impedance_base_text(unit: str, base: str) -> None:
     path.write_text(f"{held}{section}", encoding="utf-8")
 
 
+@when(parsers.parse('I derive the carrier mappings into "{output}"'))
+def when_derive_carrier_mappings_into(monkeypatch: pytest.MonkeyPatch, output: str) -> None:
+    """Run the leg that reads the mappings file and writes the carriers it derives."""
+    invoke_translate(
+        monkeypatch,
+        "plexos",
+        "sienna",
+        "derive-plexos-sienna-mappings",
+        user_mappings_path=PLEXOS_MAPPINGS_PATH,
+        sink_0_output_path=output,
+    )
+
+
 @when(
     parsers.parse('I run the validation chain over "{system_json_path}" writing "{ps_json_path}"')
 )

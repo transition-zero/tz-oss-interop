@@ -787,3 +787,16 @@ Feature: PLEXOS to Sienna, in one hop
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.from_to_max" set to 400000000.0
     And the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.to_from_max" set to 400000000.0
+
+  Scenario: the run that derives the carriers keeps the network section of the file
+    The derived file stands where the user's own mappings file stands, so every section of
+    that file other than the carriers travels into the new one. The network section states
+    the impedance convention of the model, and losing it would change every line.
+    Given a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    And the PLEXOS mappings file states impedance in "ohm" on a base of 100 MVA
+    When I derive the carrier mappings into "user_mappings.yaml"
+    Then the file "user_mappings.yaml" contains "impedance_unit: ohm"
+    And the file "user_mappings.yaml" contains "impedance_base_mva: 100"
+    And the file "user_mappings.yaml" contains "Natural Gas"
