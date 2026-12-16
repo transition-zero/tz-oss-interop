@@ -44,6 +44,8 @@ import polars as pl
 from pydantic import BaseModel
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.csv_input import read_csv_tolerantly
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.ports.outbound.filesystem import FilesystemPort
 
 
@@ -61,12 +63,36 @@ class CsvReader(StagedSource):
 
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         assert isinstance(params, CsvReaderParams)
-        frame = pl.read_csv(self._fs.read_bytes(Path(params.path) / "buses.csv"))
+        # One run of a source is one report, so each run starts its own log.
+        faults = ParseFaultLog(self.name)
+        path = Path(params.path) / "buses.csv"
+        frame = read_csv_tolerantly(self._fs.read_bytes(path), faults.build_faults(str(path)))
         out = staging_dir / "topology" / "buses.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.write_parquet(out)
-        return State(staging_dir=staging_dir, source_topology={"buses": pl.scan_parquet(out)})
+        return State(
+            staging_dir=staging_dir,
+            source_topology={"buses": pl.scan_parquet(out)},
+            validation_errors=faults.errors,
+        )
 ```
+
+A fault in the bytes of a model never ends a translation, so a source parses its input
+through a reader in `interop/plugins/shared/`, not through a library call of its own:
+`read_xml_records` for XML, `read_json_object` for JSON, and `read_csv_tolerantly` for a
+CSV it holds in memory. Each one repairs what it can repair, such as a control character
+or a byte of cp1252, leaves out the smallest unit it cannot read, and records every fault
+as a WARNING finding in `validation-report.md` that names the file, the place and the
+character. The source puts `faults.errors` on the `State` it returns, because a finding
+that no `State` carries reaches no report.
+
+A CSV too large to hold in memory goes to local scratch through `write_repaired_csv`,
+which repairs it in blocks, names each ragged row, and writes one line again, with each
+field of it quoted, where that line holds a quote the rules of the format do not allow.
+`scan_csv_tolerantly` then scans what it wrote, and `has_readable_row` says whether that
+file states a row at all, because Polars refuses a file of no row from inside the step
+that collects the scan. `interop-lint-plugin-parsing` fails a source that calls a parser
+itself; see [Plugin-contract lints](#plugin-contract-lints).
 
 A Source's `__init__` may take a `fs: FilesystemPort` to read through the
 configured outbound adapter rather than touching the disk directly (it hands paths
@@ -684,7 +710,7 @@ Run it with `uv run lint-imports`. The remaining contracts in the table above de
 
 ## Plugin-contract lints
 
-Two checks ship with interop as console scripts. They are pure-stdlib `ast` walks over a directory tree — they import nothing, execute nothing, and need no dependency beyond `interop` itself — so a project gets both from a base install and points them at its own `plugins/`:
+Three checks ship with interop as console scripts. They are pure-stdlib `ast` walks over a directory tree — they import nothing, execute nothing, and need no dependency beyond `interop` itself — so a project gets all three from a base install and points them at its own `plugins/`:
 
 ```yaml
 # .pre-commit-config.yaml
@@ -704,21 +730,35 @@ repos:
         language: system
         pass_filenames: false
         types: [python]
+
+      - id: plugin-parsing
+        name: sources parse an input through the tolerant readers
+        entry: uv run interop-lint-plugin-parsing
+        language: system
+        pass_filenames: false
+        types: [python]
 ```
 
-Both take the directories to scan as positional arguments and default to `plugins`, the layout `interop init` writes and discovery reads, so the hooks above need no arguments. Each argument is a directory holding the *category* subdirectories (`sources`, `steps`, `validators`, `sinks`, and for the inheritance check `adapters`); a category that isn't there is skipped, and each is walked recursively so per-framework subpackages are covered. Pass more than one root to lint several trees in a single run, as this repo does for `plugins` and `interop/plugins`. Both print one line per violation to stderr and exit 1.
+Each takes the directories to scan as positional arguments and defaults to `plugins`, the layout `interop init` writes and discovery reads, so the hooks above need no arguments. Each argument is a directory holding the *category* subdirectories (`sources`, `steps`, `validators`, `sinks`, and for the inheritance check `adapters`); a category that isn't there is skipped, and each is walked recursively so per-framework subpackages are covered. Pass more than one root to lint several trees in a single run, as this repo does for `plugins` and `interop/plugins`. Each one prints one line per violation to stderr and exits 1.
 
 **`interop-lint-plugin-inheritance`** catches `class MySource: name = "foo"; def load(...)` declarations that *look* like a Source but don't inherit `Source` from `interop.core.pipeline`. Structural typing in mypy lets that pass; the discovery layer rejects it at registration time. A class reaches its Protocol through a shared base declared elsewhere in the same category, the way `discover()` resolves an `__mro__`, but only through bare-name bases — `class Foo(pipeline.Source)` is rejected, because a static AST cannot tell that attribute apart from an unrelated class of the same name. Under `adapters` the required base is instead the port each class names in its `port = SomePort` declaration. An adapter category that doesn't sit under a plugin root — interop's own live at `interop/adapters/outbound/` — is named with `--adapters-dir`, which is repeatable.
 
 **`interop-lint-plugin-filesystem`** enforces `FilesystemPort`. It is a per-function taint analysis: a `params` field whose name contains `path`, and everything derived from it, may only be handed to a method on `self._fs`. Passing it to `open`, `h5py.File`, `Path.mkdir` or a library export call writes the local disk directly, which breaks the moment the port is backed by a root remap or remote storage. f-strings don't propagate taint, so a path may still appear in an error message, and scratch derived from `staging_dir` is exempt in a source because it is process-local by contract. Steps and validators are held to a stricter rule — no `open`, no `Path(...)`, no `staging_dir` — because they transform in-memory `State` and have nothing to read or write. Outbound adapters are not checked: implementing the port is what they are for.
 
-Both are also importable, for a project that would rather drive them from its own test suite than from pre-commit:
+**`interop-lint-plugin-parsing`** keeps a source behind the tolerant readers in `interop/plugins/shared/`. A library call such as `ET.parse`, `json.load` or `pl.read_csv` fails the whole file over one byte that a model tool wrote, with a message that names neither the file nor the place, and a translation must never end that way. So a module under a `sources` directory may not call one: it reads XML with `read_xml_records`, JSON with `read_json_object` and CSV with `read_csv_tolerantly` or `write_repaired_csv`, each of which repairs the faults that belong to the bytes, leaves out the smallest unit it cannot read and records every fault as a validation finding. The check resolves what the module imports, so `import polars as pl` and `from json import loads` fail on the same rule as the full names. It also fails `model_validate_json` over the bytes of an input, because a pydantic parse of raw bytes skips the repair; read the document first, then validate the object it gives. Only the `sources` category is checked, since only a source reads a file of a model.
+
+Each one is also importable, for a project that would rather drive them from its own test suite than from pre-commit:
 
 ```python
-from interop.lints import check_plugin_filesystem, check_plugin_inheritance
+from interop.lints import (
+    check_plugin_filesystem,
+    check_plugin_inheritance,
+    check_plugin_parsing,
+)
 
 assert check_plugin_inheritance([Path("plugins")]) == []
 assert check_plugin_filesystem([Path("plugins")]) == []
+assert check_plugin_parsing([Path("plugins")]) == []
 ```
 
 In this repo the hooks are installed by `uv run pre-commit install` and run on every

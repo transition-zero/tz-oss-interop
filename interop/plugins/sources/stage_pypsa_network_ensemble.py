@@ -8,7 +8,6 @@ ensemble source stages, so every mapping step downstream stays sample-agnostic.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections import Counter
 from pathlib import Path
@@ -19,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from interop.core.extensions import ExtensionKind, append_extensions
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.binary_input import NETCDF_NETWORK, read_binary_container
 from interop.plugins.shared.constants import StagedTimeSeriesCol
 from interop.plugins.shared.ensemble_manifest import (
     ENSEMBLE_MANIFEST_FILENAME,
@@ -26,11 +26,17 @@ from interop.plugins.shared.ensemble_manifest import (
     parse_ensemble_manifest,
 )
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
+from interop.plugins.shared.json_input import read_json_object
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.pypsa_constants import PYPSA_NAME_COLUMN
 from interop.plugins.shared.warning_text import name_a_few
 from interop.plugins.sources.stage_pypsa_network_file import StagedNetwork, stage_network
 from interop.ports.errors import MissingInputError
-from interop.ports.outbound.filesystem import FilesystemPort, InputDirectory, InputFile
+from interop.ports.outbound.filesystem import (
+    FilesystemPort,
+    InputDirectory,
+    InputFile,
+)
 
 log = logging.getLogger(__name__)
 
@@ -72,8 +78,9 @@ class StagePypsaNetworkEnsemble(StagesExtensionsSidecar, StagedSource):
                 f"{type(self).__name__} requires {StagePypsaNetworkEnsembleParams.__name__}, "
                 f"got {type(params).__name__}"
             )
-        staged = self._stage_each_network(params, staging_dir)
-        extensions = self._stage_extensions_sidecar(params.extensions_json_path)
+        faults = ParseFaultLog(self.name)
+        staged = self._stage_each_network(params, staging_dir, faults)
+        extensions = self._stage_extensions_sidecar(params.extensions_json_path, faults)
         reference = staged[0].network
         if reference.network is not None:
             append_extensions(extensions, ExtensionKind.NETWORK, [reference.network])
@@ -86,15 +93,16 @@ class StagePypsaNetworkEnsemble(StagesExtensionsSidecar, StagedSource):
             source_extension_series=self._stage_extension_companions(
                 params.extensions_json_path, extensions
             ),
+            validation_errors=faults.errors,
         )
 
     def _stage_each_network(
-        self, params: StagePypsaNetworkEnsembleParams, staging_dir: Path
+        self, params: StagePypsaNetworkEnsembleParams, staging_dir: Path, faults: ParseFaultLog
     ) -> list[StagedReplication]:
         """Every replication staged into a directory of its own, in manifest order."""
         staged = [
             StagedReplication(replication.sample, self._stage_one(params, replication, staging_dir))
-            for replication in self._read_manifest(params)
+            for replication in self._read_manifest(params, faults)
         ]
         if not staged:
             raise MissingInputError(
@@ -112,14 +120,21 @@ class StagePypsaNetworkEnsemble(StagesExtensionsSidecar, StagedSource):
         if not self._fs.can_read(network_path):
             raise MissingInputError(self.name, "ensemble network", f"{network_path}")
         with self._fs.open_read(network_path) as network_file:
-            return stage_network(network_file, staging_dir / "samples" / replication.sample)
+            return read_binary_container(
+                lambda: stage_network(network_file, staging_dir / "samples" / replication.sample),
+                replication.filename,
+                NETCDF_NETWORK,
+            )
 
-    def _read_manifest(self, params: StagePypsaNetworkEnsembleParams) -> list[EnsembleReplication]:
+    def _read_manifest(
+        self, params: StagePypsaNetworkEnsembleParams, faults: ParseFaultLog
+    ) -> list[EnsembleReplication]:
         manifest_path = params.network_dir / ENSEMBLE_MANIFEST_FILENAME
         if not self._fs.can_read(manifest_path):
             raise MissingInputError(self.name, "ensemble manifest", f"{manifest_path}")
         with self._fs.open_read(manifest_path) as manifest_file:
-            return parse_ensemble_manifest(json.load(manifest_file)).replications
+            document = read_json_object(manifest_file, faults.build_faults(str(manifest_path)))
+        return parse_ensemble_manifest(document).replications
 
 
 def _combine_time_series(
