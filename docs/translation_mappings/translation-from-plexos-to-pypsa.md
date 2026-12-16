@@ -301,6 +301,9 @@ unchanged, so a report still shows the number the model states. Such a line carr
 rating series, because a series would put the limit back. It carries its outage derate,
 which the multiple of a million rides in, so the line keeps a lifted limit at every
 snapshot that leaves it a circuit and a limit of zero where no circuit of it is in service.
+A limit that the model dates reaches no column of such a line, in either direction, so
+`decisions.md` names each dated limit and each dated reverse limit that the lifted limit
+fills, and one warning counts each.
 
 A flow limit that changes inside the window arrives as the peak of the window, with the
 share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in

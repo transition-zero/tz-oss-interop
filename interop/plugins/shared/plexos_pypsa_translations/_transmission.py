@@ -245,6 +245,24 @@ _NO_BASE_IMPEDANCE = SkipGroup(
     reason="state a per unit impedance and run from a bus whose voltage states no base impedance",
     outcome="so each moves power on its rating alone",
 )
+_LIFTED_LIMIT_NOTE = (
+    "the model dates this flow limit, and an Enforce Limits of Never lifts the limit off "
+    "every snapshot of the line, so the dated value reaches no column"
+)
+_LIFTED_LIMIT = SkipGroup(
+    counted="Line(s)",
+    reason="date a flow limit and state an Enforce Limits of Never",
+    outcome="so each one carries its lifted limit at every snapshot",
+)
+_LIFTED_REVERSE_BOUND_NOTE = (
+    "the model dates this reverse flow limit, and an Enforce Limits of Never lifts the "
+    "reverse bound off every snapshot of the line, so the dated value reaches no column"
+)
+_LIFTED_REVERSE_BOUND = SkipGroup(
+    counted="Line(s)",
+    reason="date a reverse flow limit and state an Enforce Limits of Never",
+    outcome="so each one carries its lifted reverse bound at every snapshot",
+)
 _ZERO_RATING_LIMIT_NOTE = (
     "Enforce Limits is Never and the rating is 0.0, so the PyPSA flow limit stays at 0.0, "
     "because PyPSA states a limit as a multiple of the rating"
@@ -1983,7 +2001,8 @@ def _list_loss_reasons(
     reading = target.choose_reading(line, window)
     reasons.extend(_list_unread_limit_reasons(line, window, reading))
     reasons.extend(_list_zero_rating_reasons(line, window, reading))
-    reasons.extend(_list_rating_reasons(line, window, reading))
+    lifted = _list_lifted_limit_reasons(line, window, reading)
+    reasons.extend(lifted or _list_rating_reasons(line, window, reading))
     return reasons
 
 
@@ -2072,6 +2091,8 @@ def _list_reverse_reasons(
         return []
     landed = _find_min_flow(line, window)
     source = _build_line_source(line.name, PlexosProperty.MIN_FLOW, landed, UNIT_MW)
+    if find_limit_multiple(line.properties, window.limit) is not None:
+        return [(_LIFTED_REVERSE_BOUND, _LIFTED_REVERSE_BOUND_NOTE, source)]
     if PlexosProperty.MIN_FLOW in line.banded:
         return [(_BANDED_REVERSE_BOUND, _BANDED_REVERSE_BOUND_NOTE, source)]
     return [(_LOST_REVERSE_BOUND, _LOST_REVERSE_BOUND_NOTE, source)]
@@ -2103,6 +2124,21 @@ def _list_zero_rating_reasons(
         return []
     source = _build_line_source(line.name, reading.plexos_property, _UNRATED, reading.unit)
     return [(_ZERO_RATING_LIMIT, _ZERO_RATING_LIMIT_NOTE, source)]
+
+
+def _list_lifted_limit_reasons(
+    line: StagedLine, window: _LineWindow, reading: _LimitReading
+) -> list[tuple[SkipGroup, str, SourceValue]]:
+    """Why a flow limit the model dates reaches no column, because a lifted limit fills it.
+
+    A line whose limit PLEXOS never enforces carries no rating series, so no snapshot of it
+    reads the dated value and no snapshot clamps against it.
+    """
+    span = window.rating.get(reading.plexos_property)
+    if span is None or find_limit_multiple(line.properties, window.limit) is None:
+        return []
+    source = _build_line_source(line.name, reading.plexos_property, span.highest, reading.unit)
+    return [(_LIFTED_LIMIT, _LIFTED_LIMIT_NOTE, source)]
 
 
 def _list_rating_reasons(
