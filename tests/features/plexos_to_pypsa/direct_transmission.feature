@@ -254,6 +254,23 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And the log contains "so the forward flow of each one clamps at zero there"
     And the file "decisions.md" contains "its reverse bound still holds the flow that the model states"
 
+  Scenario: a limit the model never enforces lifts off a branch that states no Min Flow
+    An Enforce Limits of Never lifts the limit off the branch, so the reverse flow of the
+    link reads the same multiple whether the line states a Min Flow or not.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Max Flow" of 400 on line "North_South"
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 400
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_max_pu" is 1000000
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1000000
+
   Scenario: a limit the model never enforces lifts off the reverse flow as well
     PyPSA reads both bounds of a link as a multiple of its rating, so a limit the model lifts
     off the forward flow has to lift off the reverse flow by the same multiple.

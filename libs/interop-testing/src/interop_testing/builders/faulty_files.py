@@ -72,6 +72,15 @@ def write_blank_first_line(path: Path) -> None:
     path.write_bytes(b"\n" + path.read_bytes())
 
 
+def write_byte_order_mark(path: Path) -> None:
+    """Write the file again with a UTF-8 byte order mark before everything it states.
+
+    A spreadsheet of one Windows tool writes that mark, and the mark belongs to the file
+    and not to the first field of the first line.
+    """
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+
+
 def write_carriage_return_line_ends(path: Path) -> None:
     """Write the file again with a carriage return alone at the end of each line.
 
@@ -104,7 +113,7 @@ def write_empty_file(path: Path) -> None:
     path.write_bytes(b"")
 
 
-def truncate_file_inside(path: Path, inside: str) -> None:
+def write_truncation_into_file(path: Path, inside: str) -> None:
     """Write the file again, stopping in the middle of the first occurrence of ``inside``."""
     data = path.read_bytes()
     at = _require_occurrence(data, inside, path)

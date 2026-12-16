@@ -72,10 +72,10 @@ from interop.plugins.sources.plexos_csv_layouts import (
     drop_unreadable_values,
     is_supported_layout,
     normalise_header,
+    report_unreadable_values,
     reshape_for_file,
     warn_no_series,
     warn_undated_rows,
-    warn_unreadable_values,
     warn_unstageable_layout,
 )
 from interop.plugins.sources.plexos_dated_files import DatedFiles, build_rows_from_dated_files
@@ -137,6 +137,10 @@ log = logging.getLogger(__name__)
 _INCOMPLETE_RECORD_WARNING = (
     "plexos: %d record(s) of the export state too few fields for a later step to resolve "
     "them, so each one is dropped: %s"
+)
+_DANGLING_TAG_WARNING = (
+    "plexos: %d tag(s) name an object that the export does not hold, so each value that "
+    "carries one is dropped rather than read as a value of the base model: %s"
 )
 _UNTAGGED_VALUE_WARNING = (
     "plexos: %d value(s) carry a tag that names neither a Scenario nor a Data File, so each "
@@ -415,6 +419,9 @@ class StagePlexosXml(StagedSource):
             if relative in resolved.dated_file_paths:
                 _warn_objects_without_a_row(relative, rows)
                 continue
+            if relative in resolved.files_without_a_filename:
+                missing.append(_MissingFile(relative, None, rows, has_no_filename=True))
+                continue
             scan = spool.find_scan(relative)
             if scan is None:
                 missing.append(
@@ -429,7 +436,9 @@ class StagePlexosXml(StagedSource):
             if not is_supported_layout(scan, context):
                 warn_unstageable_layout(scan, relative, context)
                 continue
-            for key, frame in _reshape_by_series_key(scan, relative, rows, context).items():
+            for key, frame in _reshape_by_series_key(
+                scan, relative, rows, context, dropped
+            ).items():
                 parts.setdefault(key, []).append(frame)
         missing += _list_missing_timeslice_files(resolved.properties, spool)
         _report_missing_data_files(missing, dropped)
@@ -625,16 +634,35 @@ def _drop_incomplete_records(tables: RowsByTable, dropped: DroppedRecords) -> Ro
             continue
         kept = []
         for row in rows:
-            name = _record_incomplete_record(table, row, required, dropped)
-            if name is None:
+            missing = _list_missing_fields(row, required)
+            if not missing:
                 kept.append(row)
                 continue
-            incomplete.append(f"{table} {name}")
+            incomplete.append(_record_incomplete_record(table, row, required, dropped))
             if table == TAG_TABLE and DATA_ID in row:
                 incomplete_tags.add(row[DATA_ID])
         tables[table] = kept
     _warn_dropped_records(_INCOMPLETE_RECORD_WARNING, incomplete)
-    return _drop_untagged_values(tables, incomplete_tags, dropped)
+    untagged = _drop_dangling_tags(tables, dropped)
+    return _drop_untagged_values(tables, incomplete_tags | untagged, dropped)
+
+
+def _drop_dangling_tags(tables: RowsByTable, dropped: DroppedRecords) -> set[Any]:
+    """Each ``t_data`` id whose own tag names an object that the export does not hold.
+
+    Such a tag names no Scenario and no Data File that a reader can find, so the value that
+    carries it would read as a value of the base model and win over the base value.
+    """
+    rows = tables.get(TAG_TABLE)
+    if rows is None:
+        return set()
+    objects = Lookup(OBJECT_TABLE, {row[OBJECT_ID]: row for row in tables.get(OBJECT_TABLE, [])})
+    dangling = [row for row in rows if row[OBJECT_ID] not in objects.by_id]
+    for row in dangling:
+        dropped.resolve(objects, Reference(TAG_TABLE, row[DATA_ID], OBJECT_ID, row[OBJECT_ID]))
+    _warn_dropped_records(_DANGLING_TAG_WARNING, [str(row[OBJECT_ID]) for row in dangling])
+    tables[TAG_TABLE] = [row for row in rows if row[OBJECT_ID] in objects.by_id]
+    return {row[DATA_ID] for row in dangling}
 
 
 def _warn_dropped_records(template: str, names: list[str]) -> None:
@@ -658,16 +686,18 @@ def _drop_untagged_values(
     return tables
 
 
+def _list_missing_fields(row: dict[str, Any], required: tuple[str, ...]) -> list[str]:
+    """Each field that a reader of the table indexes and that this record does not state."""
+    return [field for field in required if field not in row]
+
+
 def _record_incomplete_record(
     table: str, row: dict[str, Any], required: tuple[str, ...], dropped: DroppedRecords
-) -> str | None:
-    """How a report names one record that leaves out a field a reader indexes, else None."""
-    missing = [field for field in required if field not in row]
-    if not missing:
-        return None
+) -> str:
+    """Record one record that leaves out a field a reader indexes, and name it for the warning."""
     name = _find_record_id(row, required)
-    dropped.record_incomplete_record(table, name, missing)
-    return name
+    dropped.record_incomplete_record(table, name, _list_missing_fields(row, required))
+    return f"{table} {name}"
 
 
 def _find_record_id(row: dict[str, Any], required: tuple[str, ...]) -> str:
@@ -709,6 +739,8 @@ class _ResolvedDataset:
     ``dated_properties`` holds every row of a property the model dates, with the dates it
     applies between, narrowed to no window at all. ``dated_file_paths`` names each data
     file that the source read as dated values by object, which stages no series.
+    ``files_without_a_filename`` names each Data File that states no file name, which the
+    source reads nowhere on disk.
     """
 
     objects_by_class: _RowsByClass
@@ -717,6 +749,7 @@ class _ResolvedDataset:
     stepped_properties: _Rows
     dated_properties: _Rows
     dated_file_paths: set[str]
+    files_without_a_filename: set[str]
 
 
 class _Package(NamedTuple):
@@ -739,8 +772,8 @@ def _resolve_dataset(
 ) -> _ResolvedDataset:
     memberships = _resolve_memberships(tables, dropped)
     units = UnitConversions(stated_units(tables))
-    resolved = _resolve_properties(tables, memberships, selection.overlay, dropped, units)
-    from_files = build_rows_from_dated_files(resolved, dated_files, units)
+    properties = _resolve_properties(tables, memberships, selection.overlay, dropped, units)
+    from_files = build_rows_from_dated_files(properties.rows, dated_files, units)
     units.warn()
     in_force, stepped = apply_window(from_files.rows, selection.window)
     return _ResolvedDataset(
@@ -750,6 +783,7 @@ def _resolve_dataset(
         stepped_properties=stepped,
         dated_properties=read_dated_rows(from_files.rows),
         dated_file_paths=from_files.dated_file_paths,
+        files_without_a_filename=properties.files_without_a_filename,
     )
 
 
@@ -799,6 +833,13 @@ def _membership_row(
     return resolved
 
 
+class _ResolvedProperties(NamedTuple):
+    """Each property row of the model, and each Data File name that states no file name."""
+
+    rows: list[DatedRow]
+    files_without_a_filename: set[str]
+
+
 @dataclass(frozen=True)
 class _PropertyLookups:
     """The three tables a ``t_data`` row is resolved against."""
@@ -814,7 +855,7 @@ def _resolve_properties(
     overlay: ScenarioOverlay,
     dropped: DroppedRecords,
     units: UnitConversions,
-) -> list[DatedRow]:
+) -> _ResolvedProperties:
     """Resolve each property to its winning ``t_data`` value under the model's Scenario overlays.
 
     Among the rows for one (membership, property, band, date) the winner is the highest
@@ -823,19 +864,21 @@ def _resolve_properties(
     The function reads only the tables, and no data file.
     """
     property_names = build_name_lookup(tables, PROPERTY_TABLE, PROPERTY_ID)
+    refs = build_profile_refs(tables, property_names, overlay, dropped)
     lookups = _PropertyLookups(
         memberships=Lookup(
             MEMBERSHIP_TABLE,
             {row[PlexosMembershipCol.MEMBERSHIP_ID]: row for row in memberships},
         ),
         property_names=property_names,
-        profiles=build_profile_refs(tables, property_names, overlay, dropped),
+        profiles=refs.by_data_id,
     )
-    return [
+    rows = [
         row
         for winner in _winning_data_rows(tables, overlay)
         for row in _build_property_rows(winner, lookups, dropped, units)
     ]
+    return _ResolvedProperties(rows, refs.files_without_a_filename)
 
 
 def _winning_data_rows(tables: RowsByTable, overlay: ScenarioOverlay) -> list[_WinningRow]:
@@ -931,7 +974,11 @@ def _group_by_data_file(properties: _Rows) -> dict[str, _Rows]:
 
 
 def _reshape_by_series_key(
-    scan: pl.LazyFrame, relative: str, rows: _Rows, context: LayoutContext
+    scan: pl.LazyFrame,
+    relative: str,
+    rows: _Rows,
+    context: LayoutContext,
+    dropped: DroppedRecords,
 ) -> dict[tuple[str, str], pl.LazyFrame]:
     """The dated series that one Data File gives each (owner class, property) that reads it.
 
@@ -945,7 +992,7 @@ def _reshape_by_series_key(
             warn_no_series(relative, owners)
             continue
         warn_undated_rows(reshaped.frame, relative)
-        warn_unreadable_values(reshaped.frame, relative)
+        report_unreadable_values(reshaped.frame, relative, dropped)
         frames[key] = drop_unreadable_values(drop_undated_rows(reshaped.frame))
         repeated = RepeatedRows(
             repeated.names | reshaped.repeated.names,
@@ -1010,20 +1057,28 @@ class _MissingFile(NamedTuple):
     attempt: _FileAttempt | None
     rows: _Rows
     has_no_readable_row: bool = False
+    has_no_filename: bool = False
 
 
 def _report_missing_data_files(missing: list[_MissingFile], dropped: DroppedRecords) -> None:
     """Record each Data File the source read no row from, and warn about all of them once."""
-    merged = _merge_missing_files(missing)
+    merged = _build_merged_files(missing)
     for file in merged:
-        looked_in = file.relative if file.attempt is None else str(file.attempt.location)
-        dropped.record_unread_data_file(
-            file.relative, looked_in, _list_readers(file.rows), _build_reading(file)
-        )
+        _record_missing_file(file, dropped)
     _warn_missing_data_files(merged)
 
 
-def _merge_missing_files(missing: list[_MissingFile]) -> list[_MissingFile]:
+def _record_missing_file(file: _MissingFile, dropped: DroppedRecords) -> None:
+    """Record one Data File the source read no row from, as the fault of that file words it."""
+    readers = _list_readers(file.rows)
+    if file.has_no_filename:
+        dropped.record_data_file_without_a_filename(file.relative, readers)
+        return
+    looked_in = file.relative if file.attempt is None else str(file.attempt.location)
+    dropped.record_unread_data_file(file.relative, looked_in, readers, _build_reading(file))
+
+
+def _build_merged_files(missing: list[_MissingFile]) -> list[_MissingFile]:
     """One entry for each Data File, holding every property row that reads it, by file name.
 
     A Timeslice Include and a property of another class read one file between them, and the
@@ -1092,11 +1147,11 @@ def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
         "plexos: %d Data File(s) named by the model gave the source no row, "
         "so their profiles are left out: %s",
         len(missing),
-        name_a_few([_describe_missing(file) for file in missing]),
+        name_a_few([_build_missing_description(file) for file in missing]),
     )
 
 
-def _describe_missing(file: _MissingFile) -> str:
+def _build_missing_description(file: _MissingFile) -> str:
     """One Data File of no row, as the model names it and as the source looked for it."""
     if file.attempt is None:
         return file.relative

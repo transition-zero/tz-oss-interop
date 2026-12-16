@@ -304,6 +304,14 @@ class PlexosProperty(StrEnum):
     INCLUDE_IN_LT_PLAN = "Include in LT Plan"
 
 
+# The heat rates that drive marginal cost, in the order the translation reads them. A
+# generator that states the first of them prices on that one, whatever the next one says.
+HEAT_RATE_PROPERTIES: tuple[str, ...] = (
+    PlexosProperty.HEAT_RATE_INCR,
+    PlexosProperty.HEAT_RATE,
+)
+
+
 def is_plexos_true(value: float) -> bool:
     """PLEXOS marks a boolean property with 0 for false and any other value for true."""
     return value != 0.0

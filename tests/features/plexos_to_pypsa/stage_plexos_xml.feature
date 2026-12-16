@@ -181,6 +181,36 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And the file "validation-report.md" contains "states too few fields to name the Scenario"
     And the log contains "carry a tag that names neither a Scenario nor a Data File"
 
+  Scenario: a value whose tag names a Scenario the export leaves out is left out
+    A tag that states every field still names no Scenario when the export holds no object of
+    that id, and the value it tags would then win over the base value.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains load "Grid_Node" with peak 100
+    And the model contains load "Grid_Node" with peak 900 in scenario "High"
+    And the export omits the Scenario object "High"
+    And the model is saved as "inputs/dangling-scenario.xml"
+    And a step plugin "dump_table" that writes a source_topology table to JSON
+    And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
+    When I stage "inputs/dangling-scenario.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
+    Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 100
+    And the log contains "name an object that the export does not hold"
+
+  Scenario: a demand whose tag names a Data File the export leaves out is left out
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "LoadProfile" at "CSVFiles\LoadProfile.csv" with hourly values "100, 200, 300"
+    And the model contains load "Grid_Node" with peak 30000 from data file "LoadProfile"
+    And the export omits the Data File object "LoadProfile"
+    And the model is saved as "inputs/dangling-data-file.xml"
+    And a step plugin "dump_table" that writes a source_topology table to JSON
+    And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
+    When I stage "inputs/dangling-data-file.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
+    Then the property dump "outputs/properties.json" has no "Grid_Node" "Load"
+    And the log contains "name an object that the export does not hold"
+
   Scenario: a demand whose data file states no Filename is left out, not read as its placeholder
     The number the XML states beside a file reference is a placeholder, so a Data File that
     names no file leaves the demand out rather than writing that number.
@@ -197,7 +227,7 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 30000
     And the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
     And the file "validation-report.md" contains "is not defined in t_text; the row is dropped"
-    And the file "validation-report.md" contains "read no file there"
+    And the file "validation-report.md" contains "the Data File states no Filename"
 
   Scenario: a load share of a variable whose data file states no Filename is left out
     A Variable reads its CSV through a Data File, so a Data File that names no file must
@@ -214,7 +244,21 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
     When I stage "inputs/dangling-variable.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
     Then the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
-    And the file "validation-report.md" contains "read no file there"
+    And the file "validation-report.md" contains "the Data File states no Filename"
+
+  Scenario: a data file that states no Filename reads no file of the object's own name
+    The name of a Data File object can also name a file beside the XML, and that file states
+    the values of another reference, so the source reads no file for such a Data File.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "demand.csv" at "demand.csv" with hourly values "100, 200, 300"
+    And the model contains load "Grid_Node" with peak 30000 from data file "demand.csv"
+    And the export omits the filename text of data file "demand.csv"
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" load "Grid_Node" has no p_set time series
+    And the file "validation-report.md" contains "the Data File states no Filename"
 
   Scenario: a Data File the package omits leaves out one profile, not the translation
     Given a Plexos model

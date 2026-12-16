@@ -224,7 +224,7 @@ class PlexosModelBuilder(ResourceBuilder):
         object_id = self._objects[(class_name, name)]
         self._object_rows = [row for row in self._object_rows if row["object_id"] != object_id]
 
-    def state_absolute_filename(self, name: str, absolute: str) -> None:
+    def set_absolute_filename(self, name: str, absolute: str) -> None:
         """State a Data File's Filename as a path of the export machine, keeping its CSV.
 
         A model exported on one machine carries a path the reading machine does not hold.

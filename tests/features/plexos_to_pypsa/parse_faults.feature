@@ -210,6 +210,57 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "validation-report.md" contains "the row ends with a carriage return alone" 1 times
     And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 1 |"
 
+  Scenario: a row that no line closes costs its own rows and not the whole file
+    One line opens a field, the next line closes it and opens a field of its own, and no
+    line closes that one. A repair of the opening line alone leaves the second quote open,
+    and Polars then refuses the whole file from inside the step that collects it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a file "inputs/Gen_MaxCapacity.csv" containing the lines:
+      | line |
+      | NAME,YEAR,MONTH,DAY,VALUE |
+      | "Wind1,2026,1,1,80 |
+      | Wind2",2026,1,1,90," |
+      | Wind3,2026,1,1,70 |
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" contains "a quote opens a field that no line of the file closes"
+
+  Scenario: a byte order mark before a quoted header keeps the names of the columns
+    The mark belongs to the file and not to the first field, so a reader that read the
+    quote after it as a fault would rename the column that names the objects.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a file "inputs/Gen_MaxCapacity.csv" containing the lines:
+      | line |
+      | "NAME","YEAR","MONTH","DAY","VALUE" |
+      | Wind1,2026,1,1,80 |
+    And the file "inputs/Gen_MaxCapacity.csv" starts with a byte order mark
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the file "validation-report.md" does not contain "allow none"
+
   Scenario: a field that holds a line end inside its quotes is one row, and no fault
     The rules of the format allow such a field, so a reader that read the quote as a fault
     of its line would report a fault the file does not hold.
@@ -265,6 +316,7 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 generator
     And the log contains "cell(s) that state no number"
+    And the file "validation-report.md" contains "cell(s) of this file state no number"
 
   Scenario: a cell of a data file that states NaN costs that one cell
     A cast reads NaN as a float, so the cell reaches the series as a number that no sum of
@@ -281,7 +333,9 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Solar1" has a p_max_pu time series 0.5 1.0
     And the log contains "cell(s) that state no number"
+    And the file "validation-report.md" contains "cell(s) of this file state no number"
 
   Scenario: a byte of cp1252 in a data file reads as the character its author typed
     A trace file comes out of a Windows tool and the XML out of another, so one states

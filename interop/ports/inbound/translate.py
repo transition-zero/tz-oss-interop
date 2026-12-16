@@ -42,11 +42,11 @@ class TranslateResult:
             [
                 f"translated {pipeline} in {duration}",
                 *self._describe_writes(),
-                *self._describe_findings(),
+                *self._list_findings(),
             ]
         )
 
-    def _describe_findings(self) -> list[str]:
+    def _list_findings(self) -> list[str]:
         """Name the findings, so a run that left part of the input behind never reads as clean."""
         if not self.errors:
             return []

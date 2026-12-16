@@ -17,6 +17,7 @@ from typing import Any
 
 from interop.plugins.shared.constants import UNIT_MW
 from interop.plugins.shared.plexos_constants import (
+    HEAT_RATE_PROPERTIES,
     PlexosClass,
     PlexosObjectCol,
     PlexosProperty,
@@ -83,8 +84,6 @@ _MINUTES_PER_HOUR = 60.0
 # 1 MWh is 3.6 GJ, converting a heat rate (GJ/MWh) into a dimensionless efficiency.
 _GJ_PER_MWH = 3.6
 
-# The heat rates that drive marginal cost, in preference order.
-_HEAT_RATE_PROPERTIES = (PlexosProperty.HEAT_RATE_INCR, PlexosProperty.HEAT_RATE)
 
 # The minimum-generation properties, in preference order. Min Stable Factor is a
 # percentage; the other two are MW.
@@ -348,7 +347,7 @@ class _HeatRate:
 
 
 def _read_heat_rate(props: dict[str, float]) -> _HeatRate | None:
-    for property_name in _HEAT_RATE_PROPERTIES:
+    for property_name in HEAT_RATE_PROPERTIES:
         value = _optional(props, property_name)
         if value is not None:
             return _HeatRate(value, property_name)

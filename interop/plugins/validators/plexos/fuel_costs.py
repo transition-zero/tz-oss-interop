@@ -31,7 +31,11 @@ from typing import ClassVar
 from pydantic import BaseModel
 
 from interop.core.pipeline import State, Validator
-from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
+from interop.plugins.shared.plexos_constants import (
+    HEAT_RATE_PROPERTIES,
+    PlexosClass,
+    PlexosProperty,
+)
 from interop.plugins.shared.plexos_pypsa_translations._generator_lookups import (
     Lookups,
     build_lookups,
@@ -40,12 +44,6 @@ from interop.ports.outbound.validation import ValidationSeverity
 from interop.ports.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
-
-# Either property states the heat rate that the fuel term multiplies by.
-_HEAT_RATE_PROPERTIES: tuple[str, ...] = (
-    PlexosProperty.HEAT_RATE_INCR,
-    PlexosProperty.HEAT_RATE,
-)
 
 _NO_HEAT_RATE_MESSAGE = (
     "burns fuel {fuel} and the heat rate that the translation reads is not above 0, so its "
@@ -158,7 +156,7 @@ def _has_heat_rate(properties: dict[str, float]) -> bool:
     of 0 prices the fuel at 0 whatever the Heat Rate of the same generator says. A heat rate
     of zero burns no fuel, so it costs the generator what an absent heat rate costs it.
     """
-    for name in _HEAT_RATE_PROPERTIES:
+    for name in HEAT_RATE_PROPERTIES:
         stated = properties.get(name)
         if stated is not None:
             return stated > 0.0

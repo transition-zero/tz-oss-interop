@@ -22,6 +22,7 @@ RowsByClass = dict[str, Rows]
 # What the validation report calls a Data File record, and the field that names its path.
 DATA_FILE_COMPONENT = "Data File"
 FILENAME_ATTRIBUTE = "Filename"
+VALUE_ATTRIBUTE = "Value"
 
 OBJECT_TABLE = "t_object"
 CLASS_TABLE = "t_class"
@@ -134,6 +135,45 @@ class DroppedRecords:
                 ),
                 attribute=FILENAME_ATTRIBUTE,
                 value=relative,
+            )
+        )
+
+    def record_data_file_without_a_filename(self, name: str, readers: list[str]) -> None:
+        """Record one Data File that states no Filename, whose values read a file all the same.
+
+        The number that the export states beside such a reference is a placeholder, so each
+        value that reads the Data File is left out rather than read as that number.
+        """
+        self._errors.append(
+            EnergyModelValidationError(
+                validator=self._validator,
+                severity=ValidationSeverity.WARNING,
+                component=DATA_FILE_COMPONENT,
+                name=name,
+                message=(
+                    f"the Data File states no Filename, so the values of {len(readers)} "
+                    f"property reference(s) are left out rather than read as the number "
+                    f"beside them: {name_a_few(readers)}"
+                ),
+                attribute=FILENAME_ATTRIBUTE,
+                value=None,
+            )
+        )
+
+    def record_unreadable_values(self, relative: str, count: int) -> None:
+        """Record the cells of one Data File that state no number a series can carry."""
+        self._errors.append(
+            EnergyModelValidationError(
+                validator=self._validator,
+                severity=ValidationSeverity.WARNING,
+                component=DATA_FILE_COMPONENT,
+                name=relative,
+                message=(
+                    f"{count} cell(s) of this file state no number, so each one is left out "
+                    f"of the series and a Horizon then holds the value before it there"
+                ),
+                attribute=VALUE_ATTRIBUTE,
+                value=None,
             )
         )
 

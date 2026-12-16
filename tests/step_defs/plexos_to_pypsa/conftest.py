@@ -835,6 +835,16 @@ def assert_property_dump_value(path: str, obj: str, property_name: str, value: f
     )
 
 
+@then(parsers.parse('the property dump "{path}" has no "{obj}" "{property_name}"'))
+def assert_property_dump_has_no_property(path: str, obj: str, property_name: str) -> None:
+    match = [
+        row
+        for row in _dump_rows(path)
+        if row.get("child_object") == obj and row.get("property") == property_name
+    ]
+    assert not match, f"expected no {property_name!r} on {obj!r} in {path}; got {match!r}"
+
+
 @then(
     parsers.parse(
         'the property dump "{path}" has "{obj}" "{property_name}" = {value:g} in band {band:d}'

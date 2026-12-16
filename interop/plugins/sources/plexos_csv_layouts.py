@@ -27,6 +27,7 @@ from interop.plugins.sources.plexos_repeated_rows import (
     build_repeated_rows,
     drop_repeated_rows,
 )
+from interop.plugins.sources.plexos_tables import DroppedRecords
 
 log = logging.getLogger(__name__)
 
@@ -104,14 +105,15 @@ def drop_undated_rows(frame: pl.LazyFrame) -> pl.LazyFrame:
     return frame.filter(pl.col(StagedTimeSeriesCol.SNAPSHOT).is_not_null())
 
 
-def warn_unreadable_values(frame: pl.LazyFrame, relative: str) -> None:
-    """Say where a Data File holds a cell that states no number a series can carry."""
+def report_unreadable_values(frame: pl.LazyFrame, relative: str, dropped: DroppedRecords) -> None:
+    """Record and say where a Data File holds a cell that states no number a series can carry."""
     unreadable = (
         frame.select((~express_readable_value()).fill_null(True).sum())
         .collect(engine="streaming")
         .item()
     )
     if unreadable:
+        dropped.record_unreadable_values(relative, int(unreadable))
         log.warning(
             "plexos: %s holds %s cell(s) that state no number, so each one is left out of "
             "the series, and a Horizon then holds the value before it there",
@@ -431,7 +433,8 @@ def _reshape_monthly_by_name(scan: pl.LazyFrame, horizon_year: int) -> pl.LazyFr
     snapshot = pl.datetime(pl.lit(horizon_year), month, pl.lit(1))
     stamped = melted.with_columns(snapshot.alias(StagedTimeSeriesCol.SNAPSHOT))
     return stamped.rename({PlexosCsvCol.NAME: StagedTimeSeriesCol.COMPONENT}).with_columns(
-        pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE)
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
+        pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
     )
 
 

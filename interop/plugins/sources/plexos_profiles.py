@@ -66,6 +66,13 @@ class ProfileRef(NamedTuple):
     escalator: str | None = None
 
 
+class ProfileRefs(NamedTuple):
+    """Each t_data id's profile, and each Data File name that stands in for a file it lacks."""
+
+    by_data_id: dict[str, ProfileRef]
+    files_without_a_filename: set[str]
+
+
 def build_scaling(profile: ProfileRef | None, value: float | None, is_share_percent: bool) -> float:
     """The multiplier that a value applies to the profile it reads.
 
@@ -103,7 +110,7 @@ def build_profile_refs(
     property_names: Lookup,
     overlay: ScenarioOverlay,
     dropped: DroppedRecords,
-) -> dict[str, ProfileRef]:
+) -> ProfileRefs:
     """Map each t_data id to the CSV it reads from, whether tagged directly or via a Variable.
 
     A value tagged straight to a Data File reads that file's Filename; a value tagged to a
@@ -114,15 +121,18 @@ def build_profile_refs(
     data_files = _build_object_csv_paths(
         tables, property_names, overlay, dropped, _DATA_FILE_SOURCE
     )
-    variables = _build_variable_csv_paths(tables, property_names, overlay, data_files)
+    without_a_filename: set[str] = set()
+    variables = _build_variable_csv_paths(
+        tables, property_names, overlay, data_files, without_a_filename
+    )
     by_variable = _build_variable_refs(tables, variables)
-    by_data_file = _build_data_file_refs(tables, data_files)
+    by_data_file = _build_data_file_refs(tables, data_files, without_a_filename)
     escalated = {
         data_id: ref._replace(escalator=by_variable[data_id].variable)
         for data_id, ref in by_data_file.items()
         if data_id in by_variable
     }
-    return {**by_variable, **by_data_file, **escalated}
+    return ProfileRefs({**by_variable, **by_data_file, **escalated}, without_a_filename)
 
 
 def _build_variable_refs(tables: RowsByTable, paths: dict[str, str]) -> dict[str, ProfileRef]:
@@ -136,28 +146,36 @@ def _build_variable_refs(tables: RowsByTable, paths: dict[str, str]) -> dict[str
     }
 
 
-def _build_data_file_refs(tables: RowsByTable, paths: dict[str, str]) -> dict[str, ProfileRef]:
+def _build_data_file_refs(
+    tables: RowsByTable, paths: dict[str, str], without_a_filename: set[str]
+) -> dict[str, ProfileRef]:
     """Map each t_data id tagged to a Data File to that file, as the whole of the value."""
     names = build_name_lookup(tables, OBJECT_TABLE, OBJECT_ID).by_id
     tags = _build_tags_by_data(tables, PlexosClass.DATA_FILE)
     return {
-        data_id: ProfileRef(_choose_data_file_path(obj, paths, names), False, None)
+        data_id: ProfileRef(
+            _choose_data_file_path(obj, paths, names, without_a_filename), False, None
+        )
         for data_id, obj in tags.items()
     }
 
 
-def _choose_data_file_path(obj: str, paths: dict[str, str], names: dict[str, Any]) -> str:
+def _choose_data_file_path(
+    obj: str, paths: dict[str, str], names: dict[str, Any], without_a_filename: set[str]
+) -> str:
     """The file one Data File object names, or the name of the object where it names none.
 
     A Data File that states no ``Filename`` still means that the value reads a file, and the
-    number the XML states beside the reference is a placeholder. Keeping the object name as
-    the path makes the source read no file of that name and report it, so the value is left
-    out rather than reaching the destination as that placeholder.
+    number the XML states beside the reference is a placeholder. The object name stands in
+    for the file, and ``without_a_filename`` holds it, so the source reads no file for it at
+    all and the value is left out rather than reaching the destination as that placeholder.
     """
     path = paths.get(obj)
     if path is not None:
         return path
-    return str(names.get(obj, obj))
+    stand_in = str(names.get(obj, obj))
+    without_a_filename.add(stand_in)
+    return stand_in
 
 
 def _build_variable_csv_paths(
@@ -165,6 +183,7 @@ def _build_variable_csv_paths(
     property_names: Lookup,
     overlay: ScenarioOverlay,
     data_file_paths: dict[str, str],
+    without_a_filename: set[str],
 ) -> dict[str, str]:
     """Each Variable's profile CSV, named by its Profile's own text or by a Data File it tags.
 
@@ -178,27 +197,36 @@ def _build_variable_csv_paths(
     for owner, data in _build_object_csv_data(
         tables, property_names, overlay, _VARIABLE_SOURCE
     ).items():
-        path = _find_variable_path(data[DATA_ID], texts, tagged_files, data_file_paths, names)
+        path = _find_variable_path(
+            data[DATA_ID],
+            texts,
+            _VariableFiles(tagged_files, data_file_paths, without_a_filename),
+            names,
+        )
         if path is not None:
             paths[owner] = path
     return paths
 
 
+class _VariableFiles(NamedTuple):
+    """The Data File a Variable's Profile can tag, and what the source knows about each one."""
+
+    tagged_files: dict[str, str]
+    data_file_paths: dict[str, str]
+    without_a_filename: set[str]
+
+
 def _find_variable_path(
-    data_id: str,
-    texts: Lookup,
-    tagged_files: dict[str, str],
-    data_file_paths: dict[str, str],
-    names: dict[str, Any],
+    data_id: str, texts: Lookup, files: _VariableFiles, names: dict[str, Any]
 ) -> str | None:
     """The CSV one Variable's Profile names, through its own text or through a Data File."""
     text = texts.by_id.get(data_id)
     if text:
         return str(text)
-    obj = tagged_files.get(data_id)
+    obj = files.tagged_files.get(data_id)
     if obj is None:
         return None
-    return _choose_data_file_path(obj, data_file_paths, names)
+    return _choose_data_file_path(obj, files.data_file_paths, names, files.without_a_filename)
 
 
 def _build_object_csv_paths(

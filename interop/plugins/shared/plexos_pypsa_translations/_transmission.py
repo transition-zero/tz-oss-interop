@@ -1495,12 +1495,12 @@ def _derive_lifted_reverse_bound(line: StagedLine, window: _LineWindow) -> Decis
 
 def _derive_p_min_pu_from_rating(line: StagedLine, window: _LineWindow) -> Decision:
     """A line whose bound holds either way carries that bound against its forward direction."""
-    reading = _choose_either_way_bound(line, window)
-    if reading is None:
-        return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)
     lifted = _derive_lifted_reverse_bound(line, window)
     if lifted is not None:
         return lifted
+    reading = _choose_either_way_bound(line, window)
+    if reading is None:
+        return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)
     bound = _find_bound(line, window, reading)
     if bound is None:
         return Decision.default(_NO_REVERSE_FLOW, _P_MIN_PU_NOTE)

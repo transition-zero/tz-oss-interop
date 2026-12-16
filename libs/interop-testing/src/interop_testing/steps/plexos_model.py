@@ -226,7 +226,7 @@ def given_model_names_missing_data_file(
 def given_export_states_absolute_filename(
     plexos_model_builder: PlexosModelBuilder, name: str, absolute: str
 ) -> None:
-    plexos_model_builder.state_absolute_filename(name, absolute)
+    plexos_model_builder.set_absolute_filename(name, absolute)
 
 
 @given(parsers.parse('the export omits the object of each tag of scenario "{scenario}"'))
