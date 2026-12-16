@@ -208,9 +208,15 @@ def _build_element_name(data: bytes, at: int) -> bytes:
 
 
 def _write_ragged_row(data: bytes, at: int, width: int) -> bytes:
-    """Add two fields to the end of the line that holds the named text."""
+    """Add two fields to the end of the line that holds the named text.
+
+    The fields go before the carriage return of a line that ends with one, which otherwise
+    lands in the middle of the line and states a fault of its own.
+    """
     end = data.find(b"\n", at)
     end = len(data) if end == -1 else end
+    if data[end - 1 : end] == b"\r":
+        end -= 1
     return data[:end] + b",91.0,92.0" + data[end:]
 
 

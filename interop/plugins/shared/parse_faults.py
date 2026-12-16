@@ -18,6 +18,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import PurePath
 from typing import NamedTuple
 
 from interop.ports.outbound.validation import (
@@ -142,9 +143,19 @@ class ParseFaultLog:
         that reads one file twice reports each fault of it once. ``file_name`` states the
         path, which tells one file of a source from another.
         """
-        faults = ParseFaults(self._node, file_name)
-        self._by_file[file_name] = faults
+        name = _build_stated_name(file_name)
+        faults = ParseFaults(self._node, name)
+        self._by_file[name] = faults
         return faults
+
+
+def _build_stated_name(file_name: str) -> str:
+    """The path a finding states, with a forward slash between its parts on every platform.
+
+    A user reads the path back against the one they gave, which no platform writes with a
+    backslash.
+    """
+    return PurePath(file_name).as_posix()
 
 
 @dataclass(frozen=True)
