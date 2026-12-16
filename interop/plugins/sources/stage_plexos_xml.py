@@ -99,6 +99,7 @@ from interop.plugins.sources.plexos_profiles import (
     build_profile_refs,
     build_row_name,
     build_scaling,
+    build_stated_name,
 )
 from interop.plugins.sources.plexos_repeated_rows import (
     NO_REPEATED_ROWS,
@@ -1148,7 +1149,7 @@ def _record_missing_file(file: _MissingFile, dropped: DroppedRecords) -> None:
     """Record one Data File the source read no row from, as the fault of that file words it."""
     readers = _list_readers(file.rows)
     if file.has_no_filename:
-        dropped.record_data_file_without_a_filename(file.relative, readers)
+        dropped.record_data_file_without_a_filename(build_stated_name(file.relative), readers)
         return
     looked_in = file.relative if file.attempt is None else str(file.attempt.location)
     dropped.record_unread_data_file(file.relative, looked_in, readers, _build_reading(file))
@@ -1233,7 +1234,7 @@ def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
 def _build_missing_description(file: _MissingFile) -> str:
     """One Data File of no row, as the model names it and as the source looked for it."""
     if file.attempt is None:
-        return file.relative
+        return build_stated_name(file.relative)
     if file.has_no_readable_row:
         return f"{file.relative} (the source read {file.attempt.location} and it states no row)"
     reading = " by its file name" if file.attempt.by_file_name else ""

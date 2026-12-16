@@ -241,8 +241,39 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
     When I stage "inputs/dangling.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
     Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 30000
-    And the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
+    And the property dump "outputs/properties.json" has data file "<no Filename> LoadProfile" for "Grid_Node" "Load"
     And the file "validation-report.md" contains "is not defined in t_text; the row is dropped"
+    And the file "validation-report.md" contains "the Data File states no Filename"
+
+  Scenario: a demand whose data file states no Filename reaches the network as no demand
+    The number beside the reference is a placeholder, so the load states no demand at all
+    rather than a static 30000 MW that the model never meant.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "LoadProfile" at "CSVFiles\LoadProfile.csv" with hourly values "100, 200, 300"
+    And the model contains load "Grid_Node" with peak 30000 from data file "LoadProfile"
+    And the export omits the filename text of data file "LoadProfile"
+    And the model is saved as "inputs/dangling.xml"
+    When I run translate against "inputs/dangling.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has no loads
+    And the file "validation-report.md" contains "the Data File states no Filename"
+
+  Scenario: a file whose path is the name of another Data File still states its own values
+    The name of a Data File that states no Filename stands in for the file it never named,
+    and that stand-in is no path, so a real file of that same name keeps its own values.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "demand.csv" at "CSVFiles\LoadProfile.csv" with hourly values "100, 200, 300"
+    And the model contains load "Grid_Node" with peak 30000 from data file "demand.csv"
+    And the export omits the filename text of data file "demand.csv"
+    And the model contains data file "WindTrace" at "demand.csv" with hourly values "10, 20, 30"
+    And the model contains generator "WindFarm" with "node=Grid_Node, category=Wind, Max Capacity=100, Rating=file:WindTrace"
+    And the model is saved as "inputs/collision.xml"
+    When I run translate against "inputs/collision.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "WindFarm" has a p_max_pu time series 0.1 0.2 0.3
+    And the PyPSA network "outputs/network.nc" has no loads
     And the file "validation-report.md" contains "the Data File states no Filename"
 
   Scenario: a load share of a variable whose data file states no Filename is left out
@@ -259,7 +290,22 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And a step plugin "dump_table" that writes a source_topology table to JSON
     And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
     When I stage "inputs/dangling-variable.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
-    Then the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
+    Then the property dump "outputs/properties.json" has data file "<no Filename> LoadProfile" for "Grid_Node" "Load"
+    And the file "validation-report.md" contains "the Data File states no Filename"
+
+  Scenario: a load share of a variable that names no file reaches the network as no demand
+    The share is a share of a profile, so a Variable that reads no file leaves the load with
+    no demand at all rather than a static 0.4 MW.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "LoadProfile" at "CSVFiles\LoadProfile.csv" with hourly values "100, 200, 300"
+    And the model contains variable "LoadShape" profiling data file "LoadProfile"
+    And the model contains load "Grid_Node" with share 0.4 of variable "LoadShape"
+    And the export omits the filename text of data file "LoadProfile"
+    And the model is saved as "inputs/dangling-variable.xml"
+    When I run translate against "inputs/dangling-variable.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has no loads
     And the file "validation-report.md" contains "the Data File states no Filename"
 
   Scenario: a data file that states no Filename reads no file of the object's own name

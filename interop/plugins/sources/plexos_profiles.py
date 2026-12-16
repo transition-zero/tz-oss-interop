@@ -43,6 +43,20 @@ from interop.plugins.sources.plexos_tables import (
 _NO_SCALING = 1.0
 _PERCENT = 100.0
 
+# What a stand-in path opens with. No relative path of a real file holds either bracket, on
+# Windows or anywhere else, so a stand-in never reads as the path of a file the model names.
+_STAND_IN_PREFIX = "<no Filename> "
+
+
+def build_stand_in_path(name: str) -> str:
+    """The path that stands for a Data File which states no Filename, by the name of it."""
+    return f"{_STAND_IN_PREFIX}{name}"
+
+
+def build_stated_name(path: str) -> str:
+    """The Data File name inside a stand-in path, or the path itself where it stands for none."""
+    return path.removeprefix(_STAND_IN_PREFIX)
+
 
 class _CsvSource(NamedTuple):
     """The class whose objects name a CSV, and the text property holding that path."""
@@ -166,14 +180,14 @@ def _choose_data_file_path(
     """The file one Data File object names, or the name of the object where it names none.
 
     A Data File that states no ``Filename`` still means that the value reads a file, and the
-    number the XML states beside the reference is a placeholder. The object name stands in
-    for the file, and ``without_a_filename`` holds it, so the source reads no file for it at
-    all and the value is left out rather than reaching the destination as that placeholder.
+    number the XML states beside the reference is a placeholder. A stand-in stands for the
+    file, and ``without_a_filename`` holds it, so the source reads no file for it at all and
+    the value is left out rather than reaching the destination as that placeholder.
     """
     path = paths.get(obj)
     if path is not None:
         return path
-    stand_in = str(names.get(obj, obj))
+    stand_in = build_stand_in_path(str(names.get(obj, obj)))
     without_a_filename.add(stand_in)
     return stand_in
 
