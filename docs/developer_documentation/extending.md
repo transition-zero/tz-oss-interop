@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import polars as pl
-from pydantic import BaseModel
+from pydantic import BaseModel, DirectoryPath
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.csv_input import read_csv_tolerantly
@@ -50,7 +50,7 @@ from interop.ports.outbound.filesystem import FilesystemPort
 
 
 class CsvReaderParams(BaseModel):
-    path: str  # a directory of component CSVs
+    path: DirectoryPath  # a directory of component CSVs; the REPL validates it
 
 
 class CsvReader(StagedSource):
@@ -65,7 +65,9 @@ class CsvReader(StagedSource):
         assert isinstance(params, CsvReaderParams)
         # One run of a source is one report, so each run starts its own log.
         faults = ParseFaultLog(self.name)
-        path = Path(params.path) / "buses.csv"
+        # The params field is already a path, so the source joins the file name onto it and
+        # hands the result to the port alone.
+        path = params.path / "buses.csv"
         frame = read_csv_tolerantly(self._fs.read_bytes(path), faults.build_faults(str(path)))
         out = staging_dir / "topology" / "buses.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import ClassVar
+from typing import ClassVar, NamedTuple
 
 from pydantic import BaseModel
 
@@ -58,8 +58,8 @@ _NO_PRICE_MESSAGE = (
     "each of them prices its fuel at 0 and loses the fuel term of its marginal cost"
 )
 _NEGATIVE_HEAT_RATE_MESSAGE = (
-    "burns fuel {fuel} and the heat rate that the translation reads is below 0, so its fuel "
-    "cost and its carbon cost are both negative and it prices below its VO&M charge"
+    "burns fuel {fuel} and the heat rate that the translation reads is below 0, which is no "
+    "rate of use, so each term of its marginal cost that multiplies the heat rate changes sign"
 )
 _NO_PRODUCTION_RATE_MESSAGE = (
     "is priced, names the Emission {emission} and states no Production Rate above 0, so the "
@@ -67,17 +67,18 @@ _NO_PRODUCTION_RATE_MESSAGE = (
 )
 
 _NEGATIVE_PRODUCTION_RATE_MESSAGE = (
-    "is priced, names the Emission {emission} and states a Production Rate below 0, so the "
-    "carbon cost of each generator that burns it is negative"
+    "is priced, names the Emission {emission} and states a Production Rate below 0, which is "
+    "no rate of production, so the carbon term of each generator that burns it changes sign "
+    "where the Emission states a Price"
 )
 
 _NEGATIVE_HEAT_RATE_WARNING = (
-    "plexos: %d Generator(s) burn a fuel and read a heat rate below 0, so each prices below "
-    "its VO&M charge: %s"
+    "plexos: %d Generator(s) burn a fuel and read a heat rate below 0, so each term of the "
+    "marginal cost that multiplies it changes sign: %s"
 )
 _NEGATIVE_PRODUCTION_RATE_WARNING = (
     "plexos: %d priced Fuel(s) name an Emission and state a Production Rate below 0, so the "
-    "carbon cost of each generator that burns them is negative: %s"
+    "carbon term of each generator that burns them changes sign: %s"
 )
 _NO_HEAT_RATE_WARNING = (
     "plexos: %d Generator(s) burn a fuel and read no heat rate above 0, so each prices at "
@@ -128,19 +129,19 @@ class PlexosFuelCosts(Validator):
         )
 
     def _report_heat_rate_readings(
-        self, state: State, named: list[tuple[str, str]], message: str, warning: str
+        self, state: State, named: list[_HeatRateReading], message: str, warning: str
     ) -> None:
         """Name each generator of one heat rate reading, and write the warning of that reading."""
-        for name, fuel in named:
+        for reading in named:
             self.emit_validation_error(
                 state,
                 ValidationSeverity.WARNING,
                 str(PlexosClass.GENERATOR),
-                name,
-                message.format(fuel=fuel),
-                attribute=PlexosProperty.HEAT_RATE,
+                reading.name,
+                message.format(fuel=reading.fuel),
+                attribute=reading.plexos_property,
             )
-        _warn(warning, [name for name, _ in named])
+        _warn(warning, [reading.name for reading in named])
 
     def _report_fuels_without_a_price(self, state: State, lookups: Lookups) -> None:
         """Name each fuel a generator burns that states no price, as a value or a series."""
@@ -193,14 +194,22 @@ def _warn(template: str, names: list[str]) -> None:
         log.warning(template, len(names), name_a_few(sorted(names)))
 
 
-def _list_generators_without_a_heat_rate(lookups: Lookups) -> list[tuple[str, str]]:
+class _HeatRateReading(NamedTuple):
+    """One generator of a heat rate reading: the fuel it burns, and the property it read."""
+
+    name: str
+    fuel: str
+    plexos_property: str
+
+
+def _list_generators_without_a_heat_rate(lookups: Lookups) -> list[_HeatRateReading]:
     """Each generator that names a fuel and reads a heat rate of zero, or none at all.
 
     A heat rate below zero removes no term of the marginal cost, so it takes the reading of
     its own and never this one.
     """
     return sorted(
-        (name, fuels[0])
+        _build_heat_rate_reading(name, fuels[0], lookups)
         for name, fuels in lookups.gen_fuels.items()
         if fuels
         and not _has_heat_rate(lookups.gen_props.get(name, {}))
@@ -208,13 +217,26 @@ def _list_generators_without_a_heat_rate(lookups: Lookups) -> list[tuple[str, st
     )
 
 
-def _list_generators_with_a_negative_heat_rate(lookups: Lookups) -> list[tuple[str, str]]:
+def _list_generators_with_a_negative_heat_rate(lookups: Lookups) -> list[_HeatRateReading]:
     """Each generator that names a fuel and reads a heat rate below zero, with that fuel."""
     return sorted(
-        (name, fuels[0])
+        _build_heat_rate_reading(name, fuels[0], lookups)
         for name, fuels in lookups.gen_fuels.items()
         if fuels and _is_below_zero(_find_heat_rate(lookups.gen_props.get(name, {})))
     )
+
+
+def _build_heat_rate_reading(name: str, fuel: str, lookups: Lookups) -> _HeatRateReading:
+    """One generator of a reading, against the heat rate property that the value came from."""
+    return _HeatRateReading(name, fuel, _choose_heat_rate_property(lookups.gen_props.get(name, {})))
+
+
+def _choose_heat_rate_property(properties: dict[str, float]) -> str:
+    """The heat rate property the translation read, or Heat Rate where it states neither."""
+    for name in HEAT_RATE_PROPERTIES:
+        if properties.get(name) is not None:
+            return name
+    return PlexosProperty.HEAT_RATE
 
 
 def _is_below_zero(stated: float | None) -> bool:
@@ -238,19 +260,27 @@ def _has_heat_rate(properties: dict[str, float]) -> bool:
     of 0 prices the fuel at 0 whatever the Heat Rate of the same generator says. A heat rate
     of zero burns no fuel, so it costs the generator what an absent heat rate costs it.
     """
-    for name in HEAT_RATE_PROPERTIES:
-        stated = properties.get(name)
-        if stated is not None:
-            return stated > 0.0
-    return False
+    stated = _find_heat_rate(properties)
+    return stated is not None and stated > 0.0
 
 
 def _find_burnt_fuel(name: str, lookups: Lookups) -> str | None:
-    """The fuel the translation burns for one generator, which is the first one it names."""
+    """The fuel the translation burns for one generator, which is the first one it names.
+
+    The translation burns the fuel at every heat rate the generator states, so a heat rate
+    below zero burns it too. A heat rate of zero reads no fuel at all, because the fuel term
+    multiplies by it.
+    """
     fuels = lookups.gen_fuels.get(name, [])
-    if not fuels or not _has_heat_rate(lookups.gen_props.get(name, {})):
+    if not fuels or not _is_burnt(lookups.gen_props.get(name, {})):
         return None
     return fuels[0]
+
+
+def _is_burnt(properties: dict[str, float]) -> bool:
+    """Whether the heat rate that the translation reads burns the fuel at all."""
+    stated = _find_heat_rate(properties)
+    return stated is not None and stated != 0.0
 
 
 def _list_burnt_fuels(lookups: Lookups) -> list[str]:

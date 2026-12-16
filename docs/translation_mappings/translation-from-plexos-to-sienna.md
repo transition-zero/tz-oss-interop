@@ -307,7 +307,7 @@ data file that did not stage is unknown, so such a line stays a `Line`.
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
 | `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
-| `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
+| `b` | pu | `0.0` at both ends. This route reads no `Susceptance`, as the `network` section above states. | `default` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
 | `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
@@ -333,9 +333,10 @@ property that limits it, so a line that states no `Max Rating` reads its own dat
 `Max Flow`. A transformer takes no series, so a `Transformer` whose rating the model dates
 keeps the peak for the whole horizon.
 
-A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`. The `line` record
-of such a branch holds `p_max_pu`, so a limit the model never enforces states 1e6 there and
-the flow limit of the branch states the rating times that multiple. The reader of the
+A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`. The
+`controllable_line` record of such a branch holds `p_max_pu`, so a limit the model never
+enforces states 1e6 there and the flow limit of the branch states the rating times that
+multiple. The reader of the
 sidecar divides the limit by `p_max_pu`, so the capacity of the branch is the rating the
 model states and no flow of a real network reaches the limit. The record states `p_min_pu`
 as the same multiple against the reverse flow, because the ratings of a branch that states
@@ -370,8 +371,9 @@ holds whether the model dates `Units Out` or states it for the whole run, and
 A flow limit that the model states below zero for the whole window is no limit a line can
 hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it.
 
-An impedance that the model dates keeps the value of the window that sits furthest from
-zero, because no Sienna field holds an impedance series, and `decisions.md` names the line.
+A `Resistance` or a `Reactance` that the model dates keeps the value of the window that sits
+furthest from zero, because no Sienna field holds an impedance series, and `decisions.md`
+names the line.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 

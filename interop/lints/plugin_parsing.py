@@ -136,12 +136,24 @@ def _build_import_origins(tree: ast.Module) -> dict[str, set[str]]:
 
 
 def _list_bindings(node: ast.AST) -> list[tuple[str, str]]:
-    """Each name one import binds, and the module path that the name stands for."""
+    """Each name one import binds, and the module path that the name stands for.
+
+    ``import polars.io`` binds ``polars``, so the binding takes the first component of the
+    path and the whole path stands behind it. A relative import names a module of the
+    project and not a library, so it binds no origin of a library at all.
+    """
     if isinstance(node, ast.Import):
-        return [(alias.asname or alias.name, alias.name) for alias in node.names]
-    if isinstance(node, ast.ImportFrom) and node.module:
+        return [_build_import_binding(alias) for alias in node.names]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level:
         return [(alias.asname or alias.name, f"{node.module}.{alias.name}") for alias in node.names]
     return []
+
+
+def _build_import_binding(alias: ast.alias) -> tuple[str, str]:
+    """The name one ``import`` statement binds, and the module path behind that name."""
+    if alias.asname:
+        return (alias.asname, alias.name)
+    return (alias.name.split(".")[0], alias.name)
 
 
 def _add_assigned_names(tree: ast.Module, origins: dict[str, set[str]]) -> None:
@@ -308,8 +320,11 @@ def _find_call_reader(module: str) -> str | None:
 
 
 def _list_imported_modules(node: ast.Import | ast.ImportFrom) -> list[str]:
+    """Each library module one import names. A relative import names a module of the project."""
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
+    if node.level:
+        return []
     base = node.module or ""
     return [base, *(f"{base}.{alias.name}" for alias in node.names)]
 

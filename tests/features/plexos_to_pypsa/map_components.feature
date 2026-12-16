@@ -359,6 +359,27 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the PyPSA network "outputs/network.nc" generator "Solar1" has no p_max_pu time series
     And the file "decisions.md" contains "| `plexos.Generator.Solar1.Rating` = profile |  |  | the profile carries 5 values but the snapshot window holds 3, so the component keeps its static value instead |"
 
+  Scenario: a profile off the window on a line leaves a namesake generator's profile in place
+    A Line and a Generator of one name hold their own Units Out profile under one series
+    name, so a drop on the line leaves the generator's profile on the network.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains node "South" in region "Grid"
+    And the model contains data file "LoadProfile" at "profiles/load.csv" with hourly values "100, 200, 300"
+    And the model contains load "Grid_Node" with peak 30000 from data file "LoadProfile"
+    And the model contains data file "GenOutage" at "profiles/gen_outage.csv" with hourly values "0, 1, 0"
+    And the model contains generator "North_South" with "node=Grid_Node, category=Solar, Max Capacity=100, Units=2"
+    And generator "North_South" has property "Units Out" from data file "GenOutage"
+    And the model contains data file "LineOutage" at "profiles/line_outage.csv" with hourly values "0, 1, 0, 1, 0"
+    And the model contains transport line "North_South" from "Grid_Node" to "South" with max flow 500 min flow 0
+    And line "North_South" has property "Units Out" of 0 from data file "LineOutage"
+    And the model is saved as "inputs/namesake.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/namesake.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the log contains "the snapshot window holds"
+    And the PyPSA generator "North_South" in "outputs/network.nc" has p_max_pu at hour 2 equal to 0.5
+
   Scenario: of two profiles under one property, the one that does not fit the window is left off
     # Both Ratings stage under one (Generator, Rating) series, so the within-series check
     # names this first; the cross-series window guard covers profiles staged apart.

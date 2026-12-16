@@ -474,13 +474,19 @@ class _ImpedanceBase(NamedTuple):
         return squared / self.network.impedance_base_mva
 
     def is_convertible(self, stated: float) -> bool:
-        """Whether one per unit impedance of this line reaches the destination at all."""
+        """Whether one per unit impedance of this line reaches the destination at all.
+
+        A stated reactance that the base impedance multiplies down to zero reaches no
+        destination value either, because PyPSA solves no power flow over a zero reactance.
+        """
         if not self.is_per_unit:
             return True
         base = self.ohms_per_unit
         if not base:
             return False
-        return isfinite(stated * base) and isfinite(stated / base)
+        if not isfinite(stated * base) or not isfinite(stated / base):
+            return False
+        return bool(stated * base) or not stated
 
     def build_ohms(self, stated: float) -> float:
         """One PLEXOS impedance, in the ohms a PyPSA line states.

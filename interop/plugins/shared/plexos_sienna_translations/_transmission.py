@@ -731,13 +731,26 @@ def _add_branch(
     reporters: _Reporters,
     first_id: int,
 ) -> None:
-    """Add the Sienna branch that one PLEXOS Line becomes."""
-    if not line.is_electrical:
+    """Add the Sienna branch that one PLEXOS Line becomes.
+
+    A reactance that reaches no per unit value leaves no solvable electrical branch, so such
+    a line moves power on its rating alone, as a line that states no reactance does.
+    """
+    if not line.is_electrical or not _has_solvable_reactance(line, inputs):
         _add_link(translated, line, inputs, reporters.link, first_id)
     elif _is_voltage_step(line, inputs.stated_voltage_by_node):
         _add_transformer(translated, line, inputs, reporters, first_id)
     else:
         _add_line(translated, line, inputs, reporters.line, first_id)
+
+
+def _has_solvable_reactance(line: StagedLine, inputs: _BranchInputs) -> bool:
+    """Whether the Reactance of the line reaches a per unit value a power flow can solve."""
+    if PlexosProperty.REACTANCE in line.unstaged:
+        return True
+    stated = line.properties.get(PlexosProperty.REACTANCE, 0.0)
+    voltage = inputs.voltage_by_bus[line.endpoints.node_from]
+    return _find_per_unit_impedance(stated, voltage, inputs.network) is not None
 
 
 def _report_dated_impedance(

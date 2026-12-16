@@ -18,8 +18,11 @@ It gives the source of each field.
 > a line in this document reaches it by the same field of PyPSA. The two routes read an
 > outage differently: the direct route writes the derate of a partial outage as an
 > `s_max_pu` series, and the route through Sienna keeps the line available and names the
-> lost outage, because no Sienna field carries that shape. Each statement below about an
-> outage series is the behaviour of the direct route.
+> lost outage, because no Sienna field carries that shape. A dated flow limit reads the
+> same way: the direct route writes the shape of the limit as an `s_max_pu` series or as the
+> bounds of a link, and the route through Sienna keeps one number for the window and names
+> the lost shape. Each statement below about an outage series or a limit series is the
+> behaviour of the direct route.
 
 ---
 
@@ -322,7 +325,9 @@ reverse bound only where the rating is the bound, because PyPSA reads `p_min_pu`
 multiple of `p_nom` and a `Min Flow` that the model states holds its own megawatts at every
 snapshot. A `Min Flow` that changes inside the window keeps the deepest
 reverse flow of the window, and a `Min Flow` of several bands keeps the band that governs,
-as a banded rating does. `decisions.md` names each line that loses that shape.
+as a banded rating does. `decisions.md` names each line that loses that shape. The route
+through Sienna states both bounds of a link in megawatts, so it keeps the peak of the
+limit and the deepest reverse flow of the window, and it writes no series for either.
 
 The `network` section refuses an `impedance_base_mva` that is not a finite number above
 zero, because every per unit impedance divides by it. A per unit impedance converts against

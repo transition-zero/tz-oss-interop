@@ -537,6 +537,23 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And the PyPSA network "outputs/network.nc" has no lines
     And the log contains "run from a bus whose voltage states no base impedance"
 
+  Scenario: a reactance that the base impedance multiplies to zero moves the branch to a link
+    A per unit reactance multiplies by the base impedance, and a base of 1e-294 against a
+    reactance of 1e-40 gives a product below the smallest number a computer holds. PyPSA
+    solves no power flow over an AC line of zero reactance, so the branch moves power on its
+    rating alone.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 1e-146
+    And the model contains node "South" in region "Grid" with voltage 1e-146
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 1e-40 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the PyPSA network "outputs/network.nc" has no lines
+    And the log contains "run from a bus whose voltage states no base impedance"
+
   Scenario: a reverse limit above the forward limit of a snapshot says so
     PyPSA reads both bounds of a link as a multiple of one rating, so a Min Flow above the
     limit that a snapshot leaves holds a lower bound above its upper bound.

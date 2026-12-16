@@ -237,9 +237,14 @@ def _warn_off_the_window(
 
 
 def _without_profiles(metadata: pl.DataFrame, dropped: list[OffWindowProfile]) -> pl.DataFrame:
-    """The metadata rows other than the named (series, component) profiles."""
+    """The metadata rows other than the named (owner, series, component) profiles.
+
+    A Line and a Generator of one name hold separate profiles under the same series name,
+    so the owner belongs to the key and a drop on one class leaves the other in place.
+    """
     keys = pl.DataFrame(
         {
+            ReverseTimeSeriesMetadataCol.SOURCE_OWNER_TYPE: [p.owner_type for p in dropped],
             ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME: [p.series for p in dropped],
             ReverseTimeSeriesMetadataCol.SOURCE_COMPONENT_NAME: [p.component for p in dropped],
         }
@@ -247,6 +252,7 @@ def _without_profiles(metadata: pl.DataFrame, dropped: list[OffWindowProfile]) -
     return metadata.join(
         keys,
         on=[
+            ReverseTimeSeriesMetadataCol.SOURCE_OWNER_TYPE,
             ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME,
             ReverseTimeSeriesMetadataCol.SOURCE_COMPONENT_NAME,
         ],

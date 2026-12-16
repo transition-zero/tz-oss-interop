@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import csv
 import io
-import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -62,7 +61,9 @@ _LINE_END_ALONE = "the row ends with a carriage return alone, which Polars reads
 
 # A field of a trace can hold a whole profile, and the standard library refuses a field of
 # more than 131072 characters, so the pass that names the rows of a file reads any length.
-_FIELD_LIMIT = sys.maxsize
+# The limit fits a C long on every platform, because CPython on 64-bit Windows refuses a
+# wider one.
+_FIELD_LIMIT = 2**31 - 1
 
 # Every control character a repair would replace, so one C-level test over a block says
 # whether the block holds a fault at all.
@@ -173,7 +174,8 @@ def has_readable_row(path: Path) -> bool:
     block of it.
     """
     with _open_text(path) as handle, _set_field_limit():
-        return _find_header(csv.reader(handle, delimiter=_DELIMITER)) is not None
+        rows = csv.reader(_build_lines_without_mark(handle), delimiter=_DELIMITER)
+        return _find_header(rows) is not None
 
 
 def record_ragged_rows_of_file(path: Path, faults: ParseFaults) -> None:
