@@ -940,3 +940,26 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     And a project-local pipeline "plexos-ensemble-direct" that maps every sample of PLEXOS straight to PyPSA
     When I run translate against "inputs/model.xml" pipeline "plexos-ensemble-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+
+  Scenario: an outage carries the reverse bound where the dated rating leaves the network
+    PyPSA reads both bounds of a link as a multiple of its rating, so one row of the column
+    holds the reverse bound. A rating profile that does not fit the snapshot window leaves
+    the network, so the outage of the line carries the bound instead and the link still
+    moves power backwards.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains data file "LoadProfile" at "profiles/load.csv" with hourly values "100, 200"
+    And the model contains load "North" with peak 200 from data file "LoadProfile"
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0.5 on line "North_South"
+    And the model contains per-object data file "Ratings" at "profiles/ratings.csv" with values "North_South: 400, 200, 300, 400, 200"
+    And line "North_South" has property "Max Rating" of 400 from data file "Ratings"
+    And the model contains per-object data file "Outages" at "profiles/outages.csv" with values "North_South: 0, 1"
+    And line "North_South" has property "Units Out" of 0 from data file "Outages"
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" has a p_min_pu time series -1.0 0.0
+    And the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.0

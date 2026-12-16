@@ -95,6 +95,7 @@ from interop.plugins.shared.pypsa_constants import (
 from interop.plugins.shared.pypsa_destination import append_destination_rows
 from interop.plugins.shared.pypsa_time_series import (
     append_metadata,
+    build_components_on_the_window,
     metadata_row,
     series_components,
     series_timing,
@@ -1743,13 +1744,28 @@ def _append_reverse_series(
     for name, reverse in sorted(reverse_by_line.items()):
         peak = peak_by_line.get(name) if name in rated_names else None
         rated = _list_reverse_rating_rows(readings, name, reverse, peak)
+        carried = bool(rated) and _is_on_the_window(readings, peak, name)
         rows.extend(rated)
         rows.extend(
             _list_reverse_outage_rows(
-                readings, name, derate_by_line.get(name), reverse if not rated else None
+                readings, name, derate_by_line.get(name), None if carried else reverse
             )
         )
     append_metadata(state, rows)
+
+
+def _is_on_the_window(
+    readings: dict[str, _StagedReading], rated: _LinkPeak | None, name: str
+) -> bool:
+    """Whether the dated bound of one link reaches the network, so it carries the bound.
+
+    A profile that does not fit the snapshot window leaves the network, so the row of it
+    carries no bound and the derate of the line must carry the bound instead.
+    """
+    if rated is None:
+        return False
+    reading = readings.get(rated.plexos_property)
+    return reading is not None and name in reading.on_the_window
 
 
 class _StagedReading(NamedTuple):
@@ -1761,17 +1777,22 @@ class _StagedReading(NamedTuple):
 
     components: frozenset[str]
     timing: tuple[int, str, int]
+    # The lines whose values of this property fit the snapshot window, so a row of it stays.
+    on_the_window: frozenset[str] = frozenset()
 
 
 def _build_staged_readings(state: State) -> dict[str, _StagedReading]:
     """One reading of each staged property that a reverse bound rides on."""
     readings = {}
     for plexos_property in (*_RATED_PROPERTIES, PlexosProperty.UNITS_OUT, PlexosProperty.UNITS):
-        staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
+        key = (PlexosClass.LINE, plexos_property)
+        staged = state.source_time_series.get(key)
         if staged is None:
             continue
         readings[plexos_property] = _StagedReading(
-            frozenset(series_components(staged)), series_timing(staged)
+            frozenset(series_components(staged)),
+            series_timing(staged),
+            build_components_on_the_window(state, key),
         )
     return readings
 

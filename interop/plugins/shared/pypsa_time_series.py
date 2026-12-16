@@ -197,6 +197,21 @@ class OffWindowProfiles(NamedTuple):
         )
 
 
+def build_components_on_the_window(state: State, key: tuple[str, str]) -> frozenset[str]:
+    """The components of one staged series whose values fit the snapshot window.
+
+    A step that emits two rows against one column reads this before it decides which of them
+    carries a bound, because the drop leaves no row of a series that does not fit.
+    """
+    window = find_snapshot_window(state)
+    frame = state.source_time_series.get(key)
+    if window is None or frame is None:
+        return frozenset()
+    return frozenset(
+        component for component, held in _list_held_series(frame).items() if held.fits(window)
+    )
+
+
 def drop_profiles_off_the_window(state: State, advice: str) -> OffWindowProfiles:
     """Leave a profile that does not fit the snapshot window off the network, and say so.
 
