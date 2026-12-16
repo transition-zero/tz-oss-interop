@@ -192,9 +192,29 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     Then the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
     And the log contains "lose more circuits than they run"
 
-  Scenario: a rating that falls below zero inside the window keeps the peak of the window
-    A negative rating is no rating a line can hold, and a share of it would be negative too,
-    so the line keeps one number and carries no series.
+  Scenario: a line that loses every circuit at one snapshot says what its voltage law costs
+    PyPSA holds one topology for the whole run, so a line out of service at one snapshot
+    keeps its voltage law there and its zero flow bounds the paths beside it too.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 1 on line "North_South"
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 1.0 0.0
+    And the log contains "lose every circuit at some snapshot and solve a power flow"
+    And the file "decisions.md" contains "its voltage law bounds the paths beside it"
+
+  Scenario: a rating that falls below zero inside the window clamps that snapshot at zero
+    A negative rating is no rating a line can hold, so the line keeps the peak of the window
+    and carries no flow at the snapshot the model dates below zero.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
@@ -207,7 +227,7 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 20
-    And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.0 1.0
     And the log contains "state a dated flow limit below zero"
 
   Scenario: a limit the model never enforces lifts off the reverse flow as well

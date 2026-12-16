@@ -229,6 +229,13 @@ def given_export_states_absolute_filename(
     plexos_model_builder.state_absolute_filename(name, absolute)
 
 
+@given("the export states a membership of its id alone")
+def given_export_states_an_incomplete_membership(
+    plexos_model_builder: PlexosModelBuilder,
+) -> None:
+    plexos_model_builder.add_membership_with_its_id_alone()
+
+
 @given(parsers.parse('the export omits the filename text of data file "{name}"'))
 def given_export_omits_data_file_text(plexos_model_builder: PlexosModelBuilder, name: str) -> None:
     plexos_model_builder.omit_data_file_text(name)

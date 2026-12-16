@@ -88,11 +88,15 @@ def metadata_row(
     timing: tuple[int, str, int],
     offset: float = 0.0,
     source_component_name: str | None = None,
+    lowest_source_value: float | None = None,
 ) -> dict[str, Any]:
     """Build one reverse time-series metadata row from a series' timing and scaling.
 
     The sink reads the series as ``value * scaling_factor + offset``, so a derate expressed as
     a count away from full (units out of service) becomes a fraction of full output.
+
+    ``lowest_source_value`` is the smallest staged value the sink reads, so a source that
+    states a value the destination attribute cannot hold gives the nearest value that it can.
 
     ``source_component_name`` keys the staged series; it defaults to ``component_name``
     for the mappings that keep the source's name on the PyPSA component.
@@ -109,6 +113,7 @@ def metadata_row(
         ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME: source_series_name,
         ReverseTimeSeriesMetadataCol.SCALING_FACTOR: scaling_factor,
         ReverseTimeSeriesMetadataCol.OFFSET: offset,
+        ReverseTimeSeriesMetadataCol.LOWEST_SOURCE_VALUE: lowest_source_value,
         ReverseTimeSeriesMetadataCol.RESOLUTION_SECONDS: resolution,
         ReverseTimeSeriesMetadataCol.INITIAL_TIMESTAMP: initial_timestamp,
         ReverseTimeSeriesMetadataCol.LENGTH: length,

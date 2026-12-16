@@ -147,7 +147,25 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And the file "validation-report.md" contains "is not defined in t_object; the row is dropped"
     And the file "validation-report.md" contains "stage_plexos_xml"
 
-  Scenario: a data file with no Filename text is dropped and reported
+  Scenario: a record that states a subset of its fields is left out, not the model
+    A filtered or hand-edited export can hold a record that nothing can resolve, and the
+    rest of the model still stages.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains load "Grid_Node" with peak 100
+    And the export states a membership of its id alone
+    And the model is saved as "inputs/partial.xml"
+    And a step plugin "dump_table" that writes a source_topology table to JSON
+    And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
+    When I stage "inputs/partial.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
+    Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 100
+    And the file "validation-report.md" contains "| WARNING | t_membership |"
+    And the file "validation-report.md" contains "the record states no"
+
+  Scenario: a demand whose data file states no Filename is left out, not read as its placeholder
+    The number the XML states beside a file reference is a placeholder, so a Data File that
+    names no file leaves the demand out rather than writing that number.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "Grid_Node" in region "Grid"
@@ -159,8 +177,9 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And a project-local pipeline "plexos-resolve" that stages plexos and dumps a table
     When I stage "inputs/dangling.xml" through "plexos-resolve" dumping table "properties" to "outputs/properties.json" with system output "outputs/system.json"
     Then the property dump "outputs/properties.json" has "Grid_Node" "Load" = 30000
-    And the property dump "outputs/properties.json" has no data file for "Grid_Node" "Load"
+    And the property dump "outputs/properties.json" has data file "LoadProfile" for "Grid_Node" "Load"
     And the file "validation-report.md" contains "is not defined in t_text; the row is dropped"
+    And the file "validation-report.md" contains "read no file there"
 
   Scenario: a Data File the package omits leaves out one profile, not the translation
     Given a Plexos model
@@ -175,7 +194,7 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And a project-local pipeline "resolve-ts" that stages plexos and dumps a time series
     When I stage "inputs/model.xml" through "resolve-ts" dumping series "Node"/"Load" to "outputs/load_ts.json" with system output "outputs/system.json"
     Then the load time series "outputs/load_ts.json" for "Grid_Node" at hour 1 is 100
-    And the log contains "Data File(s) named by the model are not in the package"
+    And the log contains "Data File(s) named by the model gave the source no row"
     And the log contains "Traces/wind/WF1.csv"
     And the log contains "the source looked in"
     And the file "validation-report.md" contains "read no file there"

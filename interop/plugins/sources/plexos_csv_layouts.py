@@ -104,6 +104,26 @@ def drop_undated_rows(frame: pl.LazyFrame) -> pl.LazyFrame:
     return frame.filter(pl.col(StagedTimeSeriesCol.SNAPSHOT).is_not_null())
 
 
+def warn_unreadable_values(frame: pl.LazyFrame, relative: str) -> None:
+    """Say where a Data File holds a cell that states no number a series can carry."""
+    unreadable = (
+        frame.select(pl.col(StagedTimeSeriesCol.VALUE).is_null().sum())
+        .collect(engine="streaming")
+        .item()
+    )
+    if unreadable:
+        log.warning(
+            "plexos: %s holds %s cell(s) that state no number, so each is left out",
+            relative,
+            unreadable,
+        )
+
+
+def drop_unreadable_values(frame: pl.LazyFrame) -> pl.LazyFrame:
+    """The rows of a reshaped Data File whose value states a number."""
+    return frame.filter(pl.col(StagedTimeSeriesCol.VALUE).is_not_null())
+
+
 def normalise_header(scan: pl.LazyFrame) -> pl.LazyFrame:
     """The CSV with each header the reshaper knows in its canonical spelling.
 
@@ -347,7 +367,7 @@ def _reshape_period_columns(scan: pl.LazyFrame, columns: list[str]) -> pl.LazyFr
     return melted.select(
         (start_of_day + into_day).alias(StagedTimeSeriesCol.SNAPSHOT),
         pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
-        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64),
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
     )
 
 
@@ -546,7 +566,7 @@ def _select_series(
         value_name=StagedTimeSeriesCol.VALUE,
     )
     return melted.with_columns(
-        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64),
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
         pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
     )
 
@@ -568,7 +588,7 @@ def _unpivot_samples(
         return frame.select(
             *(pl.col(name) for name in index),
             pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
-            pl.col(columns[None]).cast(pl.Float64).alias(StagedTimeSeriesCol.VALUE),
+            pl.col(columns[None]).cast(pl.Float64, strict=False).alias(StagedTimeSeriesCol.VALUE),
         )
     melted = frame.unpivot(
         index=index,
@@ -579,7 +599,7 @@ def _unpivot_samples(
     return melted.select(
         *(pl.col(name) for name in index),
         pl.col(_SAMPLE_COLUMN_VAR).alias(StagedTimeSeriesCol.SAMPLE),
-        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64),
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
     )
 
 

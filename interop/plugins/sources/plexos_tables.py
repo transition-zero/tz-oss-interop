@@ -111,11 +111,15 @@ class DroppedRecords:
         self._record(lookup, reference)
         return None
 
-    def record_unread_data_file(self, relative: str, looked_in: str, readers: list[str]) -> None:
-        """Record one Data File the source read no file for, naming where it looked.
+    def record_unread_data_file(
+        self, relative: str, looked_in: str, readers: list[str], reading: str
+    ) -> None:
+        """Record one Data File the source read no row from, naming where it looked.
 
         A user who reads the validation report and not the console needs the path, because
-        a model states its file names relative to its own export folder.
+        a model states its file names relative to its own export folder. ``reading`` says
+        what the source found at that path, because a file that is absent and a file that
+        states no row leave the same gap and need different repairs.
         """
         self._errors.append(
             EnergyModelValidationError(
@@ -124,12 +128,29 @@ class DroppedRecords:
                 component=DATA_FILE_COMPONENT,
                 name=relative,
                 message=(
-                    f"the source looked in {looked_in} and read no file there, so the values "
+                    f"the source looked in {looked_in} and {reading}, so the values "
                     f"of {len(readers)} property reference(s) are left out: "
                     f"{name_a_few(readers)}"
                 ),
                 attribute=FILENAME_ATTRIBUTE,
                 value=relative,
+            )
+        )
+
+    def record_incomplete_record(self, table: str, row_id: str, missing: list[str]) -> None:
+        """Record one ``t_`` record that leaves out a field the readers of its table index."""
+        self._errors.append(
+            EnergyModelValidationError(
+                validator=self._validator,
+                severity=ValidationSeverity.WARNING,
+                component=table,
+                name=row_id,
+                message=(
+                    f"the record states no {name_a_few(missing)}, so nothing can resolve it "
+                    f"and the record is dropped"
+                ),
+                attribute=missing[0],
+                value=None,
             )
         )
 

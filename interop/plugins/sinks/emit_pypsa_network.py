@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any, ClassVar
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import pypsa
@@ -484,7 +485,9 @@ def _columns_by_attribute(
         scaling = row[ReverseTimeSeriesMetadataCol.SCALING_FACTOR]
         offset = row[ReverseTimeSeriesMetadataCol.OFFSET]
         staged = series_cache[cache_key].get(source_component, NO_VALUES)
-        scaled = staged * scaling + offset
+        lowest = row[ReverseTimeSeriesMetadataCol.LOWEST_SOURCE_VALUE]
+        read = staged if lowest is None else np.maximum(staged, lowest)
+        scaled = read * scaling + offset
         key = (
             row[ReverseTimeSeriesMetadataCol.COMPONENT_TABLE],
             row[ReverseTimeSeriesMetadataCol.ATTRIBUTE],

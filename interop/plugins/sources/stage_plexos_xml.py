@@ -69,11 +69,13 @@ from interop.plugins.sources.plexos_csv_layouts import (
     LayoutContext,
     SampleScope,
     drop_undated_rows,
+    drop_unreadable_values,
     is_supported_layout,
     normalise_header,
     reshape_for_file,
     warn_no_series,
     warn_undated_rows,
+    warn_unreadable_values,
     warn_unstageable_layout,
 )
 from interop.plugins.sources.plexos_dated_files import DatedFiles, build_rows_from_dated_files
@@ -112,10 +114,13 @@ from interop.plugins.sources.plexos_tables import (
     DATA_TABLE,
     MEMBERSHIP_ID,
     MEMBERSHIP_TABLE,
+    NAME,
     OBJECT_ID,
     OBJECT_TABLE,
     PROPERTY_ID,
     PROPERTY_TABLE,
+    TAG_TABLE,
+    TEXT_TABLE,
     VALUE,
     DroppedRecords,
     Lookup,
@@ -163,6 +168,43 @@ _CHILD_OBJECT_ID = "child_object_id"
 
 _BAND_TABLE = "t_band"
 _BAND_ID = "band_id"
+
+_ATTRIBUTE_TABLE = "t_attribute"
+_ATTRIBUTE_DATA_TABLE = "t_attribute_data"
+_ATTRIBUTE_ID = "attribute_id"
+_DATE_FROM_TABLE = "t_date_from"
+_DATE_TO_TABLE = "t_date_to"
+
+# The fields each consumed ``t_`` record must state before anything resolves it. A record
+# of a filtered or hand-edited export can state a subset of them, and a reader that indexes
+# a field the record does not hold would stop the run.
+_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    CLASS_TABLE: (CLASS_ID, NAME),
+    _COLLECTION_TABLE: (_COLLECTION_ID, NAME),
+    _CATEGORY_TABLE: (_CATEGORY_ID, NAME),
+    OBJECT_TABLE: (OBJECT_ID, CLASS_ID, NAME),
+    MEMBERSHIP_TABLE: (
+        MEMBERSHIP_ID,
+        _PARENT_CLASS_ID,
+        _PARENT_OBJECT_ID,
+        _COLLECTION_ID,
+        _CHILD_CLASS_ID,
+        _CHILD_OBJECT_ID,
+    ),
+    PROPERTY_TABLE: (PROPERTY_ID, NAME),
+    DATA_TABLE: (DATA_ID, MEMBERSHIP_ID, PROPERTY_ID, VALUE),
+    _BAND_TABLE: (DATA_ID, _BAND_ID),
+    TEXT_TABLE: (DATA_ID, VALUE),
+    TAG_TABLE: (DATA_ID, OBJECT_ID),
+    _ATTRIBUTE_TABLE: (_ATTRIBUTE_ID, NAME),
+    _ATTRIBUTE_DATA_TABLE: (_ATTRIBUTE_ID, OBJECT_ID, VALUE),
+    _DATE_FROM_TABLE: (DATA_ID,),
+    _DATE_TO_TABLE: (DATA_ID,),
+}
+
+# What the source found where it looked for a Data File, as the validation report words it.
+_READ_NO_FILE = "read no file there"
+_READ_NO_ROW = "read the file there and it states no row"
 
 _TIME_SERIES_SUBDIR = "time_series"
 _STEPPED_SUBDIR = "stepped"
@@ -233,7 +275,7 @@ class StagePlexosXml(StagedSource):
         plexos_params = self._require_params(params)
         dropped = DroppedRecords(StagePlexosXml.name)
         faults = ParseFaultLog(type(self).name)
-        tables = self._parse_tables(plexos_params.path, faults)
+        tables = self._parse_tables(plexos_params.path, faults, dropped)
         chronology = Chronology.of(tables, plexos_params.model, plexos_params.horizon_year)
         overlay = build_scenario_overlay(tables, plexos_params.model)
         spool = _Spool(self._fs, plexos_params.path, staging_dir / _CSV_SUBDIR, faults)
@@ -286,7 +328,9 @@ class StagePlexosXml(StagedSource):
             )
         return params
 
-    def _parse_tables(self, path: Location, faults_log: ParseFaultLog) -> RowsByTable:
+    def _parse_tables(
+        self, path: Location, faults_log: ParseFaultLog, dropped: DroppedRecords
+    ) -> RowsByTable:
         """Every record of the XML, by table, with each fault repaired or left out.
 
         A fault in the bytes of an export never stops the staging run, so the document is
@@ -303,7 +347,7 @@ class StagePlexosXml(StagedSource):
                 continue
             tables.setdefault(record.name, []).append(dict(record.fields))
         faults.warn()
-        return tables
+        return _drop_incomplete_records(tables, dropped)
 
     def _stage_topology(
         self, resolved: _ResolvedDataset, staging_dir: Path
@@ -364,13 +408,21 @@ class StagePlexosXml(StagedSource):
                 continue
             scan = spool.find_scan(relative)
             if scan is None:
-                missing.append(_MissingFile(relative, spool.find_attempt(relative), rows))
+                missing.append(
+                    _MissingFile(
+                        relative,
+                        spool.find_attempt(relative),
+                        rows,
+                        spool.has_no_readable_row(relative),
+                    )
+                )
                 continue
             if not is_supported_layout(scan, context):
                 warn_unstageable_layout(scan, relative, context)
                 continue
             for key, frame in _reshape_by_series_key(scan, relative, rows, context).items():
                 parts.setdefault(key, []).append(frame)
+        missing += _list_missing_timeslice_files(resolved.properties, spool)
         _report_missing_data_files(missing, dropped)
         _warn_about_names_read_beside_the_xml(spool.list_names_read_beside_the_xml())
         staged = {
@@ -461,12 +513,17 @@ class _Spool:
         self._faults = faults
         self._scans: dict[str, pl.LazyFrame | None] = {}
         self._attempts: dict[str, _FileAttempt] = {}
+        self._without_a_row: set[str] = set()
 
     def find_scan(self, relative: str) -> pl.LazyFrame | None:
         """The scanned data file, or None where the package omits it. The first call stages it."""
         if relative not in self._scans:
-            self._scans[relative] = self._build_scan(relative)
+            self._scans[relative] = self._find_staged_scan(relative)
         return self._scans[relative]
+
+    def has_no_readable_row(self, relative: str) -> bool:
+        """Whether the source read this Data File and it states no row that a scan reads."""
+        return relative in self._without_a_row
 
     def find_attempt(self, relative: str) -> _FileAttempt | None:
         """Where the source last looked for one Data File, so a report names that path."""
@@ -480,7 +537,7 @@ class _Spool:
             if attempt.by_file_name and self._scans.get(relative) is not None
         )
 
-    def _build_scan(self, relative: str) -> pl.LazyFrame | None:
+    def _find_staged_scan(self, relative: str) -> pl.LazyFrame | None:
         """Read the file under each name this reference can take, in order."""
         target = self._scratch_dir / f"{len(self._scans)}.csv"
         for attempt in self._list_attempts(relative):
@@ -489,7 +546,10 @@ class _Spool:
                 self._stage_csv(attempt, target)
             except OSError:
                 continue
-            return _find_scan(target)
+            scan = _find_scan(target)
+            if scan is None:
+                self._without_a_row.add(relative)
+            return scan
         return None
 
     def _list_attempts(self, relative: str) -> list[_FileAttempt]:
@@ -538,6 +598,41 @@ def _build_empty_table(name: str) -> pl.DataFrame:
 def _build_column_type(table: str, column: str) -> pl.DataType:
     is_numeric = table == PlexosResolvedTable.PROPERTIES and column in _NUMERIC_PROPERTY_COLUMNS
     return pl.Float64() if is_numeric else pl.String()
+
+
+def _drop_incomplete_records(tables: RowsByTable, dropped: DroppedRecords) -> RowsByTable:
+    """Every record of every consumed table that states each field a reader of it indexes.
+
+    A record that states fewer fields is left out on its own and recorded, because the rest
+    of the model still resolves without it.
+    """
+    for table, required in _REQUIRED_FIELDS.items():
+        rows = tables.get(table)
+        if rows is None:
+            continue
+        tables[table] = [
+            row for row in rows if not _report_incomplete_record(table, row, required, dropped)
+        ]
+    return tables
+
+
+def _report_incomplete_record(
+    table: str, row: dict[str, Any], required: tuple[str, ...], dropped: DroppedRecords
+) -> bool:
+    """Whether one record leaves out a field a reader indexes, recording the first of them."""
+    missing = [field for field in required if field not in row]
+    if not missing:
+        return False
+    dropped.record_incomplete_record(table, _find_record_id(row, required), missing)
+    return True
+
+
+def _find_record_id(row: dict[str, Any], required: tuple[str, ...]) -> str:
+    """How a report names one record, which is the first id field the record does state."""
+    for field in required:
+        if field in row:
+            return str(row[field])
+    return _XML_RECORD
 
 
 def _build_empty_record_fault(record: XmlRecord) -> ParseFault:
@@ -772,6 +867,16 @@ def _build_value_columns(
     }
 
 
+def _group_by_timeslice_file(properties: _Rows) -> dict[str, _Rows]:
+    """The property rows that read each data file through a Timeslice Include."""
+    rows_by_file: dict[str, _Rows] = {}
+    for row in properties:
+        relative = row[PlexosPropertyCol.DATA_FILE]
+        if relative is not None and is_timeslice_include(row):
+            rows_by_file.setdefault(relative, []).append(row)
+    return rows_by_file
+
+
 def _group_by_data_file(properties: _Rows) -> dict[str, _Rows]:
     """The property rows that read each data file, other than a Timeslice's Include."""
     rows_by_file: dict[str, _Rows] = {}
@@ -797,7 +902,8 @@ def _reshape_by_series_key(
             warn_no_series(relative, owners)
             continue
         warn_undated_rows(reshaped.frame, relative)
-        frames[key] = drop_undated_rows(reshaped.frame)
+        warn_unreadable_values(reshaped.frame, relative)
+        frames[key] = drop_unreadable_values(drop_undated_rows(reshaped.frame))
         repeated = RepeatedRows(
             repeated.names | reshaped.repeated.names,
             max(repeated.date_count, reshaped.repeated.date_count),
@@ -855,19 +961,44 @@ def _warn_objects_without_a_row(relative: str, rows: _Rows) -> None:
 
 
 class _MissingFile(NamedTuple):
-    """One Data File the source read nothing for, and the property rows that read it."""
+    """One Data File the source read no row from, and the property rows that read it."""
 
     relative: str
     attempt: _FileAttempt | None
     rows: _Rows
+    has_no_readable_row: bool = False
 
 
 def _report_missing_data_files(missing: list[_MissingFile], dropped: DroppedRecords) -> None:
-    """Record each Data File the source read nothing for, and warn about all of them once."""
+    """Record each Data File the source read no row from, and warn about all of them once."""
     for file in sorted(missing):
         looked_in = file.relative if file.attempt is None else str(file.attempt.location)
-        dropped.record_unread_data_file(file.relative, looked_in, _list_readers(file.rows))
+        dropped.record_unread_data_file(
+            file.relative, looked_in, _list_readers(file.rows), _build_reading(file)
+        )
     _warn_missing_data_files(missing)
+
+
+def _build_reading(file: _MissingFile) -> str:
+    """What the source found at the place it looked, as the report words it."""
+    if file.has_no_readable_row:
+        return _READ_NO_ROW
+    return _READ_NO_FILE
+
+
+def _list_missing_timeslice_files(properties: _Rows, spool: _Spool) -> list[_MissingFile]:
+    """Each Data File that a Timeslice Include names and the source read no row from.
+
+    The calendar reads such a file itself, so it reaches no series and the loop over the
+    series files names it nowhere.
+    """
+    return [
+        _MissingFile(
+            relative, spool.find_attempt(relative), rows, spool.has_no_readable_row(relative)
+        )
+        for relative, rows in _group_by_timeslice_file(properties).items()
+        if spool.find_scan(relative) is None
+    ]
 
 
 def _list_readers(rows: _Rows) -> list[str]:
@@ -897,7 +1028,7 @@ def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
     if not missing:
         return
     log.warning(
-        "plexos: %d Data File(s) named by the model are not in the package, "
+        "plexos: %d Data File(s) named by the model gave the source no row, "
         "so their profiles are left out: %s",
         len(missing),
         name_a_few([_describe_missing(file) for file in sorted(missing)]),
@@ -905,9 +1036,11 @@ def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
 
 
 def _describe_missing(file: _MissingFile) -> str:
-    """One missing Data File, as the model names it and as the source looked for it."""
+    """One Data File of no row, as the model names it and as the source looked for it."""
     if file.attempt is None:
         return file.relative
+    if file.has_no_readable_row:
+        return f"{file.relative} (the source read {file.attempt.location} and it states no row)"
     reading = " by its file name" if file.attempt.by_file_name else ""
     return f"{file.relative} (the source looked{reading} in {file.attempt.location})"
 

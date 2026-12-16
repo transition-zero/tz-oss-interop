@@ -61,9 +61,14 @@ It gives the source of each field.
   PyPSA time series. This applies to the demand, the generator availability and the hydro
   inflow. The translator extracts the modelled horizon only. A `Filename` that states an
   absolute path can never sit beside the XML, so the source reads such a file by its last
-  element in the directory of the XML. A Data File the source reads no file for reaches the
-  validation report, with the path the source looked in and the properties that lose their
-  values.
+  element in the directory of the XML. A Data File the source read no row from reaches the
+  validation report, with the path the source looked in, what it found there, and the
+  properties that lose their values. The report names a file that is absent, a file that
+  states no row, and a file that a `Timeslice` `Include` alone reads. A Data File that
+  states no `Filename` names its own object name as the file, so each value that reads it
+  is left out rather than reaching the network as the placeholder the XML states beside the
+  reference. A cell of a Data File that states no number is left out on its own, and one
+  warning counts the cells of each file.
 - **One replication becomes the network.** A Data File CSV can have numbered columns. Each
   column is one replication of a Monte Carlo study. The `plexos-to-pypsa` pipeline reads
   the lowest column and no other.
@@ -142,7 +147,7 @@ A region can contain no node, or its node can be a node that the translator did 
 as a bus. In both of these conditions, the translator does not write the load. It records
 this result.
 
-A demand that names a Data File which the source did not read writes no `Load`. The XML
+A demand that names a Data File which staged no series writes no `Load`. The XML
 holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
 demand the model states. `decisions.md` names the file, and the run writes one warning.
 
@@ -289,11 +294,16 @@ rating series and no outage derate, because either one would put the limit back,
 A flow limit that changes inside the window arrives as the peak of the window, with the
 share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
 force at the first snapshot would not serve, because the share of a rating of 0.0 is still
-0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so the peak
-clamps at zero and the line carries no series: a share of a value below zero is no limit
-either. A dated limit of several bands carries no series, because a staged series names no
-band and the tightest band governs. `decisions.md` names each line that loses the shape of
+0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so that snapshot
+clamps at zero and the line carries no flow there. A dated limit of several bands carries
+no series, because a staged series names no band and the tightest band governs. `decisions.md` names each line that loses the shape of
 its limit this way, and one warning counts them.
+
+PyPSA holds one topology for the whole run, so a line that loses every circuit at one
+snapshot stays in the network with a limit of zero there. A line that solves a power flow
+keeps its voltage law at that snapshot, and a flow of zero on it then bounds every path
+parallel to it too. Only the user can choose what to run in its place, so `decisions.md`
+names each line it happens to and one warning counts them.
 
 A derate divides the circuits out of a line by the circuits it runs, and a PyPSA column
 holds one circuit count for the whole run. So a line whose model dates its `Units` to more
@@ -405,7 +415,7 @@ component:
 | --- | --- |
 | The generator has no `Node` | There is no bus to connect the generator to. |
 | The generator has no [`Units`](#which-entry-applies-when) at any time in the horizon, and no `Max Units Built` | The unit is retired. |
-| `Max Capacity` reads a data file that the source did not read | There is no `p_nom`. Thus the translator cannot set the size of the generator, and it cannot calculate the availability per unit. A file the source read rates the generator at the peak of its series. |
+| `Max Capacity` reads a data file that staged no series | There is no `p_nom`. Thus the translator cannot set the size of the generator, and it cannot calculate the availability per unit. A file the source read rates the generator at the peak of its series. |
 | `p_nom` is 0 | The generator can never dispatch. |
 | The generator has no units yet and gives no `Build Cost`, or gives one of zero | Nothing prices building it, so an expansion would take it for free. |
 | The generator has no units yet and gives no `WACC` | PyPSA annuitises a build cost with a discount rate, and refuses a network that states one without the other. A `WACC` of zero is a rate, so it prices a build. |

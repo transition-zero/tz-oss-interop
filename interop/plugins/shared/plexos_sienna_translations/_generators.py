@@ -178,7 +178,7 @@ _CATEGORY_DERIVATION = (
 _UNMAPPED_CARRIER_NOTE = "the user mappings file names no such carrier"
 _DATA_FILE = "data file"
 _FILE_BACKED_NOTE = (
-    "Max Capacity names a data file that the source did not read, so the generator has no "
+    "Max Capacity names a data file that staged no series, so the generator has no "
     "rated capacity to size it or to per-unitise its availability against"
 )
 _RETIRED_NOTE = "Units = 0 and no Max Units Built marks a retired generator"

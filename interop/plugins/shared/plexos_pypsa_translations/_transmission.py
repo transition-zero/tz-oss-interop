@@ -50,8 +50,8 @@ from interop.plugins.shared.plexos_line_window import (
     NO_OUTAGE,
     LineService,
     build_circuits,
-    choose_limit_multiple,
     find_enforcement,
+    find_limit_multiple,
 )
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     MultiValueRule,
@@ -200,13 +200,28 @@ _BANDED_LIMIT = SkipGroup(
     outcome="so each keeps the tightest band for the whole window",
 )
 _BELOW_ZERO_LIMIT_NOTE = (
-    "the model dates this limit below zero, which is no limit a line can hold, so the peak "
-    "of the window applies to all of it"
+    "the model dates this limit below zero at some snapshot, which is no limit a line can "
+    "hold, so each such snapshot clamps at zero and the line carries no flow there"
 )
 _BELOW_ZERO_LIMIT = SkipGroup(
     counted="Line(s)",
-    reason="state a dated flow limit below zero, which is no limit a line can hold",
-    outcome="so each one keeps the peak of the window for all of it",
+    reason=(
+        "state a dated flow limit below zero at some snapshot, which is no limit a line can hold"
+    ),
+    outcome="so each such snapshot clamps at zero and the line carries no flow there",
+)
+_ZERO_FLOW_VOLTAGE_LAW_NOTE = (
+    "the model takes every circuit of this line out at some snapshot, and PyPSA holds one "
+    "topology for the whole run, so the line stays in the network at a limit of zero there "
+    "and its voltage law bounds the paths beside it at that snapshot too"
+)
+_ZERO_FLOW_VOLTAGE_LAW = SkipGroup(
+    counted="Line(s)",
+    reason="lose every circuit at some snapshot and solve a power flow",
+    outcome=(
+        "so each one holds a limit of zero there, and its voltage law bounds the paths "
+        "beside it at that snapshot too"
+    ),
 )
 _NO_BASE_IMPEDANCE_NOTE = (
     "the model states its impedance in per unit, and the voltage of the bus this line runs "
@@ -496,14 +511,14 @@ class _LineWindow(NamedTuple):
     def find_series_peak(self, line: StagedLine, plexos_property: str) -> float | None:
         """The peak a dated limit reaches, where every snapshot can ride on it as a share.
 
-        A limit that falls below zero gives a share below zero, which is no limit either,
-        so such a limit carries no series. A peak that states no number carries none either,
-        because no share divides by it.
+        A snapshot that falls below zero is no limit a line can hold, so the series clamps
+        it at zero and that snapshot carries no flow. A peak that states no number carries
+        no series, because no share divides by it.
         """
         span = self.rating.get(plexos_property)
         if self.find_scalar_peak(line, plexos_property) is None or span is None:
             return None
-        if span.lowest < _UNRATED or not isfinite(span.highest):
+        if not isfinite(span.highest):
             return None
         return span.highest
 
@@ -1258,7 +1273,7 @@ def _build_service_sources(
 
 def _derive_limit_multiple(line: StagedLine, window: _LineWindow) -> Decision:
     """The multiple that lifts the limit off a line whose rating PLEXOS never enforces."""
-    multiple = choose_limit_multiple(line.properties, window.limit)
+    multiple = find_limit_multiple(line.properties, window.limit)
     if multiple is None:
         return Decision.default(_FULL_FORWARD_CAPACITY, _ENFORCED_LIMIT_NOTE)
     source = _build_line_source(
@@ -1329,7 +1344,7 @@ def _choose_series_peak(
     peak = window.find_series_peak(line, reading.plexos_property)
     if peak is None or peak <= _UNRATED:
         return None
-    if choose_limit_multiple(line.properties, window.limit) is not None:
+    if find_limit_multiple(line.properties, window.limit) is not None:
         return None
     return peak
 
@@ -1449,7 +1464,7 @@ def _derive_lifted_reverse_bound(line: StagedLine, window: _LineWindow) -> Decis
     PyPSA reads both bounds as a multiple of ``p_nom``, so a limit that the model lifts off
     the forward flow has to lift off the reverse flow by the same multiple.
     """
-    multiple = choose_limit_multiple(line.properties, window.limit)
+    multiple = find_limit_multiple(line.properties, window.limit)
     if multiple is None:
         return None
     source = _build_line_source(
@@ -1629,6 +1644,7 @@ def _list_rows_of_property(
             source_series_name=plexos_property,
             scaling_factor=1.0 / peak,
             timing=timing,
+            lowest_source_value=_UNRATED,
         )
         for name, peak in sorted(peak_by_line.items())
         if name in present
@@ -1729,6 +1745,7 @@ def _list_reverse_rating_rows(
             source_series_name=rated.plexos_property,
             scaling_factor=reverse / rated.peak,
             timing=reading.timing,
+            lowest_source_value=_UNRATED,
         )
     ]
 
@@ -1803,7 +1820,7 @@ def _can_carry_a_series(line: StagedLine, window: _LineWindow) -> bool:
     whose limit PLEXOS never enforces takes no series: the derate would put the limit back.
     """
     return bool(_derive_active(line, window).value) and (
-        choose_limit_multiple(line.properties, window.limit) is None
+        find_limit_multiple(line.properties, window.limit) is None
     )
 
 
@@ -1859,6 +1876,7 @@ def _list_loss_reasons(
             )
         )
     reasons.extend(_list_service_reasons(line, window))
+    reasons.extend(_list_voltage_law_reasons(line, window, target))
     reasons.extend(_list_bound_conflict_reasons(line, window, target))
     reasons.extend(_list_reverse_reasons(line, window, target))
     reading = target.choose_reading(line, window)
@@ -1866,6 +1884,27 @@ def _list_loss_reasons(
     reasons.extend(_list_zero_rating_reasons(line, window, reading))
     reasons.extend(_list_rating_reasons(line, window, reading))
     return reasons
+
+
+def _list_voltage_law_reasons(
+    line: StagedLine, window: _LineWindow, target: _SeriesTarget
+) -> list[tuple[SkipGroup, str, SourceValue]]:
+    """Why a line out of service at one snapshot still binds the paths beside it there.
+
+    PyPSA holds one topology for the whole run, so a line that loses every circuit at one
+    snapshot stays in the network with a limit of zero at that snapshot. A line that solves
+    a power flow keeps the voltage law there, and a flow of zero on it then bounds every
+    parallel path too. Only the user can decide what to run in its place, so this names each
+    line it happens to.
+    """
+    if target is not _LINE_SERIES_TARGET or not _can_carry_a_derate(line, window):
+        return []
+    circuits = window.service.build_circuit_span(line.properties)
+    outage = window.service.build_outage_span(line.properties)
+    if outage.highest < circuits.lowest:
+        return []
+    source = _build_line_source(line.name, PlexosProperty.UNITS_OUT, outage.highest)
+    return [(_ZERO_FLOW_VOLTAGE_LAW, _ZERO_FLOW_VOLTAGE_LAW_NOTE, source)]
 
 
 def _list_service_reasons(
@@ -1940,7 +1979,7 @@ def _list_reverse_reasons(
 def _is_outage_lost(line: StagedLine, window: _LineWindow) -> bool:
     """Whether an outage of the line reaches no column, because a lifted limit fills it."""
     return not window.service.is_steady and (
-        choose_limit_multiple(line.properties, window.limit) is not None
+        find_limit_multiple(line.properties, window.limit) is not None
     )
 
 
@@ -1963,7 +2002,7 @@ def _list_zero_rating_reasons(
     line: StagedLine, window: _LineWindow, reading: _LimitReading
 ) -> list[tuple[SkipGroup, str, SourceValue]]:
     """Why a line that PLEXOS leaves unlimited still carries no flow."""
-    if choose_limit_multiple(line.properties, window.limit) is None:
+    if find_limit_multiple(line.properties, window.limit) is None:
         return []
     bound = _find_bound(line, window, reading)
     if bound is not None and bound.megawatts != _UNRATED:

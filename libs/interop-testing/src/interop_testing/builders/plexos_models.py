@@ -235,6 +235,15 @@ class PlexosModelBuilder(ResourceBuilder):
             if row["data_id"] == data_id:
                 row["value"] = absolute
 
+    def add_membership_with_its_id_alone(self) -> None:
+        """Add a ``t_membership`` record that states its own id and no other field.
+
+        A filtered or hand-edited export can hold a record that states a subset of its
+        fields, which nothing can resolve.
+        """
+        self._check_not_saved("a membership of its id alone")
+        self._membership_rows.append({"membership_id": self._next("membership")})
+
     def omit_data_file_text(self, name: str) -> None:
         """Drop a Data File's ``t_text`` row, leaving its Filename ``t_data`` row in place."""
         self._check_not_saved(f"omission of the filename text of data file {name!r}")

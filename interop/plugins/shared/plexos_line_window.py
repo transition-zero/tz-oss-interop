@@ -134,7 +134,7 @@ def find_enforcement(
     return properties.get(PlexosProperty.ENFORCE_LIMITS)
 
 
-def choose_limit_multiple(
+def find_limit_multiple(
     properties: Mapping[str, float], enforce_limits: ValueSpan | None
 ) -> float | None:
     """The flow limit of a line, as a multiple of its rating, where PLEXOS removes it."""

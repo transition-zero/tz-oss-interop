@@ -259,7 +259,11 @@ bus of that node.
 A `Load` that reads a data file becomes a `TimeSeriesAssociation` on `max_active_power`, in
 the same way as a region `Load`.
 
-A demand that names a data file which the source did not read writes no `PowerLoad`. The
+A `t_` record that states fewer fields than the readers of its table index is left out on
+its own, and the validation report names the record and the fields it leaves out. A
+filtered or hand-edited export holds such a record, and the rest of the model still stages.
+
+A demand that names a data file which staged no series writes no `PowerLoad`. The
 XML holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
 demand the model states. `decisions.md` names the file, and the run writes one warning.
 
@@ -329,9 +333,16 @@ property that limits it, so a line that states no `Max Rating` reads its own dat
 `Max Flow`. A transformer takes no series, so a `Transformer` whose rating the model dates
 keeps the peak for the whole horizon.
 
-A `Line` that steps voltage or that states no impedance becomes a `TransformerCircuit` or a
-`TwoTerminalGenericHVDCLine`, and neither record holds `s_max_pu`. Such a branch keeps its
-rating as its limit, and `decisions.md` names each one with its `Enforce Limits`.
+A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`. The `line` record
+of such a branch holds `p_max_pu`, so a limit the model never enforces states 1e6 there and
+the flow limit of the branch states the rating times that multiple. The reader of the
+sidecar divides the limit by `p_max_pu`, so the capacity of the branch is the rating the
+model states and no flow of a real network reaches the limit. The record also states
+`has_stand_in_limit`, because the limit is then a stand-in and not the capacity.
+
+A `Line` that steps voltage becomes a `TransformerCircuit`, and no sidecar record of a
+transformer holds a multiple of its rating. Such a branch keeps its rating as its limit,
+and `decisions.md` names each one with its `Enforce Limits`.
 
 A rating that the model dates takes the peak of the window even where that peak is 0.0, so a
 data file of zeros holds the line at no rating rather than at the value the XML states. A
@@ -524,7 +535,7 @@ component:
 | The generator has no `Node` | There is no bus to connect it to. |
 | The generator has no `Units` at any time in the horizon | The unit is retired. |
 | The generator states `Max Units Built` and runs no units yet | It is a build to decide, not capacity to dispatch. |
-| `Max Capacity` reads a data file that the source did not read | There is no capacity to divide the per-unit fields by. A file the source read rates the generator at the peak of its series. |
+| `Max Capacity` reads a data file that staged no series | There is no capacity to divide the per-unit fields by. A file the source read rates the generator at the peak of its series. |
 | The capacity is 0 | The generator can never dispatch. |
 
 `committable` is not a Sienna field. Whether a thermal generator is unit-committed is a
@@ -736,11 +747,17 @@ A generator that burns more than one fuel keeps its first fuel. The rest are `dr
 Three readings of a model leave a generator at its `VO&M Charge` alone, and each one looks
 the same in the cost. The validator `plexos_fuel_costs` names them apart:
 
-- The generator burns a fuel and states neither `Heat Rate Incr` nor `Heat Rate`, so the
-  fuel term and the carbon term both drop out.
-- The fuel states no `Price`, as a value and as a series.
-- A priced fuel names an `Emission` that states no `Production Rate`, so the carbon term
-  drops out.
+- The generator names a fuel and states neither `Heat Rate Incr` nor `Heat Rate` above 0,
+  so the fuel term and the carbon term both drop out.
+- The fuel states no `Price`, as a value and as a series, so the fuel term drops out. A
+  carbon term of its own still stands.
+- A priced fuel names an `Emission` and states no `Production Rate` above 0, so the carbon
+  term drops out.
+
+The validator reads the fuel that the translation burns, which is the first fuel the
+generator names and only where it states a heat rate. So a generator that states no heat
+rate takes the first finding alone, and a second fuel that the generator names reaches no
+finding.
 
 ## `Emission`
 

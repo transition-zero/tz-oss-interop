@@ -57,8 +57,8 @@ from interop.plugins.shared.plexos_line_window import (
     SINGLE_CIRCUIT,
     LineService,
     build_circuits,
-    choose_limit_multiple,
     find_enforcement,
+    find_limit_multiple,
 )
 from interop.plugins.shared.plexos_pypsa_translations._transmission import (
     IMPEDANCE_PROPERTIES,
@@ -188,10 +188,6 @@ _CIRCUIT_LIMIT_NOTE = (
     "Enforce Limits is Never, and a Sienna TransformerCircuit states a rating that no "
     "sidecar field turns off, so the transformer keeps its rating as its limit"
 )
-_LINK_LIMIT_NOTE = (
-    "Enforce Limits is Never, and a Sienna TwoTerminalGenericHVDCLine states a rating that "
-    "no sidecar field turns off, so the link keeps its rating as its limit"
-)
 _ZERO_RATING = SkipGroup(
     "Line(s)",
     "state a rating of 0.0 and an Enforce Limits of Never",
@@ -293,6 +289,10 @@ _LIMITS_DERIVATION = (
     "dates it, and a negative Min Flow bounds the reverse flow; the rating is the larger of "
     "the two"
 )
+_LIFTED_LIMITS_DERIVATION = (
+    "Max Flow, else Max Rating, bounds the forward flow, and a negative Min Flow bounds the "
+    "reverse flow; an Enforce Limits of Never then lifts both as a multiple of the rating"
+)
 _LIMITS_NOTE = "Line carries neither Max Flow nor Max Rating, so it moves no power"
 
 _MARGINAL_COST_COLUMN = MappedColumns(("extensions.marginal_cost",), UNIT_DOLLARS_PER_MWH)
@@ -311,6 +311,8 @@ _SIDECAR_LINE_EXTENDABLE_COLUMN = MappedColumns(("extensions.s_nom_extendable",)
 _SIDECAR_LIMIT_MULTIPLE_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}{LIMIT_MULTIPLE_FIELD}",))
 _SIDECAR_RATING_SERIES_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}{RATING_SERIES_FIELD}",))
 _SIDECAR_LINK_EXTENDABLE_COLUMN = MappedColumns(("extensions.p_nom_extendable",))
+_SIDECAR_FORWARD_BOUND_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}p_max_pu",))
+_SIDECAR_STAND_IN_COLUMN = MappedColumns((f"{EXTENSIONS_PREFIX}has_stand_in_limit",))
 _SIDECAR_CARRIER_NOTE = "PLEXOS does not mark a line AC or DC; the sidecar carries AC"
 _SIDECAR_LENGTH_DERIVATION = "the line Length"
 _SIDECAR_LENGTH_NOTE = "Line carries no Length; the sidecar length defaults to 0.0"
@@ -320,6 +322,16 @@ _SIDECAR_EXTENDABLE_NOTE = "v1 is dispatch-only; the sidecar holds no build deci
 _LIMIT_MULTIPLE_DERIVATION = (
     "an Enforce Limits of Never, which lifts the rating off the line as a multiple of it"
 )
+_LIFTED_BOUNDS_DERIVATION = (
+    "an Enforce Limits of Never, which lifts the limit off the branch both ways, as a "
+    "multiple of the rating that the sidecar states"
+)
+_STAND_IN_LIMIT_DERIVATION = (
+    "an Enforce Limits of Never, which makes the limit of the branch a stand-in that never "
+    "binds and not the capacity of the branch"
+)
+_BOUNDS_NOTE = "PLEXOS enforces the limit of this line, so its forward flow stays at the rating"
+_STAND_IN_NOTE = "PLEXOS enforces the limit of this line, so the rating bounds the flow"
 _RATING_SERIES_DERIVATION = (
     "{property}, which the window dates, so a companion parquet states the share of the "
     "peak that each snapshot holds"
@@ -385,6 +397,8 @@ class _LinkMapping:
     base_power: Decision = maps_to(SiennaLinkCol.BASE_POWER, unit=UNIT_MVA)
     carrier: Decision = declares(_SIDECAR_CARRIER_COLUMN)
     p_nom_extendable: Decision = declares(_SIDECAR_LINK_EXTENDABLE_COLUMN)
+    p_max_pu: Decision = declares(_SIDECAR_FORWARD_BOUND_COLUMN)
+    has_stand_in_limit: Decision = declares(_SIDECAR_STAND_IN_COLUMN)
 
 
 @dataclass(frozen=True)
@@ -645,7 +659,7 @@ class _WindowValues(NamedTuple):
         """
         if self.rating_peak is None or self.rating_peak <= NO_FLOW:
             return None
-        if choose_limit_multiple(line.properties, self.limit) is not None or self.is_sampled:
+        if find_limit_multiple(line.properties, self.limit) is not None or self.is_sampled:
             return None
         if self.rating_property in line.banded:
             return None
@@ -872,7 +886,7 @@ def _report_zero_rating_limit(
     window: _WindowValues,
 ) -> None:
     """Say so where a limit that PLEXOS never enforces stays at zero in PyPSA."""
-    if rating != NO_FLOW or choose_limit_multiple(line.properties, window.limit) is None:
+    if rating != NO_FLOW or find_limit_multiple(line.properties, window.limit) is None:
         return
     _report_unenforced_limit(
         translated, reporter, line, _ZERO_RATING, _ZERO_RATING_LIMIT_NOTE, window
@@ -908,7 +922,7 @@ def _report_branch_limit(
     window: _WindowValues,
 ) -> None:
     """Say so where a branch that is no Sienna Line keeps a limit PLEXOS never enforces."""
-    if choose_limit_multiple(line.properties, window.limit) is None:
+    if find_limit_multiple(line.properties, window.limit) is None:
         return
     _report_unenforced_limit(translated, reporter, line, _BRANCH_LIMIT, note, window)
 
@@ -1033,6 +1047,8 @@ def _build_link_extension(line: StagedLine, mapping: _LinkMapping) -> Controllab
         carrier=mapping.carrier.value,
         p_nom_extendable=mapping.p_nom_extendable.value,
         marginal_cost=line.properties.get(PlexosProperty.WHEELING_CHARGE),
+        p_max_pu=mapping.p_max_pu.value,
+        has_stand_in_limit=mapping.has_stand_in_limit.value,
     )
 
 
@@ -1127,7 +1143,7 @@ def _derive_num_parallel(line: StagedLine) -> Decision:
 
 def _derive_limit_multiple(line: StagedLine, window: _WindowValues) -> Decision:
     """The multiple that lifts the limit off a line whose rating PLEXOS never enforces."""
-    multiple = choose_limit_multiple(line.properties, window.limit)
+    multiple = find_limit_multiple(line.properties, window.limit)
     if multiple is None:
         return Decision.unreported(None)
     source = SourceValue(
@@ -1207,6 +1223,8 @@ def _derive_link(line: StagedLine, window: _WindowValues) -> _LinkMapping:
         loss=Decision.default(loss_curve_value(0.0), _LOSS_NOTE),
         carrier=Decision.default(PyPSACarrier.AC, _SIDECAR_CARRIER_NOTE),
         p_nom_extendable=Decision.default(_NOT_EXTENDABLE, _SIDECAR_EXTENDABLE_NOTE),
+        p_max_pu=_derive_forward_bound(line, window),
+        has_stand_in_limit=_derive_stand_in_limit(line, window),
     )
 
 
@@ -1458,7 +1476,6 @@ def _report_link_losses(
     bound_property = _choose_bound_property(line, window)
     _report_static_rating_below_zero(translated, reporter, line, bound_property)
     _report_unread_dated_limit(translated, reporter, line, window, bound_property)
-    _report_branch_limit(translated, reporter, line, _LINK_LIMIT_NOTE, window)
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
@@ -1688,14 +1705,57 @@ class _FlowBound(NamedTuple):
 
 
 def _derive_ratings(line: StagedLine, window: _WindowValues) -> Decision:
-    """The rating and the operational flow limit of a transport line, in megawatts."""
+    """The rating and the operational flow limit of a transport line, in megawatts.
+
+    A line whose limit PLEXOS never enforces states the limit at the rating times the
+    multiple the sidecar carries, so the reader of the sidecar reads the rating back as the
+    capacity of the branch and the limit binds nowhere.
+    """
     bound = _choose_flow_bound(line, window)
     if bound is None:
         return _derive_unrated_ratings(line)
+    multiple = find_limit_multiple(line.properties, window.limit) or 1.0
+    forward = bound.megawatts * multiple
+    reverse = _build_reverse_bound(line, bound, window) * multiple
+    derivation = _LIMITS_DERIVATION if multiple == 1.0 else _LIFTED_LIMITS_DERIVATION
     return Decision.derived(
-        _build_ratings(bound.megawatts, _build_reverse_bound(line, bound, window)),
+        _build_ratings(forward, reverse),
         _build_bound_sources(line, bound, window),
-        _LIMITS_DERIVATION,
+        derivation,
+    )
+
+
+def _derive_forward_bound(line: StagedLine, window: _WindowValues) -> Decision:
+    """The multiple of the rating that the forward flow of the branch reaches.
+
+    The reader of the sidecar reads the capacity of the branch as the flow limit over this
+    multiple, and it reads the reverse bound as a share of that capacity, so one field
+    lifts the limit both ways.
+    """
+    multiple = find_limit_multiple(line.properties, window.limit)
+    if multiple is None:
+        return Decision.default(None, _BOUNDS_NOTE)
+    return Decision.derived(
+        multiple, [_build_enforcement_source(line, window)], _LIFTED_BOUNDS_DERIVATION
+    )
+
+
+def _derive_stand_in_limit(line: StagedLine, window: _WindowValues) -> Decision:
+    """Whether the limit of the branch is a stand-in that never binds."""
+    if find_limit_multiple(line.properties, window.limit) is None:
+        return Decision.default(None, _STAND_IN_NOTE)
+    return Decision.derived(
+        True, [_build_enforcement_source(line, window)], _STAND_IN_LIMIT_DERIVATION
+    )
+
+
+def _build_enforcement_source(line: StagedLine, window: _WindowValues) -> SourceValue:
+    """The Enforce Limits the window reads, as the source of a decision that reads it."""
+    return SourceValue(
+        PlexosClass.LINE,
+        line.name,
+        PlexosProperty.ENFORCE_LIMITS,
+        find_enforcement(line.properties, window.limit),
     )
 
 

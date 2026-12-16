@@ -236,9 +236,9 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the log contains "state an Enforce Limits of Never and reach no Sienna Line"
 
-  Scenario: a limit the model never enforces still binds a branch that is no Sienna Line
-    A Sienna TwoTerminalGenericHVDCLine states a rating that no sidecar field turns off, so
-    the limit stays and the line is named.
+  Scenario: a limit the model never enforces lifts off a branch that is no Sienna Line
+    A Sienna TwoTerminalGenericHVDCLine states no multiple of its rating, so the sidecar
+    states the multiple and the link keeps the rating as its capacity alone.
     Given a Plexos model
     And the model contains region "Grid"
     And the model contains node "North" in region "Grid" with voltage 230
@@ -247,7 +247,9 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model contains property "Enforce Limits" of 0 on line "North_South"
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the log contains "state an Enforce Limits of Never and reach no Sienna Line"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 900
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_max_pu" is 1000000
+    And the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1000000
 
   Scenario: a limit the model always enforces leaves the Line at its rating
     Given a Plexos model
@@ -591,7 +593,7 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the PyPSA network "outputs/network.nc" line "North_South" attribute "b" is 0
 
   @slow @fork_unsafe
-  Scenario: a demand whose data file the source did not read writes no load
+  Scenario: a demand whose data file staged no series writes no load
     The number the XML states beside a file reference is a placeholder, so writing it would
     give a load of 0 MW that the model never meant.
     Given a Plexos model
@@ -602,5 +604,5 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has 0 loads
-    And the log contains "name a Data File for their Load that the source did not read"
-    And the file "decisions.md" contains "names the Data File Demand\DE00.csv for its Load, which the source did not read"
+    And the log contains "name a Data File for their Load that staged no series"
+    And the file "decisions.md" contains "names the Data File Demand\DE00.csv for its Load, which staged no series for it"

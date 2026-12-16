@@ -85,14 +85,14 @@ log = logging.getLogger(__name__)
 
 _NO_BUS_NOTE = "a generator on no node has no bus to connect to"
 _FILE_BACKED_NOTE = (
-    "Max Capacity names a data file that the source did not read, so the generator "
+    "Max Capacity names a data file that staged no series, so the generator "
     "has no p_nom to size it or to per-unitise its availability against"
 )
 _RETIRED_NOTE = "Units = 0 and no Max Units Built marks a retired generator"
 _CATEGORY_DERIVATION = "a PyPSA generator carries one carrier, so the category travels beside it"
 NO_NODE_GROUP = SkipGroup("Generator(s)", "sit on no Node", "so each has no bus and is left out")
 FILE_BACKED_GROUP = SkipGroup(
-    "Generator(s)", "read Max Capacity from a data file that the source did not read"
+    "Generator(s)", "read Max Capacity from a data file that staged no series"
 )
 RETIRED_GROUP = SkipGroup(
     "Generator(s)", "state Units = 0 and no Max Units Built", "so each is retired and left out"

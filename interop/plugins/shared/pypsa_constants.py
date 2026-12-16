@@ -557,6 +557,10 @@ class ReverseTimeSeriesMetadataCol:
     SOURCE_SERIES_NAME = "source_series_name"
     SCALING_FACTOR = "scaling_factor"
     OFFSET = "offset"
+    # The smallest staged value the sink reads. It clamps a smaller one at this value before
+    # it scales it, so a source that states a value no destination attribute can hold writes
+    # the nearest value that it can. Null leaves every staged value as it stands.
+    LOWEST_SOURCE_VALUE = "lowest_source_value"
     RESOLUTION_SECONDS = "resolution_seconds"
     INITIAL_TIMESTAMP = "initial_timestamp"
     LENGTH = "length"
@@ -752,6 +756,7 @@ REVERSE_TIME_SERIES_METADATA_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] 
     ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME: pl.Utf8,
     ReverseTimeSeriesMetadataCol.SCALING_FACTOR: pl.Float64,
     ReverseTimeSeriesMetadataCol.OFFSET: pl.Float64,
+    ReverseTimeSeriesMetadataCol.LOWEST_SOURCE_VALUE: pl.Float64,
     ReverseTimeSeriesMetadataCol.RESOLUTION_SECONDS: pl.Int64,
     ReverseTimeSeriesMetadataCol.INITIAL_TIMESTAMP: pl.Utf8,
     ReverseTimeSeriesMetadataCol.LENGTH: pl.Int64,

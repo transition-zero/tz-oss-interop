@@ -101,7 +101,7 @@ _P_SET_NOTE = "Region carries no scalar Load; p_set defaults to 0.0"
 _NODE_P_SET_NOTE = "Node carries no scalar Load; p_set defaults to 0.0"
 _PROFILE_DERIVATION = "file-backed Load profile -> loads_t.p_set"
 _UNREAD_PROFILE_NOTE = (
-    "names the Data File {file} for its Load, which the source did not read. The number the "
+    "names the Data File {file} for its Load, which staged no series for it. The number the "
     "XML states beside that reference is a placeholder, so the demand is left out"
 )
 _UNNAMED_FILE = "that the model does not name"
@@ -241,7 +241,7 @@ def _report_unread_load_files(
     owner_class: PlexosClass,
     unread: set[str],
 ) -> None:
-    """Leave out each demand whose data file the source did not read, and warn once.
+    """Leave out each demand whose data file staged no series for it, and warn once.
 
     A demand of 0 MW that the model never stated solves as no demand at all, so a named gap
     is the safer answer.
@@ -255,7 +255,7 @@ def _report_unread_load_files(
             _UNREAD_PROFILE_NOTE.format(file=files.get(owner, _UNNAMED_FILE)),
         )
     log.warning(
-        "plexos: %d %s(s) name a Data File for their Load that the source did not read, so "
+        "plexos: %d %s(s) name a Data File for their Load that staged no series, so "
         "each demand is left out: %s",
         len(unread),
         owner_class,

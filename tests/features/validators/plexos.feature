@@ -21,6 +21,38 @@ Feature: the PLEXOS validators name what a model leaves out of a marginal cost
     And the file "validation-report.md" contains "states no Heat Rate and no Heat Rate Incr"
     And the log contains "burn a fuel and state no heat rate"
 
+  Scenario: a generator that states a heat rate of zero is named
+    A heat rate of zero burns no fuel, so it costs the generator what an absent heat rate
+    costs it: the fuel term and the carbon term both read 0.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North"
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains generator "GasPlant" with "node=North_Node, fuel=Natural Gas, Max Capacity=500, Heat Rate=0"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run validate against the Plexos model "inputs/model.xml"
+    Then the file "validation-report.md" contains "states no Heat Rate and no Heat Rate Incr above 0"
+    And the log contains "state no heat rate above 0"
+
+  Scenario: a fuel that a generator states but does not burn is named nowhere
+    The translation burns the first fuel a generator names, and only where it states a heat
+    rate, so a generator that states no heat rate takes the heat rate finding alone.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North"
+    And the model contains fuel "Natural Gas" that states no price
+    And the model contains generator "GasPlant" with "node=North_Node, fuel=Natural Gas, Max Capacity=500, VO&M Charge=2"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run validate against the Plexos model "inputs/model.xml"
+    Then the file "validation-report.md" contains "states no Heat Rate and no Heat Rate Incr above 0"
+    And the file "validation-report.md" does not contain "states no Price, as a value and as a series"
+
   Scenario: a fuel that a generator burns and that carries no price is named
     Given a Plexos model
     And the model contains region "North"

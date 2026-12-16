@@ -141,7 +141,7 @@ _MAX_ACTIVE_POWER_PROFILE_DERIVATION = "the peak of the Load profile"
 _MAX_ACTIVE_POWER_NOTE = "the object carries no scalar Load; max_active_power defaults to 0.0"
 _PROFILE_DERIVATION = "file-backed Load profile -> a max_active_power time series"
 _UNREAD_PROFILE_NOTE = (
-    "names the Data File {file} for its Load, which the source did not read. The number the "
+    "names the Data File {file} for its Load, which staged no series for it. The number the "
     "XML states beside that reference is a placeholder, so the demand is left out"
 )
 _UNNAMED_FILE = "that the model does not name"
@@ -456,8 +456,19 @@ def _series_stats(state: State, key: tuple[str, str]) -> dict[str, _ProfileStats
             float(row["peak"]), float(row["lowest"]), float(first_by_name[row["component"]])
         )
         for row in extremes.iter_rows(named=True)
-        if row["component"] in first_by_name
+        if row["component"] in first_by_name and _has_numbers(row, first_by_name)
     }
+
+
+def _has_numbers(row: dict[str, Any], first_by_name: dict[str, Any]) -> bool:
+    """Whether one component states a number at every snapshot the statistics read.
+
+    A profile of nulls alone states no demand, so the owner counts as one that staged no
+    series and its demand is left out rather than read as 0 MW.
+    """
+    return all(
+        value is not None for value in (row["peak"], row["lowest"], first_by_name[row["component"]])
+    )
 
 
 class _LoadProfiles(NamedTuple):
@@ -493,10 +504,11 @@ def _report_unread_load_files(
     owner_class: PlexosClass,
     unread: set[str],
 ) -> None:
-    """Leave out each demand whose data file the source did not read, and warn once.
+    """Leave out each demand whose data file staged no series for it, and warn once.
 
     A demand of 0 MW that the model never stated solves as no demand at all, so a named gap
-    is the safer answer.
+    is the safer answer. The file is absent, or it states no row, or its layout names no
+    column for this owner, and the source reports which of the three it read.
     """
     if not unread:
         return
@@ -510,7 +522,7 @@ def _report_unread_load_files(
             ),
         )
     log.warning(
-        "plexos: %d %s(s) name a Data File for their Load that the source did not read, so "
+        "plexos: %d %s(s) name a Data File for their Load that staged no series, so "
         "each demand is left out: %s",
         len(unread),
         owner_class,

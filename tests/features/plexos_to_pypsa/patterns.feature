@@ -72,6 +72,28 @@ Feature: a PLEXOS data file that gives a value for each pattern expands onto the
     Then the load time series "outputs/load_ts.json" for "Grid_Node" at hour 1 is 10
     And the load time series "outputs/load_ts.json" for "Grid_Node" at hour 2 is 50
 
+  Scenario: a Timeslice whose data file the package omits reaches the validation report
+    The calendar reads the file of a Timeslice itself, so the report names it only where the
+    source records every file it read no row from.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model names data file "DayTypes" at "Load_TimeSlice.csv" but the package omits it
+    And the model contains timeslice "WD" read from data file "DayTypes"
+    And the model contains data file "Demand" at "Load_Load.csv" with rows:
+      | NAME      | PATTERN | VALUE |
+      | Grid_Node | WD,H1   | 10    |
+    And the model contains load "Grid_Node" with peak 10 from data file "Demand"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a step plugin "dump_time_series" that writes a source_time_series frame to JSON
+    And a project-local pipeline "resolve-ts" that stages plexos for model "Plan" in 2026 and dumps a time series
+    When I stage "inputs/model.xml" through "resolve-ts" dumping series "Node"/"Load" to "outputs/load_ts.json" with system output "outputs/system.json"
+    Then the file "validation-report.md" contains "Load_TimeSlice.csv"
+    And the file "validation-report.md" contains "read no file there"
+    And the file "validation-report.md" contains "Timeslice WD Include"
+
   Scenario: a Timeslice that states a pattern of its own chooses the days in a range
     Given a Plexos model
     And the model contains region "Grid"

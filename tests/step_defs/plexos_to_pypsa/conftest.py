@@ -865,6 +865,22 @@ def assert_property_dump_without_data_file(path: str, obj: str, property_name: s
     )
 
 
+@then(
+    parsers.parse(
+        'the property dump "{path}" has data file "{data_file}" for "{obj}" "{property_name}"'
+    )
+)
+def assert_property_dump_data_file(path: str, data_file: str, obj: str, property_name: str) -> None:
+    data_files = [
+        row["data_file"]
+        for row in _dump_rows(path)
+        if row.get("child_object") == obj and row.get("property") == property_name
+    ]
+    assert data_file in data_files, (
+        f"expected {obj!r} {property_name!r} in {path} to read {data_file!r}; got {data_files!r}"
+    )
+
+
 @then(parsers.parse('the resolved property "{path}" for "{obj}" "{property_name}" is {value:g}'))
 def assert_resolved_property(path: str, obj: str, property_name: str, value: float) -> None:
     rows = _dump_rows(path)

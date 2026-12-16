@@ -445,7 +445,26 @@ Feature: PLEXOS to Sienna, in one hop
     And every time series association in the written Sienna system is valid SiennaSchemas 0.2
     And the file "decisions.md" contains "file-backed Load profile -> a max_active_power time series"
 
-  Scenario: a Load object whose data file the source did not read writes no PowerLoad
+  Scenario: a demand whose data file states no number at any row writes no PowerLoad
+    A file of blank cells states no demand, so the demand is left out rather than read as
+    0 MW or as the placeholder the XML states beside the reference.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "Demand" at "Demand/DE00.csv" with rows:
+      | Year | Month | Day | Period | Value |
+      | 2024 | 1     | 1   | 1      |       |
+      | 2024 | 1     | 1   | 2      |       |
+    And the model contains load "Grid_Node" with peak 30000 from data file "Demand"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with 0 components of type "PowerLoad"
+    And the log contains "name a Data File for their Load that staged no series"
+
+  Scenario: a Load object whose data file staged no series writes no PowerLoad
     The number the XML states beside a file reference is a placeholder, so writing it would
     give a demand of 0 MW that the model never meant.
     Given a Plexos model
@@ -458,8 +477,8 @@ Feature: PLEXOS to Sienna, in one hop
       | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the file "outputs/system.json" parses as JSON with 0 components of type "PowerLoad"
-    And the log contains "name a Data File for their Load that the source did not read"
-    And the file "decisions.md" contains "names the Data File Demand/DE00.csv for its Load, which the source did not read"
+    And the log contains "name a Data File for their Load that staged no series"
+    And the file "decisions.md" contains "names the Data File Demand/DE00.csv for its Load, which staged no series for it"
 
   Scenario: a Load object profile keeps its own start when a Node load profile starts on another day
     Given a Plexos model

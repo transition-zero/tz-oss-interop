@@ -138,12 +138,26 @@ def _build_variable_refs(tables: RowsByTable, paths: dict[str, str]) -> dict[str
 
 def _build_data_file_refs(tables: RowsByTable, paths: dict[str, str]) -> dict[str, ProfileRef]:
     """Map each t_data id tagged to a Data File to that file, as the whole of the value."""
+    names = build_name_lookup(tables, OBJECT_TABLE, OBJECT_ID).by_id
     tags = _build_tags_by_data(tables, PlexosClass.DATA_FILE)
     return {
-        data_id: ProfileRef(paths[obj], False, None)
+        data_id: ProfileRef(_choose_data_file_path(obj, paths, names), False, None)
         for data_id, obj in tags.items()
-        if obj in paths
     }
+
+
+def _choose_data_file_path(obj: str, paths: dict[str, str], names: dict[str, Any]) -> str:
+    """The file one Data File object names, or the name of the object where it names none.
+
+    A Data File that states no ``Filename`` still means that the value reads a file, and the
+    number the XML states beside the reference is a placeholder. Keeping the object name as
+    the path makes the source read no file of that name and report it, so the value is left
+    out rather than reaching the destination as that placeholder.
+    """
+    path = paths.get(obj)
+    if path is not None:
+        return path
+    return str(names.get(obj, obj))
 
 
 def _build_variable_csv_paths(
