@@ -131,6 +131,35 @@ Feature: the PLEXOS validators name what a model leaves out of a marginal cost
     Then the file "validation-report.md" contains "states no Production Rate"
     And the log contains "name an Emission and state no Production Rate"
 
+  Scenario: a generator that states a Heat Rate Base and a capacity raises no finding
+    The translation spreads one hour of the base over the rated capacity, so the generator
+    reads a rate and prices its fuel on it.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North"
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains generator "BasePlant" with "node=North_Node, fuel=Natural Gas, Max Capacity=200, Heat Rate Base=800"
+    And the model is saved as "inputs/base.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run validate against the Plexos model "inputs/base.xml"
+    Then the file "validation-report.md" does not contain "plexos_fuel_costs"
+
+  Scenario: a generator that states a Heat Rate Base and no capacity is named
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North"
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains generator "BasePlant" with "node=North_Node, fuel=Natural Gas, Rating=150, Heat Rate Base=800"
+    And the model is saved as "inputs/nocapacity.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run validate against the Plexos model "inputs/nocapacity.xml"
+    Then the file "validation-report.md" contains "the heat rate that the translation reads is not above 0"
+    And the log contains "burn a fuel and read no heat rate above 0"
+
   Scenario: a priced fuel with a heat rate and a production rate raises no finding
     Given a Plexos model
     And the model contains region "North"

@@ -17,7 +17,6 @@ from typing import Any
 
 from interop.plugins.shared.constants import UNIT_MW
 from interop.plugins.shared.plexos_constants import (
-    HEAT_RATE_PROPERTIES,
     PlexosClass,
     PlexosObjectCol,
     PlexosProperty,
@@ -30,6 +29,11 @@ from interop.plugins.shared.plexos_pypsa_translations._expansion import (
     derive_p_nom,
 )
 from interop.plugins.shared.plexos_pypsa_translations._generator_lookups import Lookups
+from interop.plugins.shared.plexos_pypsa_translations._heat_rate import (
+    SpreadBase,
+    find_unspread_base,
+    read_heat_rate,
+)
 from interop.plugins.shared.plexos_pypsa_translations._lifespan import NO_LIFESPAN, Lifespan
 from interop.plugins.shared.plexos_pypsa_translations.constants import (
     DEFAULT_P_MIN_PU,
@@ -67,6 +71,7 @@ class ThermalCostTerms:
     is_priced_by_date: bool
     heat_rate: float
     heat_rate_property: str
+    spread: SpreadBase | None
     vom: float
     carbon: CarbonTerm | None
     marginal_cost: float
@@ -208,6 +213,7 @@ class GeneratorMapping:
     carrier: str
     fuel: FuelUse | None
     discarded_fuels: tuple[str, ...]
+    unspread_heat_rate_base: float | None
     units: float
     p_nom: float
     minimum: MinimumGeneration
@@ -251,6 +257,7 @@ def derive_generator(source: SourceGenerator, node: str, lookups: Lookups) -> Ge
         carrier=build_carrier(fuels, source.props, source.category),
         fuel=fuel,
         discarded_fuels=tuple(fuels[1:]),
+        unspread_heat_rate_base=find_unspread_base(source.props),
         units=source.units,
         p_nom=source.p_nom,
         minimum=minimum,
@@ -301,6 +308,7 @@ class FuelUse:
     heat_rate: float
     heat_rate_property: str
     heat_rate_base: float
+    spread: SpreadBase | None
     emission: PricedEmission | None
     production_rate: float | None
 
@@ -321,7 +329,7 @@ def _read_fuel_price(fuel_name: str, lookups: Lookups) -> _FuelPrice:
 
 
 def _fuel_use(source: SourceGenerator, fuel_name: str | None, lookups: Lookups) -> FuelUse | None:
-    heat_rate = _read_heat_rate(source.props)
+    heat_rate = read_heat_rate(source.props)
     if fuel_name is None or heat_rate is None:
         return None
     fuel_props = lookups.fuel_props.get(fuel_name, {})
@@ -333,25 +341,10 @@ def _fuel_use(source: SourceGenerator, fuel_name: str | None, lookups: Lookups) 
         heat_rate=heat_rate.value,
         heat_rate_property=heat_rate.property_name,
         heat_rate_base=_value(source.props, PlexosProperty.HEAT_RATE_BASE, 0.0),
+        spread=heat_rate.spread,
         emission=_priced_emission(fuel_name, lookups),
         production_rate=_optional(fuel_props, PlexosProperty.PRODUCTION_RATE),
     )
-
-
-@dataclass(frozen=True)
-class _HeatRate:
-    """The heat rate driving marginal cost, and which PLEXOS property supplied it."""
-
-    value: float
-    property_name: str
-
-
-def _read_heat_rate(props: dict[str, float]) -> _HeatRate | None:
-    for property_name in HEAT_RATE_PROPERTIES:
-        value = _optional(props, property_name)
-        if value is not None:
-            return _HeatRate(value, property_name)
-    return None
 
 
 def _priced_emission(fuel_name: str, lookups: Lookups) -> PricedEmission | None:
@@ -377,7 +370,7 @@ def build_carrier(fuels: Sequence[str], props: dict[str, float], category: str) 
 
 def find_burned_fuel(fuels: Sequence[str], props: dict[str, float]) -> str | None:
     """The first Fuel a generator names, where it states a heat rate to burn it at."""
-    if not fuels or _read_heat_rate(props) is None:
+    if not fuels or read_heat_rate(props) is None:
         return None
     return fuels[0]
 
@@ -531,6 +524,7 @@ def _thermal_cost_terms(fuel: FuelUse, vom: float) -> ThermalCostTerms:
         is_priced_by_date=fuel.is_priced_by_date,
         heat_rate=fuel.heat_rate,
         heat_rate_property=fuel.heat_rate_property,
+        spread=fuel.spread,
         vom=vom,
         carbon=carbon,
         marginal_cost=fuel.price * fuel.heat_rate + vom + (carbon.adder if carbon else 0.0),
@@ -551,9 +545,15 @@ def _carbon_term(fuel: FuelUse) -> CarbonTerm | None:
 
 
 def _efficiency(fuel: FuelUse | None, p_nom: float) -> float | None:
+    """The MWh out for each GJ in, over the whole of the rated output.
+
+    A heat rate spread from the base already holds the base, so adding it again would count
+    the same fuel twice.
+    """
     if fuel is None or not p_nom:
         return None
-    fuel_input = fuel.heat_rate_base + fuel.heat_rate * p_nom
+    base = 0.0 if fuel.spread is not None else fuel.heat_rate_base
+    fuel_input = base + fuel.heat_rate * p_nom
     if not fuel_input:
         return None
     return (p_nom / fuel_input) * _GJ_PER_MWH

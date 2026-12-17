@@ -27,6 +27,7 @@ from interop.plugins.shared.constants import (
     UNIT_DOLLARS_PER_MW,
     UNIT_DOLLARS_PER_MW_YEAR,
     UNIT_DOLLARS_PER_MWH,
+    UNIT_GJ_PER_MWH,
     UNIT_HOURS,
     UNIT_MVA,
     UNIT_MW,
@@ -48,6 +49,7 @@ from interop.plugins.shared.plexos_pypsa_translations._expansion import (
 from interop.plugins.shared.plexos_pypsa_translations._generator_decisions import (
     decide_generator,
     record_generator_source_notes,
+    warn_about_discarded_fuels,
 )
 from interop.plugins.shared.plexos_pypsa_translations._generator_derivation import (
     GeneratorMapping,
@@ -76,6 +78,7 @@ from interop.plugins.shared.plexos_pypsa_translations._storage_turbines import (
     storage_turbine_names,
 )
 from interop.plugins.shared.plexos_pypsa_translations.constants import (
+    AVERAGE_HEAT_RATE,
     MARGINAL_COST_CARBON_TERM,
     START_UP_COST_FUEL_TERM,
 )
@@ -221,6 +224,7 @@ _START_UP_COLUMN = MappedColumns((_START_UP_ATTRIBUTE,), UNIT_DOLLARS)
 _CARBON_TERM_ATTRIBUTE = f"{SiennaThermalGeneratorCol.OPERATION_COST} carbon term"
 _START_FUEL_TERM_ATTRIBUTE = f"{SiennaThermalGeneratorCol.OPERATION_COST}.start_up fuel term"
 _CARBON_TERM_COLUMN = MappedColumns((_CARBON_TERM_ATTRIBUTE,), UNIT_DOLLARS_PER_MWH)
+_AVERAGE_HEAT_RATE_COLUMN = MappedColumns((AVERAGE_HEAT_RATE,), UNIT_GJ_PER_MWH)
 _START_FUEL_TERM_COLUMN = MappedColumns((_START_FUEL_TERM_ATTRIBUTE,), UNIT_DOLLARS)
 
 
@@ -368,6 +372,7 @@ def map_generators(
         dated_scale_by_name,
     )
     _report_left_out(recorder, skipped)
+    warn_about_discarded_fuels(mapped)
     warn_about_dropped_builds(expansion for expansion in kept_expansions)
     fuel_prices = build_fuel_price_series(state, mapped)
     return TranslatedGenerators(
@@ -669,7 +674,7 @@ def _megawatts(per_unit: float, base_power: float) -> float:
 def _row_for(translated: _Translated, reporter: SiennaComponentReporter) -> dict[str, Any]:
     mapping = translated.mapping
     name = mapping.name
-    _record_cost_terms(reporter, mapping)
+    _record_cost_terms(reporter, translated)
     if translated.sienna_type == SiennaComponent.THERMAL_STANDARD:
         thermal = _derive_thermal(translated)
         reporter.record_mapping(name, thermal)
@@ -690,13 +695,16 @@ def _row_for(translated: _Translated, reporter: SiennaComponentReporter) -> dict
     return row
 
 
-def _record_cost_terms(reporter: SiennaComponentReporter, mapping: GeneratorMapping) -> None:
-    """The carbon and start-fuel terms precede the values that cite them as sources."""
-    decisions = decide_generator(mapping)
+def _record_cost_terms(reporter: SiennaComponentReporter, translated: _Translated) -> None:
+    """The heat rate, the carbon and the start fuel precede the values that cite them."""
+    name = translated.mapping.name
+    decisions = decide_generator(translated.mapping)
+    if decisions.average_heat_rate is not None:
+        reporter.record(name, _AVERAGE_HEAT_RATE_COLUMN, decisions.average_heat_rate)
     if decisions.carbon is not None:
-        reporter.record(mapping.name, _CARBON_TERM_COLUMN, decisions.carbon)
+        reporter.record(name, _CARBON_TERM_COLUMN, _in_sienna_words(decisions.carbon, translated))
     if decisions.start_fuel is not None:
-        reporter.record(mapping.name, _START_FUEL_TERM_COLUMN, decisions.start_fuel)
+        reporter.record(name, _START_FUEL_TERM_COLUMN, decisions.start_fuel)
 
 
 def _start_up_decision(translated: _Translated) -> Decision:
@@ -877,6 +885,7 @@ def _cost_decision(translated: _Translated) -> Decision:
 # What the shared reading calls a term it derived earlier, and what Sienna calls it here.
 _TERM_IN_SIENNA_WORDS: dict[str, str] = {
     MARGINAL_COST_CARBON_TERM: _CARBON_TERM_ATTRIBUTE,
+    AVERAGE_HEAT_RATE: AVERAGE_HEAT_RATE,
     START_UP_COST_FUEL_TERM: _START_FUEL_TERM_ATTRIBUTE,
 }
 

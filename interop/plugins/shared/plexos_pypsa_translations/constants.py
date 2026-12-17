@@ -53,6 +53,9 @@ MAX_RAMP_LIMIT_PU: float = 1.0
 MARGINAL_COST_CARBON_TERM: str = "marginal_cost carbon term"
 """Names the carbon part of marginal_cost in the audit trail; PyPSA has no such column."""
 
+AVERAGE_HEAT_RATE: str = "average heat rate"
+"""Names a Heat Rate Base spread over the rated capacity; neither framework has a column."""
+
 START_UP_COST_FUEL_TERM: str = "start_up_cost fuel term"
 """Names what a start's fuel costs in the audit trail; PyPSA has no such column."""
 

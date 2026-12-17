@@ -540,7 +540,7 @@ mappings file gives that fuel the type `ThermalStandard`.
 | `time_at_status` | h | `10000.0`, because PLEXOS states no prior on-time | `default` |
 | `must_run` | | not written | `dropped` |
 | `status` | | `ONLINE` | `default` |
-| `operation_cost.variable_operation_cost` | $/MWh | `fuel price × Heat Rate + VO&M Charge`, and the carbon term if there is one | `derived` |
+| `operation_cost.variable_operation_cost` | $/MWh | `fuel price × heat rate + VO&M Charge`, and the carbon term if there is one. The heat rate is the first that the generator states, else `Heat Rate Base` ÷ `Max Capacity` | `derived` |
 | `operation_cost.start_up` | $ | `Start Cost`, the cold start band | `direct` |
 | `operation_cost.shut_down` | $ | `0.0`, because PLEXOS prices only starts | `default` |
 | `operation_cost.fixed` | $ | `0.0` | `default` |
@@ -765,8 +765,11 @@ The translator carries your fuel names as your model spells them, so two fuels t
 chemistry at two regional prices need two rows in your mappings file. Give both the same
 Sienna type.
 
-A generator that burns more than one fuel keeps its first fuel. The rest are `dropped`, and
-`decisions.md` names each one.
+A generator that burns more than one fuel keeps its first fuel. Sienna holds one cost curve
+for each generator, and a blend needs the share of each fuel in the fuel input, which PLEXOS
+states on nothing the translation reads. So each fuel after the first reaches no cost.
+`decisions.md` records it as not mapped, naming the generator and the fuel, and the run
+writes one warning that names a few of them.
 
 Three readings of a model take a cost term off a generator, and each one looks the same in
 the cost. Only the first reading leaves the generator at its `VO&M Charge` alone. The
@@ -782,6 +785,13 @@ validator `plexos_fuel_costs` names the three apart:
 The translation reads the first heat rate that the generator states, and `Heat Rate Incr`
 comes before `Heat Rate`. So a generator of a `Heat Rate Incr` of 0 and a `Heat Rate` of 8
 takes the first finding, because the translation reads the 0.
+
+A generator that states neither reads `Heat Rate Base` ÷ `Max Capacity`, in GJ/MWh. PLEXOS
+states the base in GJ for each hour that the unit runs, whatever its output, and Sienna holds
+no such term, so the translation spreads one hour of the base over the rated capacity. The
+value is exact at full output and too low below it. `decisions.md` records the rate as an
+event of its own, and the fuel term and the carbon term both cite it. A generator that states
+a base and no `Max Capacity` reads no rate at all, so it takes the first finding.
 
 A heat rate below zero and a production rate below zero each take a finding of their own,
 which names the value that the model states. So a value below zero is apart from a value

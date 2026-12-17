@@ -8,6 +8,8 @@ arrives as a profile, which is a second event on a column already written.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +19,7 @@ from interop.plugins.shared.constants import (
     UNIT_DOLLARS_PER_MWH,
     UNIT_DOLLARS_PER_TONNE,
     UNIT_GJ,
+    UNIT_GJ_PER_HOUR,
     UNIT_GJ_PER_MWH,
     UNIT_HOURS,
     UNIT_KG_PER_GJ,
@@ -48,6 +51,7 @@ from interop.plugins.shared.plexos_pypsa_translations._lifespan import (
     derive_lifespan,
 )
 from interop.plugins.shared.plexos_pypsa_translations.constants import (
+    AVERAGE_HEAT_RATE,
     FULL_AVAILABILITY,
     MARGINAL_COST_CARBON_TERM,
     START_UP_COST_FUEL_TERM,
@@ -62,6 +66,9 @@ from interop.plugins.shared.plexos_pypsa_translations.decisions import (
     maps_to,
 )
 from interop.plugins.shared.pypsa_constants import PyPSAComponent, PyPSAGeneratorCol
+from interop.ports.warning_text import name_a_few
+
+log = logging.getLogger(__name__)
 
 _BUS_DERIVATION = "the Nodes membership names the bus"
 _THERMAL_CARRIER_DERIVATION = "the fuel names the carrier"
@@ -113,7 +120,24 @@ _UP_TIME_BEFORE_NOTE = (
 )
 _SHUT_DOWN_NOTE = "PLEXOS prices only starts, so shutting down is free"
 _EFFICIENCY_DERIVATION = "p_nom / (Heat Rate Base + Heat Rate Incr x p_nom) x 3.6"
-_DISCARDED_FUEL_NOTE = "a multi-fuel generator keeps its first fuel; this one is discarded"
+_SPREAD_BASE_DERIVATION = (
+    "Heat Rate Base / Max Capacity, which spreads a fuel input that does not vary with output "
+    "over the rated capacity, and is exact at full output"
+)
+_UNSPREAD_BASE_NOTE = (
+    "the generator states a Heat Rate Base and no Max Capacity to spread it over, so nothing "
+    "states the rate it burns its fuel at and it prices at its VO&M charge alone"
+)
+_DISCARDED_FUEL_WARNING = (
+    "plexos: %d Fuel(s) after the first of their generator reach no cost, because the "
+    "destination holds one cost for each generator and the model states no share of the fuel "
+    "input for each fuel. Each one: %s"
+)
+_DISCARDED_FUEL_NOTE = (
+    "the destination holds one cost for each generator and the model states no share of the "
+    "fuel input for each fuel, so the first fuel prices this generator and this one reaches "
+    "no cost"
+)
 
 # The value a p_max_pu event carries when the ceiling varies over the horizon.
 _PROFILE = "profile"
@@ -124,6 +148,8 @@ _P_MAX_PU_COLUMN = MappedColumns((PyPSAGeneratorCol.P_MAX_PU,))
 _CARBON_TERM_COLUMN = MappedColumns((MARGINAL_COST_CARBON_TERM,), UNIT_DOLLARS_PER_MWH)
 # What a start's fuel costs, on no destination column for the same reason.
 _START_FUEL_TERM_COLUMN = MappedColumns((START_UP_COST_FUEL_TERM,), UNIT_DOLLARS)
+# The rate a base-only generator burns its fuel at, which the cost and the carbon both cite.
+_AVERAGE_HEAT_RATE_COLUMN = MappedColumns((AVERAGE_HEAT_RATE,), UNIT_GJ_PER_MWH)
 
 
 @dataclass(frozen=True)
@@ -132,12 +158,14 @@ class GeneratorDecisions:
 
     name: str
     profile: Decision | None
+    average_heat_rate: Decision | None
     carbon: Decision | None
     start_fuel: Decision | None
     unpriced_start: bool
     discarded_start_fuel: bool
     discarded_start_fuels: tuple[str, ...]
     discarded_fuels: tuple[str, ...]
+    unspread_heat_rate_base: float | None
     bus: Decision = maps_to(PyPSAGeneratorCol.BUS)
     carrier: Decision = maps_to(PyPSAGeneratorCol.CARRIER)
     p_nom: Decision = maps_to(PyPSAGeneratorCol.P_NOM, unit=UNIT_MW)
@@ -165,12 +193,14 @@ def decide_generator(mapping: GeneratorMapping) -> GeneratorDecisions:
     return GeneratorDecisions(
         name=mapping.name,
         profile=_profile(mapping),
+        average_heat_rate=_average_heat_rate(mapping),
         carbon=_carbon(mapping),
         start_fuel=_start_fuel(mapping),
         unpriced_start=_has_unpriced_start(mapping),
         discarded_start_fuel=_has_discarded_start_fuel(mapping),
         discarded_start_fuels=_discarded_start_fuels(mapping),
         discarded_fuels=mapping.discarded_fuels,
+        unspread_heat_rate_base=mapping.unspread_heat_rate_base,
         bus=_bus(mapping),
         carrier=_carrier(mapping),
         p_nom=_p_nom(mapping),
@@ -194,6 +224,8 @@ def decide_generator(mapping: GeneratorMapping) -> GeneratorDecisions:
 def record_generator(reporter: ComponentReporter, decisions: GeneratorDecisions) -> None:
     """The carbon and start-fuel terms precede the values that cite them as sources."""
     name = decisions.name
+    if decisions.average_heat_rate is not None:
+        reporter.record(name, _AVERAGE_HEAT_RATE_COLUMN, decisions.average_heat_rate)
     if decisions.carbon is not None:
         reporter.record(name, _CARBON_TERM_COLUMN, decisions.carbon)
     if decisions.start_fuel is not None:
@@ -211,6 +243,16 @@ def record_generator_source_notes(reporter: Any, decisions: GeneratorDecisions) 
     could not be read from are readings of the model rather than of a destination.
     """
     name = decisions.name
+    if decisions.unspread_heat_rate_base is not None:
+        reporter.record_dropped(
+            _source(
+                name,
+                PlexosProperty.HEAT_RATE_BASE,
+                decisions.unspread_heat_rate_base,
+                UNIT_GJ_PER_HOUR,
+            ),
+            _UNSPREAD_BASE_NOTE,
+        )
     if decisions.unpriced_start:
         reporter.record_dropped(
             _source(name, PlexosProperty.START_COST, None, UNIT_DOLLARS), _START_UP_UNPRICED_NOTE
@@ -226,9 +268,16 @@ def record_generator_source_notes(reporter: Any, decisions: GeneratorDecisions) 
             _DISCARDED_START_FUEL_CHOICE_NOTE,
         )
     for fuel_name in decisions.discarded_fuels:
-        reporter.record_skipped(
+        reporter.record_dropped(
             _source(name, PlexosCollection.FUELS, fuel_name), _DISCARDED_FUEL_NOTE
         )
+
+
+def warn_about_discarded_fuels(mappings: Iterable[GeneratorMapping]) -> None:
+    """One warning for every Fuel after the first, naming its generator and the Fuel."""
+    named = [f"{mapping.name} ({fuel})" for mapping in mappings for fuel in mapping.discarded_fuels]
+    if named:
+        log.warning(_DISCARDED_FUEL_WARNING, len(named), name_a_few(named))
 
 
 def _source(name: str, attribute: str, value: object, unit: str | None = None) -> SourceValue:
@@ -307,7 +356,7 @@ def _thermal_cost_sources(name: str, terms: ThermalCostTerms) -> list[SourceValu
             terms.fuel_price,
             UNIT_DOLLARS_PER_GJ,
         ),
-        _source(name, terms.heat_rate_property, terms.heat_rate, UNIT_GJ_PER_MWH),
+        _heat_rate_source(name, terms),
         _source(name, PlexosProperty.VOM_CHARGE, terms.vom, UNIT_DOLLARS_PER_MWH),
     ]
     if terms.carbon is not None:
@@ -354,8 +403,30 @@ def _emission_sources(carbon: CarbonTerm) -> list[SourceValue]:
     ]
 
 
+def _average_heat_rate(mapping: GeneratorMapping) -> Decision | None:
+    """A Heat Rate Base spread over the rated capacity, which the cost terms then cite."""
+    terms = mapping.cost.thermal_terms
+    if terms is None or terms.spread is None:
+        return None
+    return Decision.derived(
+        terms.heat_rate,
+        [
+            _source(
+                mapping.name, PlexosProperty.HEAT_RATE_BASE, terms.spread.base, UNIT_GJ_PER_HOUR
+            ),
+            _source(mapping.name, PlexosProperty.MAX_CAPACITY, terms.spread.capacity, UNIT_MW),
+        ],
+        _SPREAD_BASE_DERIVATION,
+    )
+
+
 def _heat_rate_source(name: str, terms: ThermalCostTerms) -> SourceValue:
-    return _source(name, terms.heat_rate_property, terms.heat_rate, UNIT_GJ_PER_MWH)
+    """The rate the fuel burns at, as the stated property or as the rate spread from the base."""
+    if terms.spread is None:
+        return _source(name, terms.heat_rate_property, terms.heat_rate, UNIT_GJ_PER_MWH)
+    return SourceValue.derived_earlier(
+        PyPSAComponent.GENERATOR, name, AVERAGE_HEAT_RATE, terms.heat_rate, UNIT_GJ_PER_MWH
+    )
 
 
 def _efficiency(mapping: GeneratorMapping) -> Decision:

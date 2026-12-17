@@ -8,9 +8,10 @@ because a marginal cost derived from a VO&M charge is what the model states.
 
 Three readings of a model give that, and this validator tells them apart:
 
-- The generator joins a Fuel and states no `Heat Rate` and no `Heat Rate Incr`, or states
-  one of them as 0. The fuel term and the carbon term both vanish, because the carbon term
-  multiplies by the heat rate.
+- The generator joins a Fuel and reads no heat rate, or reads one of 0. The fuel term and
+  the carbon term both vanish, because the carbon term multiplies by the heat rate. The
+  translation reads `Heat Rate Incr`, then `Heat Rate`, then a `Heat Rate Base` spread over
+  the `Max Capacity`, so a generator of a base alone and no capacity reads none of the three.
 - The Fuel states no `Price`, as a value and as a series, so the fuel term reads 0. A
   carbon term of its own still stands.
 - The Fuel is priced and names an Emission, and states no `Production Rate`, or states it
@@ -35,15 +36,12 @@ from typing import ClassVar, NamedTuple
 from pydantic import BaseModel
 
 from interop.core.pipeline import State, Validator
-from interop.plugins.shared.plexos_constants import (
-    HEAT_RATE_PROPERTIES,
-    PlexosClass,
-    PlexosProperty,
-)
+from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
 from interop.plugins.shared.plexos_pypsa_translations._generator_lookups import (
     Lookups,
     build_lookups,
 )
+from interop.plugins.shared.plexos_pypsa_translations._heat_rate import read_heat_rate
 from interop.ports.outbound.validation import ValidationSeverity
 from interop.ports.warning_text import name_a_few
 
@@ -232,11 +230,9 @@ def _build_heat_rate_reading(name: str, fuel: str, lookups: Lookups) -> _HeatRat
 
 
 def _choose_heat_rate_property(properties: dict[str, float]) -> str:
-    """The heat rate property the translation read, or Heat Rate where it states neither."""
-    for name in HEAT_RATE_PROPERTIES:
-        if properties.get(name) is not None:
-            return name
-    return PlexosProperty.HEAT_RATE
+    """The heat rate property the translation read, or Heat Rate where it states none."""
+    heat_rate = read_heat_rate(properties)
+    return heat_rate.property_name if heat_rate is not None else PlexosProperty.HEAT_RATE
 
 
 def _is_below_zero(stated: float | None) -> bool:
@@ -245,12 +241,13 @@ def _is_below_zero(stated: float | None) -> bool:
 
 
 def _find_heat_rate(properties: dict[str, float]) -> float | None:
-    """The heat rate the translation reads, which is the first one the generator states."""
-    for name in HEAT_RATE_PROPERTIES:
-        stated = properties.get(name)
-        if stated is not None:
-            return stated
-    return None
+    """The heat rate the translation reads, which is the first one the generator states.
+
+    A generator that states a Heat Rate Base alone reads the base spread over its rated
+    capacity, so the rate it burns its fuel at is that average.
+    """
+    heat_rate = read_heat_rate(properties)
+    return heat_rate.value if heat_rate is not None else None
 
 
 def _has_heat_rate(properties: dict[str, float]) -> bool:

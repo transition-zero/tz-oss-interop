@@ -424,7 +424,7 @@ is `committable` when it is thermal, or when its `p_min_pu` is more than `0`.
 | `p_nom` | MW | `Max Capacity × Units`, or the static `Rating` where that is higher, or the peak of the profile that supplies the capacity. Where the generator runs no units yet, `Max Capacity × Max Units Built` | `derived` |
 | `p_min_pu` | | [Minimum generation](#minimum-generation) | `derived` |
 | `p_max_pu` | | `1.0`, or the [`Rating` and the outage derates](#availability-and-outages) | `derived` |
-| `marginal_cost` | $/MWh | `fuel price × Heat Rate Incr + VO&M`, and the carbon term if there is one. Where the fuel is [priced by date](#a-fuel-priced-by-date), the fuel price here is the mean of its own series | `derived` |
+| `marginal_cost` | $/MWh | `fuel price × heat rate + VO&M`, and the carbon term if there is one. The heat rate comes from [the heat rate the translator reads](#the-heat-rate-the-translator-reads). Where the fuel is [priced by date](#a-fuel-priced-by-date), the fuel price here is the mean of its own series | `derived` |
 | `efficiency` | | From the [heat rate](#unit-conversions) | `derived` |
 | `committable` | | `True` for a thermal generator, and for one whose `p_min_pu` is more than `0`. If not, `False`. | `derived` |
 | `min_up_time` / `min_down_time` | snapshots | `Min Up Time` / `Min Down Time` | `derived` |
@@ -1012,8 +1012,16 @@ outage at any time has no minimum.
 
 The generator does not record its technology. The technology comes from the fuel that the
 generator has. A generator that has more than one fuel exports a list of fuels. The
-translator removes the duplicates and uses the first remaining fuel as the primary fuel. It
-records the other fuels as discarded.
+translator removes the duplicates and uses the first remaining fuel as the primary fuel.
+
+**The translator blends no fuels.** PyPSA holds one marginal cost for each generator, and a
+blend needs the share of each fuel in the fuel input. PLEXOS states that share on nothing the
+translation reads: `Offtake at Start` is a start fuel offtake in GJ for each start, and a
+heat rate for each fuel sits on the membership, which the properties collapse to one value.
+Thus the fuel term, the carbon term and the carrier all come from the first fuel.
+
+Each fuel after the first reaches no cost. `decisions.md` records it as not mapped, naming
+the generator and the fuel, and the run writes one warning that names a few of them.
 
 ### Generators on several nodes
 
@@ -1116,10 +1124,35 @@ Then the translator converts these PLEXOS values. It does not copy them:
 | `Min Stable Factor`, `Rating Factor`, `Outage Factor` | The percentage ÷ 100 |
 | `Min Stable Level`, `Min Pump Load`, `Rating` | MW ÷ `p_nom`, that is, ÷ (`Max Capacity × Units`), or ÷ (`Max Capacity × Max Units Built`) where the object runs no units |
 | Efficiency | `(capacity ÷ fuel) × 3.6`, where `fuel = Heat Rate Base + Heat Rate Incr × capacity` |
-| Marginal cost | `fuel price × Heat Rate Incr + VO&M Charge` |
+| Marginal cost | `fuel price × heat rate + VO&M Charge` |
 
 A generator that has no fuel takes the VO&M charge only. Wind, solar, hydro and storage
 units have no fuel.
+
+### The heat rate the translator reads
+
+The translator reads the first of these three that the generator states:
+
+1. `Heat Rate Incr`, in GJ/MWh.
+2. `Heat Rate`, in GJ/MWh.
+3. `Heat Rate Base` ÷ `Max Capacity`, in GJ/MWh.
+
+The third reading is for a generator that states a base alone. PLEXOS states the base in GJ
+for each hour that the unit runs, whatever its output, so the generator burns fuel at a rate
+that does not vary with output. PyPSA holds no such term: `marginal_cost` is for each MWh,
+and `stand_by_cost` reaches the committable generators alone. Thus the translator spreads one
+hour of the base over the rated capacity.
+
+**The third reading is exact at full output and too low below it.** A unit at half output
+pays half the base, and PLEXOS charges it the whole base. The fuel term and the carbon term
+both read this rate, and `decisions.md` records the rate as an event of its own.
+
+A generator that states a base and no `Max Capacity` reads no rate at all. It prices at its
+VO&M charge, and `decisions.md` names the base that nothing spread. The validator
+`plexos_fuel_costs` names the generator too.
+
+The efficiency reads the same rate. A heat rate spread from the base already holds the base,
+so the efficiency does not add the base again.
 
 ### Storage
 

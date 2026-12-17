@@ -32,6 +32,7 @@ from interop.plugins.shared.plexos_pypsa_translations._generator_decisions impor
     GeneratorDecisions,
     decide_generator,
     record_generator,
+    warn_about_discarded_fuels,
 )
 from interop.plugins.shared.plexos_pypsa_translations._generator_derivation import (
     GeneratorMapping,
@@ -137,6 +138,7 @@ def map_generators(state: State, recorder: ScopedRecorder) -> None:
         reporter.record_skipped(one.source, one.note)
     warn_about_skips(skipped)
     translated = [one for one in outcomes if isinstance(one, _TranslatedGenerator)]
+    warn_about_discarded_fuels(one.mapping for one in translated)
     if not translated:
         return
     append_destination_rows(
