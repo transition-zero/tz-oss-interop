@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import NamedTuple
 
 from interop.plugins.shared.plexos_constants import PlexosProperty
-from interop.plugins.shared.plexos_line_spans import DifferenceSpan, ValueSpan
+from interop.plugins.shared.plexos_line_spans import DifferenceSpan, StaticPair, ValueSpan
 
 SINGLE_CIRCUIT: float = 1.0
 NO_OUTAGE: float = 0.0
@@ -65,7 +65,7 @@ class LineService(NamedTuple):
         )
 
     def build_in_service(self, properties: Mapping[str, float]) -> DifferenceSpan:
-        """The circuits in service across the window, and the two counts at its best snapshot.
+        """The circuits in service across the window, and the two counts at each edge of it.
 
         A count of circuits out below zero would put more circuits in service than the line
         runs, so it reads as no outage.
@@ -75,7 +75,8 @@ class LineService(NamedTuple):
         circuits = build_circuits(properties)
         outage = max(properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE, NO_OUTAGE)
         in_service = circuits - outage
-        return DifferenceSpan(ValueSpan(in_service, in_service, in_service), circuits, outage)
+        sides = StaticPair(circuits, outage)
+        return DifferenceSpan(ValueSpan(in_service, in_service, in_service), sides, sides)
 
     def build_circuit_span(self, properties: Mapping[str, float]) -> ValueSpan:
         """How many circuits the line holds across the window, which Units states and can date."""

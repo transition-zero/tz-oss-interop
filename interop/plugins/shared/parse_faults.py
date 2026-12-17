@@ -95,12 +95,17 @@ class ParseFaults:
         self._faults.append(fault)
 
     def warn(self) -> None:
-        """Write one warning for the whole file, naming a few faults and counting the rest."""
+        """Write one warning for the whole file, naming a few faults and counting the rest.
+
+        A later fault of the same file can stop the load, and a run that stops writes no
+        validation report, so the warning names the findings and promises no document.
+        """
         if not self._faults:
             return
         log.warning(
             "%s: %s holds %d fault(s) that this reader repaired or left out: %s. "
-            "Each one is in the validation report.",
+            "Each one is a WARNING finding, which the validation report holds where the run "
+            "reads the whole file.",
             self._node,
             self._file_name,
             len(self._faults),

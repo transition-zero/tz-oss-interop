@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import polars as pl
 
@@ -29,6 +30,8 @@ from interop.plugins.shared.plexos_constants import PlexosClass, PlexosProperty
 _RATING_PROPERTIES: tuple[str, ...] = (PlexosProperty.MAX_RATING, PlexosProperty.MAX_FLOW)
 _PEAK = "peak"
 _SAMPLES = "samples"
+_BELOW_ZERO = "below_zero"
+_UNBOUNDED = "unbounded"
 # A rating below zero states no flow the line can carry, and PyPSA reads a negative
 # multiple as a bound that contradicts itself.
 _NO_RATING: float = 0.0
@@ -131,10 +134,11 @@ def build_line_series(state: State) -> LineSeries:
     sampled: set[tuple[str, str]] = set()
     unbounded: set[tuple[str, str]] = set()
     for plexos_property, staged in table_by_property.items():
-        peak_by_line |= _build_peaks(staged, plexos_property)
-        below_zero |= _build_keys(staged, plexos_property, _express_below_zero())
-        sampled |= _build_sampled_keys(staged, plexos_property)
-        unbounded |= _build_keys(staged, plexos_property, _express_unbounded())
+        facts = _build_facts(staged, plexos_property)
+        peak_by_line |= facts.peak_by_line
+        below_zero |= facts.below_zero
+        sampled |= facts.sampled
+        unbounded |= facts.unbounded
     return LineSeries(
         table_by_property=table_by_property,
         peak_by_line={key: peak for key, peak in peak_by_line.items() if key not in unbounded},
@@ -157,26 +161,63 @@ def _build_staged_tables(state: State) -> dict[str, pl.LazyFrame]:
     }
 
 
-def _build_peaks(staged: pl.LazyFrame, plexos_property: str) -> dict[tuple[str, str], float]:
-    """The highest value each line reaches in one property, which is one row per line.
+class _RatingFacts(NamedTuple):
+    """What one rating property states about each of its lines, keyed by line and property."""
 
-    A peak of zero stays, because the model states that the line carries nothing, and a
-    static value of its own would otherwise give the line back a rating. A peak below zero
-    is no rating a line can hold, so it takes zero and the line carries no flow. A peak that
-    states no number holds no share and reaches no field, so the line keeps no peak at all.
+    peak_by_line: dict[tuple[str, str], float]
+    below_zero: set[tuple[str, str]]
+    sampled: set[tuple[str, str]]
+    unbounded: set[tuple[str, str]]
+
+
+def _build_facts(staged: pl.LazyFrame, plexos_property: str) -> _RatingFacts:
+    """Every fact one rating property states about each of its lines, in one read of it.
+
+    The peak is the highest value each line reaches. A peak of zero stays, because the model
+    states that the line carries nothing, and a static value of its own would otherwise give
+    the line back a rating. A peak below zero is no rating a line can hold, so it takes zero
+    and the line carries no flow. A peak that states no number holds no share and reaches no
+    field, so the line keeps no peak at all.
     """
-    peaks = (
-        staged.group_by(StagedTimeSeriesCol.COMPONENT)
-        .agg(pl.col(StagedTimeSeriesCol.VALUE).max().clip(lower_bound=_NO_RATING).alias(_PEAK))
+    summary = (
+        _fill_sample(staged)
+        .group_by(StagedTimeSeriesCol.COMPONENT)
+        .agg(
+            pl.col(StagedTimeSeriesCol.VALUE).max().clip(lower_bound=_NO_RATING).alias(_PEAK),
+            _express_below_zero().any().alias(_BELOW_ZERO),
+            _express_unbounded().any().alias(_UNBOUNDED),
+            pl.col(StagedTimeSeriesCol.SAMPLE).n_unique().alias(_SAMPLES),
+        )
         .collect()
     )
-    return {
-        (name, plexos_property): float(peak)
-        for name, peak in zip(
-            peaks[StagedTimeSeriesCol.COMPONENT].to_list(), peaks[_PEAK].to_list(), strict=True
-        )
-        if peak is not None and math.isfinite(peak)
-    }
+    facts = _RatingFacts({}, set(), set(), set())
+    for row in summary.iter_rows(named=True):
+        key = (row[StagedTimeSeriesCol.COMPONENT], plexos_property)
+        peak = row[_PEAK]
+        if peak is not None and math.isfinite(peak):
+            facts.peak_by_line[key] = float(peak)
+        _add_key(facts.below_zero, key, row[_BELOW_ZERO])
+        _add_key(facts.unbounded, key, row[_UNBOUNDED])
+        _add_key(facts.sampled, key, row[_SAMPLES] > 1)
+    return facts
+
+
+def _add_key(keys: set[tuple[str, str]], key: tuple[str, str], is_held: bool | None) -> None:
+    """Hold the key where the fact of the line is true, which a null row never states."""
+    if is_held:
+        keys.add(key)
+
+
+def _fill_sample(staged: pl.LazyFrame) -> pl.LazyFrame:
+    """The staged table with one sample column, which a series of no replication states none of.
+
+    A companion parquet names a snapshot and a component and no replication, so a sampled
+    series has no shape to travel in. No staged PLEXOS line rating carries a replication
+    today, so this guard keeps a sampled one from writing two rows for one snapshot.
+    """
+    if StagedTimeSeriesCol.SAMPLE not in staged.collect_schema().names():
+        return staged.with_columns(pl.lit(UNSAMPLED_SENTINEL).alias(StagedTimeSeriesCol.SAMPLE))
+    return staged.with_columns(pl.col(StagedTimeSeriesCol.SAMPLE).fill_null(UNSAMPLED_SENTINEL))
 
 
 def _express_below_zero() -> pl.Expr:
@@ -188,31 +229,6 @@ def _express_unbounded() -> pl.Expr:
     """Keeps a staged row whose value states no number that a share can divide by."""
     value = pl.col(StagedTimeSeriesCol.VALUE)
     return value.is_infinite() | value.is_nan()
-
-
-def _build_keys(staged: pl.LazyFrame, plexos_property: str, keep: pl.Expr) -> set[tuple[str, str]]:
-    """The lines of one property whose staged rows the condition keeps."""
-    kept = staged.filter(keep).select(pl.col(StagedTimeSeriesCol.COMPONENT).unique()).collect()
-    return {(name, plexos_property) for name in kept[StagedTimeSeriesCol.COMPONENT].to_list()}
-
-
-def _build_sampled_keys(staged: pl.LazyFrame, plexos_property: str) -> set[tuple[str, str]]:
-    """The lines of one property that state more than one replication.
-
-    A companion parquet names a snapshot and a component and no replication, so a sampled
-    series has no shape to travel in. No staged PLEXOS line rating carries a replication
-    today, so this guard keeps a sampled one from writing two rows for one snapshot.
-    """
-    if StagedTimeSeriesCol.SAMPLE not in staged.collect_schema().names():
-        return set()
-    counted = (
-        staged.with_columns(pl.col(StagedTimeSeriesCol.SAMPLE).fill_null(UNSAMPLED_SENTINEL))
-        .group_by(StagedTimeSeriesCol.COMPONENT)
-        .agg(pl.col(StagedTimeSeriesCol.SAMPLE).n_unique().alias(_SAMPLES))
-        .filter(pl.col(_SAMPLES) > 1)
-        .collect()
-    )
-    return {(name, plexos_property) for name in counted[StagedTimeSeriesCol.COMPONENT].to_list()}
 
 
 def _build_names_by_property(series_property_by_line: dict[str, str]) -> dict[str, list[str]]:

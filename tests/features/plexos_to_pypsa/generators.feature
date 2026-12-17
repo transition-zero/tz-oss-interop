@@ -241,6 +241,24 @@ Feature: Translate PLEXOS generators into a PyPSA network
     And the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 1 equal to 0.5
     And the log contains "cell(s) that state no number"
 
+  Scenario: a window that reaches the month of no number keeps the months around it
+    The cell of the month states no number, so that one month is left out and each month the
+    file states a number for still reaches the profile.
+    Given a Plexos model
+    And the model contains monthly data file "SolarMonthly" at "profiles/solar_monthly.csv" for "Solar1" with monthly values "50, 60, 70, 80, 90, 100, 100, 90, 80, 70, 60, 50"
+    And the model contains generator "Solar1" with "node=Grid_Node, category=Solar, Max Capacity=100, Rating=file:SolarMonthly"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-31" spanning 32 days at 1 periods per day
+    And the model is saved as "inputs/monthly.xml"
+    And a file "inputs/profiles/solar_monthly.csv" containing the lines:
+      | line |
+      | Name,M01,M02,M03,M04,M05,M06,M07,M08,M09,M10,M11,M12 |
+      | Solar1,50,n/a,70,80,90,100,100,90,80,70,60,50 |
+    When I run translate against "inputs/monthly.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 1 equal to 0.5
+    And the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 32 equal to 0.7
+    And the log contains "cell(s) that state no number"
+
   Scenario: a generator whose availability profile could not be read keeps its static availability
     This file names months but no year, and neither a Horizon nor the horizon_year
     parameter says which year they belong to, so the warning names what would let it be

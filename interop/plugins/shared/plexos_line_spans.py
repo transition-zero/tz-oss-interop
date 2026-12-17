@@ -30,6 +30,10 @@ _MINUEND = "minuend"
 _SUBTRAHEND = "subtrahend"
 _STATIC_MINUEND = "static_minuend"
 _STATIC_SUBTRAHEND = "static_subtrahend"
+_VALUE_AT_SNAPSHOT = "value_at_snapshot"
+
+# A difference at or below this count leaves no circuit of the line in service.
+_NOTHING_LEFT: float = 0.0
 
 
 class ValueSpan(NamedTuple):
@@ -45,23 +49,33 @@ class ValueSpan(NamedTuple):
         return self.lowest == self.highest
 
 
-class DifferenceSpan(NamedTuple):
-    """The span of a difference, and both sides of it where the difference is highest.
-
-    A caller that records what it read names each side at one snapshot of the window, so the
-    two numbers it names never state a difference that no snapshot holds.
-    """
-
-    span: ValueSpan
-    minuend: float
-    subtrahend: float
-
-
 class StaticPair(NamedTuple):
     """What each side of a difference holds for a line whose model dates that side."""
 
     minuend: float
     subtrahend: float
+
+
+class DifferenceRead(NamedTuple):
+    """Which two properties a difference reads, and what each line states once."""
+
+    minuend_property: str
+    subtrahend_property: str
+    statics: Mapping[str, StaticPair]
+    subtrahend_floor: float | None = None
+
+
+class DifferenceSpan(NamedTuple):
+    """The span of a difference, and both sides of it at the two snapshots that bound it.
+
+    A caller that records what it read names each side at one snapshot of the window, so the
+    two numbers it names never state a difference that no snapshot holds. A report of the
+    best snapshot reads `highest_sides`, and a report of the worst one reads `lowest_sides`.
+    """
+
+    span: ValueSpan
+    highest_sides: StaticPair
+    lowest_sides: StaticPair
 
 
 def build_line_spans(state: State, plexos_property: str) -> dict[str, ValueSpan]:
@@ -89,13 +103,72 @@ def build_difference_spans(
     A caller that reads a count the model states no value below gives `subtrahend_floor`, and
     each dated value of that side clamps at it, as the static side of the pair already does.
     """
+    difference = _build_difference_table(
+        state, minuend_property, subtrahend_property, statics, subtrahend_floor
+    )
+    if difference is None:
+        return {}
+    return _build_spans_with_sides(difference)
+
+
+def build_lowest_while_in_service(
+    state: State,
+    plexos_property: str,
+    difference: DifferenceRead,
+) -> dict[str, float]:
+    """The lowest this property reaches at a snapshot that leaves a circuit in service.
+
+    The property and the two counts meet on the snapshot, so a caller that compares two
+    values of one snapshot reads the snapshots the line runs through. A line whose series
+    states no such snapshot is absent from the result.
+    """
+    values = _find_lowest_of_snapshot(state, plexos_property, _VALUE_AT_SNAPSHOT)
+    in_service = _build_difference_table(
+        state,
+        difference.minuend_property,
+        difference.subtrahend_property,
+        difference.statics,
+        difference.subtrahend_floor,
+    )
+    if values is None or in_service is None:
+        return {}
+    return _build_lowest_by_line(values, in_service)
+
+
+def _build_lowest_by_line(values: pl.LazyFrame, in_service: pl.LazyFrame) -> dict[str, float]:
+    """The lowest value of each line, over the snapshots that leave a circuit in service."""
+    keys = _list_join_keys(values, in_service)
+    running = in_service.filter(pl.col(StagedTimeSeriesCol.VALUE) > _NOTHING_LEFT).select(keys)
+    lowest = (
+        values.join(running, on=keys, how="inner")
+        .group_by(StagedTimeSeriesCol.COMPONENT)
+        .agg(pl.col(_VALUE_AT_SNAPSHOT).min().alias(_LOWEST))
+        .collect()
+    )
+    return {
+        name: float(value)
+        for name, value in zip(
+            lowest[StagedTimeSeriesCol.COMPONENT].to_list(),
+            lowest[_LOWEST].to_list(),
+            strict=True,
+        )
+        if value is not None
+    }
+
+
+def _build_difference_table(
+    state: State,
+    minuend_property: str,
+    subtrahend_property: str,
+    statics: Mapping[str, StaticPair],
+    subtrahend_floor: float | None,
+) -> pl.LazyFrame | None:
+    """The difference of the two properties at each snapshot, or None where neither dates one."""
     minuend = _find_highest_of_snapshot(state, minuend_property, _MINUEND)
     subtrahend = _find_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND, subtrahend_floor)
     if minuend is None and subtrahend is None:
-        return {}
-    return _build_spans_with_sides(
-        _enrich_with_difference(_build_joined_sides(minuend, subtrahend), statics)
-    )
+        return None
+    return _enrich_with_difference(_build_joined_sides(minuend, subtrahend), statics)
 
 
 def _find_highest_of_snapshot(
@@ -193,19 +266,25 @@ def _enrich_with_difference(
 
 
 def _build_spans_with_sides(table: pl.LazyFrame) -> dict[str, DifferenceSpan]:
-    """The span of the difference of each line, beside both sides at its highest snapshot."""
+    """The span of the difference of each line, beside both sides at the snapshots it bounds."""
     spans = _build_spans(table)
-    sides = _build_highest_sides(table)
+    highest = _build_sides(table, is_highest=True)
+    lowest = _build_sides(table, is_highest=False)
     return {
-        name: DifferenceSpan(span, *sides[name]) for name, span in spans.items() if name in sides
+        name: DifferenceSpan(span, highest[name], lowest[name])
+        for name, span in spans.items()
+        if name in highest and name in lowest
     }
 
 
-def _build_highest_sides(table: pl.LazyFrame) -> dict[str, StaticPair]:
-    """Both sides of the difference, at the snapshot where the difference is highest."""
+def _build_sides(table: pl.LazyFrame, *, is_highest: bool) -> dict[str, StaticPair]:
+    """Both sides of the difference, at the snapshot where the difference reaches one edge."""
     sides = (
         table.group_by(StagedTimeSeriesCol.COMPONENT)
-        .agg(_express_at_highest(_MINUEND), _express_at_highest(_SUBTRAHEND))
+        .agg(
+            _express_at_edge(_MINUEND, is_highest=is_highest),
+            _express_at_edge(_SUBTRAHEND, is_highest=is_highest),
+        )
         .collect()
     )
     return {
@@ -220,15 +299,16 @@ def _build_highest_sides(table: pl.LazyFrame) -> dict[str, StaticPair]:
     }
 
 
-def _express_at_highest(column: str) -> pl.Expr:
-    """One side of the difference, at the first snapshot where the difference is highest.
+def _express_at_edge(column: str, *, is_highest: bool) -> pl.Expr:
+    """One side of the difference, at the first snapshot where the difference reaches an edge.
 
     The snapshot breaks a tie, so two runs over the same model name the same pair.
     """
     return (
         pl.col(column)
         .sort_by(
-            [StagedTimeSeriesCol.VALUE, StagedTimeSeriesCol.SNAPSHOT], descending=[True, False]
+            [StagedTimeSeriesCol.VALUE, StagedTimeSeriesCol.SNAPSHOT],
+            descending=[is_highest, False],
         )
         .first()
         .alias(column)

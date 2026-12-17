@@ -37,8 +37,9 @@ from interop.plugins.shared.pypsa_time_series import (
     series_timing,
 )
 
-# One object's property values, keyed by property name. A file-backed property carries
-# no scalar value, so it is absent here and ``read_file_backed_properties`` finds it.
+# One object's property values, keyed by property name. A file-backed property states the
+# placeholder the XML holds beside its data file, and ``read_unstaged_placeholders`` names
+# the ones whose file did not stage.
 ObjectProperties = dict[str, dict[str, float]]
 
 # The unit each of an object's properties is stated in, keyed the same way.
@@ -92,8 +93,8 @@ def build_banded_properties(
     """The properties of each object that state more than one band, keyed by object name.
 
     ``collapse_properties_by_object`` reduces the bands of such a property to one number, so
-    a caller that needs to know a band was there asks here. A row whose value sits in a data
-    file states its band and no number, so the bands and never the rows are counted.
+    a caller that needs to know a band was there asks here. A dated row repeats the band of
+    the value that it dates, so the bands and never the rows are counted.
     """
     bands = _build_bands_by_property(properties, plexos_class)
     return {
@@ -128,9 +129,10 @@ def collapse_properties_by_object(
 
     A line's ``Max Flow`` takes the lowest band, ``Min Flow`` the highest, impedance the
     first, and a start cost the last band rather than the largest number in one. A property
-    absent from ``rules`` uses ``default`` (first in band order). Null (file-backed) values
-    are dropped, so a purely file-backed property is absent from the result and
-    ``read_file_backed_properties`` is what finds it.
+    absent from ``rules`` uses ``default`` (first in band order). A row that states no value
+    reaches no table, because the staging drops it and records it, so every band that the
+    export states a number for takes part. A file-backed band states the placeholder beside
+    its data file, which ``read_unstaged_placeholders`` names where the file did not stage.
     """
     rules = rules or {}
     banded: dict[str, dict[str, list[float]]] = {}

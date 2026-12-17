@@ -150,6 +150,26 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" line "North_South" is active
     And the log contains "leave service for part of the snapshot window"
 
+  Scenario: a partial outage names the count of the snapshot that empties the line
+    The two counts meet on the snapshot, so the report of a line that loses every circuit
+    names what the model states at that one snapshot. Units Out stands at one where the
+    line still runs a circuit, so the count that empties the line is a Units of zero.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 2 on line "North_South"
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And line "North_South" states "Units" of 0 from "2026-01-02"
+    And line "North_South" states "Units Out" of 0 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the log contains "leave service for part of the snapshot window"
+    And the file "decisions.md" contains "`plexos.Line.North_South.Units` = 0.0 |"
+
   Scenario: a line out of service through the whole window arrives inactive
     The outage changes inside the window, so the span decides, and the line is out at every
     snapshot of it.
@@ -186,6 +206,23 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 100
     And the PyPSA network "outputs/network.nc" line "North_South" has a s_max_pu time series 0.0 1.0
     And the log contains "state a dated rating below zero"
+
+  Scenario: a limit the model never enforces clamps no snapshot below zero
+    A line whose Enforce Limits states Never carries no share series, so a snapshot that the
+    model dates below zero reaches no field and the line keeps its whole rating.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 100
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And line "North_South" states "Max Rating" of -10 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 100
+    And the log does not contain "state a dated rating below zero"
 
   Scenario: a rating that stays below zero gives the line no rating at all
     A rating below zero is no rating a line can hold, so the peak of the window takes zero

@@ -40,11 +40,13 @@ from interop.plugins.shared.plexos_constants import (
     PlexosResolvedTable,
 )
 from interop.plugins.shared.plexos_line_spans import (
+    DifferenceRead,
     DifferenceSpan,
     StaticPair,
     ValueSpan,
     build_difference_spans,
     build_line_spans,
+    build_lowest_while_in_service,
 )
 from interop.plugins.shared.plexos_line_window import (
     NO_OUTAGE,
@@ -530,6 +532,20 @@ class _LineWindow(NamedTuple):
     limit: ValueSpan | None
     min_flow: ValueSpan | None
     rating: Mapping[str, ValueSpan]
+    # The lowest each dated limit reaches where a circuit of the line stays in service.
+    rating_while_in_service: Mapping[str, float]
+
+    def find_lowest_while_in_service(self, plexos_property: str) -> float | None:
+        """The lowest this limit reaches at a snapshot the line runs through, else None.
+
+        A snapshot that leaves no circuit in service empties every bound of the line, so the
+        value it dates bounds nothing and no comparison of two bounds reads it. A line whose
+        model dates no count of its circuits runs through every snapshot of the window.
+        """
+        if self.service.is_steady:
+            span = self.rating.get(plexos_property)
+            return None if span is None else span.lowest
+        return self.rating_while_in_service.get(plexos_property)
 
     def find_scalar_peak(self, line: StagedLine, plexos_property: str) -> float | None:
         """The one number a destination column holds for a dated limit, which is its peak.
@@ -579,6 +595,7 @@ class _BranchInputs:
     limit_spans: dict[str, ValueSpan]
     min_flow_spans: dict[str, ValueSpan]
     rating_spans: dict[str, dict[str, ValueSpan]]
+    rating_in_service: dict[str, dict[str, float]]
 
     def build_window(self, line: StagedLine) -> _LineWindow:
         """What the snapshot window says about one line, which no static property holds."""
@@ -591,6 +608,7 @@ class _BranchInputs:
             limit=self.limit_spans.get(line.name),
             min_flow=self.min_flow_spans.get(line.name),
             rating=self.rating_spans.get(line.name, {}),
+            rating_while_in_service=self.rating_in_service.get(line.name, {}),
         )
 
     def build_impedance_base(self, line: StagedLine) -> _ImpedanceBase:
@@ -778,6 +796,7 @@ def _build_branch_inputs(
         limit_spans=build_line_spans(state, PlexosProperty.ENFORCE_LIMITS),
         min_flow_spans=build_line_spans(state, PlexosProperty.MIN_FLOW),
         rating_spans=_build_rating_spans(state),
+        rating_in_service=_build_rating_in_service(state, lines),
     )
 
 
@@ -812,6 +831,23 @@ def _build_static_service(line: StagedLine) -> StaticPair:
         build_circuits(line.properties),
         max(line.properties.get(PlexosProperty.UNITS_OUT) or NO_OUTAGE, NO_OUTAGE),
     )
+
+
+def _build_rating_in_service(state: State, lines: list[StagedLine]) -> dict[str, dict[str, float]]:
+    """The lowest each dated flow limit reaches at a snapshot that leaves a circuit in service."""
+    difference = DifferenceRead(
+        PlexosProperty.UNITS,
+        PlexosProperty.UNITS_OUT,
+        {line.name: _build_static_service(line) for line in lines},
+        subtrahend_floor=NO_OUTAGE,
+    )
+    lowest: dict[str, dict[str, float]] = defaultdict(dict)
+    for plexos_property in _RATED_PROPERTIES:
+        for name, value in build_lowest_while_in_service(
+            state, plexos_property, difference
+        ).items():
+            lowest[name][plexos_property] = value
+    return lowest
 
 
 def _build_rating_spans(state: State) -> dict[str, dict[str, ValueSpan]]:
@@ -1328,8 +1364,9 @@ def _build_service_sources(
     A count the model states nowhere names no value, because the translator default stands in
     for it and the model said nothing.
     """
-    circuits = in_service.minuend if service.has_stated_circuits(line.properties) else None
-    outage = in_service.subtrahend if service.has_stated_outage(line.properties) else None
+    sides = in_service.highest_sides
+    circuits = sides.minuend if service.has_stated_circuits(line.properties) else None
+    outage = sides.subtrahend if service.has_stated_outage(line.properties) else None
     return [
         _build_line_source(line.name, PlexosProperty.UNITS, circuits),
         _build_line_source(line.name, PlexosProperty.UNITS_OUT, outage),
@@ -2097,8 +2134,8 @@ def _list_bound_conflict_reasons(
     reading = _choose_bound_reading(line, window)
     if _choose_series_peak(line, window, reading) is None:
         return []
-    span = window.rating.get(reading.plexos_property)
-    if span is None or span.lowest >= min_flow:
+    lowest = window.find_lowest_while_in_service(reading.plexos_property)
+    if lowest is None or lowest >= min_flow:
         return []
     source = _build_line_source(line.name, PlexosProperty.MIN_FLOW, min_flow, UNIT_MW)
     return [(_BOUND_CONFLICT, _BOUND_CONFLICT_NOTE, source)]

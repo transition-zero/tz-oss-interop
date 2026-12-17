@@ -1351,12 +1351,28 @@ def _build_availability_sources(
     A count the model states nowhere names no value, because the translator default stands in
     for it and the model said nothing.
     """
-    circuits = in_service.minuend if service.has_stated_circuits(line.properties) else None
-    outage = in_service.subtrahend if service.has_stated_outage(line.properties) else None
+    sides = in_service.highest_sides
+    circuits = sides.minuend if service.has_stated_circuits(line.properties) else None
+    outage = sides.subtrahend if service.has_stated_outage(line.properties) else None
     return [
         SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, circuits),
         SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, outage),
     ]
+
+
+def _choose_clamped_property(line: StagedLine, window: _WindowValues) -> str | None:
+    """The rating property whose snapshots below zero reach the branch, else None.
+
+    A line that carries the share series clamps each such snapshot to zero, and a line whose
+    whole dated rating sits at or below zero carries no rating at all. A line that keeps its
+    rating because the limit is lifted, or because a staged series names no band, clamps no
+    snapshot, so no snapshot of it loses its flow.
+    """
+    carried = window.choose_series_property(line)
+    if carried is not None:
+        return carried
+    peak = window.rating_peak
+    return window.rating_property if peak is not None and peak <= NO_FLOW else None
 
 
 def _report_rating_below_zero(
@@ -1370,8 +1386,8 @@ def _report_rating_below_zero(
     A rating that is below zero at every snapshot clamps to a peak of zero, so the line
     carries no share series at all and every value of the series is lost.
     """
-    dated_property = window.choose_series_property(line) or window.rating_property
-    if not window.is_below_zero(dated_property):
+    dated_property = _choose_clamped_property(line, window)
+    if dated_property is None or not window.is_below_zero(dated_property):
         return
     _record_against_line(
         translated,
@@ -1675,12 +1691,16 @@ def _report_partial_outage(
 
 
 def _build_outage_source(line: StagedLine, window: _WindowValues) -> SourceValue:
-    """The property whose change inside the window takes the line out of service."""
-    if window.units_out is not None and not window.units_out.is_steady:
-        outage = window.service.build_outage_span(line.properties)
-        return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, outage.highest)
-    circuits = window.service.build_circuit_span(line.properties)
-    return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, circuits.lowest)
+    """The property whose count empties the line, at the snapshot where no circuit stays in.
+
+    The two counts meet on the snapshot, so the pair that the span holds for its lowest
+    snapshot states the counts of that one snapshot. A snapshot that states no circuit out
+    empties the line through Units alone.
+    """
+    sides = window.service.build_in_service(line.properties).lowest_sides
+    if sides.subtrahend > NO_OUTAGE:
+        return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS_OUT, sides.subtrahend)
+    return SourceValue(PlexosClass.LINE, line.name, PlexosProperty.UNITS, sides.minuend)
 
 
 def _derive_endpoints(line: StagedLine) -> Decision:

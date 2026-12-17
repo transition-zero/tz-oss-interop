@@ -281,6 +281,10 @@ and adds a limit the PLEXOS model does not have. A line that loses every circuit
 of the window stays active, and the share of its rating that each snapshot leaves rides in
 its `s_max_pu` series.
 
+A snapshot that leaves no circuit in service empties both bounds of a link, so a `Min Flow`
+above the flow limit of such a snapshot contradicts nothing. `decisions.md` names a conflict
+of the two bounds only where a circuit of the line stays in service.
+
 A derate rides on a staged series, so a `Units Out` that the model states for the whole run
 reaches no column. Such a line carries the flow of all its circuits, and `decisions.md`
 names the count that is out.

@@ -575,6 +575,31 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is 0.1
     And the log contains "state a Min Flow above the flow limit that a snapshot of the window leaves"
 
+  Scenario: a limit that falls to zero where the line is out states no conflict of bounds
+    The outage scales both bounds of the link, so a snapshot that leaves no circuit in
+    service holds a lower bound of zero against an upper bound of zero. The limit of that
+    snapshot bounds nothing, so it contradicts no Min Flow.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North" to "South" with no flow limits
+    And the model contains property "Resistance" of 0 on line "North_South"
+    And the model contains property "Reactance" of 0 on line "North_South"
+    And the model contains property "Max Flow" of 100 on line "North_South"
+    And the model contains property "Min Flow" of 10 on line "North_South"
+    And the model contains property "Units" of 1 on line "North_South"
+    And the model contains property "Units Out" of 0 on line "North_South"
+    And line "North_South" states "Max Flow" of 0 from "2026-01-02"
+    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.0
+    And the log does not contain "state a Min Flow above the flow limit"
+
   Scenario: a susceptance that changes inside the window keeps the value furthest from zero
     No PyPSA column holds an impedance series, so the shunt susceptance reads the value of
     the window that sits furthest from zero, as the series impedances do.

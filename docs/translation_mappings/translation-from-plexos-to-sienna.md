@@ -364,7 +364,7 @@ peak for the whole window and `decisions.md` names it.
 `Units Out` takes a line out of service. The two counts meet on the snapshot, so a line is
 unavailable where every snapshot of the window takes its last circuit out. A line that leaves
 service for part of the window stays available, because a Sienna branch holds no availability
-series, and `decisions.md` names the property that changed.
+series, and `decisions.md` names the count of the snapshot that takes the last circuit out.
 
 A line that loses some of its circuits and keeps one in service keeps the rating of all of
 them, because a Sienna branch states one rating that no availability series derates. This
@@ -372,7 +372,11 @@ holds whether the model dates `Units Out` or states it for the whole run, and
 `decisions.md` names the count that is out.
 
 A flow limit that the model states below zero for the whole window is no limit a line can
-hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it.
+hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it. A dated
+limit that falls below zero clamps that one snapshot, and `decisions.md` names it where the
+line carries the share series. A line that keeps its whole rating, because `Enforce Limits`
+lifts the limit or a staged series names no band, clamps no snapshot, so `decisions.md`
+states no such loss against it.
 
 A `Resistance` or a `Reactance` that the model dates keeps the value of the window that sits
 furthest from zero, because no Sienna field holds an impedance series, and `decisions.md`
