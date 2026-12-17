@@ -75,19 +75,6 @@ Feature: plexos_to_pypsa maps PLEXOS Nodes, Loads, and Lines onto a PyPSA networ
     Then the PyPSA network "outputs/network.nc" has no loads
     And the PyPSA network "outputs/network.nc" has 1 bus
 
-  Scenario: a Region carrying Load across several Nodes leaves that demand out
-    Given a Plexos model
-    And the model contains region "Grid"
-    And the model contains node "North" in region "Grid" with voltage 230
-    And the model contains node "South" in region "Grid" with voltage 230
-    And the model contains region load "Grid" with peak 30000
-    And the model is saved as "inputs/model.xml"
-    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the log contains "Regions carrying Load contain more than one Node"
-    And the PyPSA network "outputs/network.nc" has no loads
-    And the PyPSA network "outputs/network.nc" has 2 buses
-    And the file "decisions.md" contains "a Sienna load sits on one bus, so demand over several Nodes has no home"
-
   Scenario: Region Loads given as participation shares are left out rather than read as MW
     Given a Plexos model
     And the model contains region "North"

@@ -130,14 +130,30 @@ shedding resource to price.
 
 ## Region `Load` → `Load`
 
-The translator writes one `Load` for each region that has a demand. It puts that `Load` on
-the bus of the region.
+The translator writes one `Load` for each node of a region that has a demand. A region of
+one node gives one `Load` named `<Region>_load`. A region of more nodes gives one `Load`
+for each node, named `<Region>_load_<Node>`, and each one carries an equal share of the
+demand of the region.
 
 | PyPSA field | Unit | From | Mapping |
 | --- | --- | --- | --- |
-| `name` | | `<Region>_load` | `derived` |
-| `bus` | | The node of the region | `derived` |
-| `p_set` | MW | `Region.Load` | `direct` |
+| `name` | | `<Region>_load`, or `<Region>_load_<Node>` for a region of more nodes | `derived` |
+| `bus` | | One node of the region | `derived` |
+| `p_set` | MW | `Region.Load`, divided by the count of nodes | `derived` |
+
+### The share of the demand that each node carries
+
+PLEXOS states no share of a regional demand for each node, so the equal share is the
+choice of the translator. A region of 7 nodes gives 7 loads, and each load has one seventh
+of the demand. A file-backed region profile goes to each of those loads at the same share.
+
+Each load that the translator writes this way carries one `TRANSLATOR_DEFAULT_APPLIED`
+event. The event names the region, the count of nodes and the share, so a reader of
+`decisions.md` sees that tz-oss-interop placed the demand and the model did not. The event
+is per load, not per region.
+
+The share is exact for the total demand of the region and it is not exact for one node. A
+node with a large demand and a node with a small demand get the same megawatts.
 
 `Region.Load` has two possible meanings. If it is a demand in MW, the translator uses it
 directly. If it is a participation fraction, the demand of the region is the system profile
@@ -150,11 +166,10 @@ more than 1. Second, the total of those values is 1.0. For such a model the tran
 stops. If it did not stop, it would read the shares as megawatts. The network would then
 have a demand of one megawatt.
 
-A PyPSA load is on one bus. Thus version 1 translates a region only if that region contains
-one node. If a region has a `Load` and contains more than one node, the translation stops.
-A region can contain no node, or its node can be a node that the translator did not write
-as a bus. In both of these conditions, the translator does not write the load. It records
-this result.
+A region can contain no node, or no node of the region can be a node that the translator
+wrote as a bus. In both of these conditions, the translator does not write the load. It
+records this result. A region whose nodes are in part buses gives one load for each node
+that is a bus, and the shares divide over those nodes.
 
 A demand that names a Data File which staged no series writes no `Load`. The XML
 holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
@@ -1211,6 +1226,7 @@ reservoir, but has a tail reservoir or states a `Pump Load`.
 | More than one scenario | The translator uses the values of the selected model only. |
 | Ancillary service and demand response pseudo-generators | The translator skips nothing. Refer to [`Generator`](#generator--generator). |
 | Gas, heat and water networks | The translator accepts electricity only. |
+| A per-node share of a regional demand | The translator does not read such a property, so it divides the demand of the region equally over the nodes of the region. Refer to [Region `Load`](#region-load--load). |
 
 ## `Constraint` → extensions sidecar
 

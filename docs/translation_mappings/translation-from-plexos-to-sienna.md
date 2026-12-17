@@ -215,15 +215,17 @@ A Zone that no node names gives no `LoadZone`.
 
 ## Region `Load` → `PowerLoad`
 
-The translator writes one `PowerLoad` for each region that has a demand, on the bus of that
-region.
+The translator writes one `PowerLoad` for each node of a region that has a demand. A region
+of one node gives one `PowerLoad` named `<Region>_load`. A region of more nodes gives one
+`PowerLoad` for each node, named `<Region>_load_<Node>`, and each one carries an equal
+share of the demand of the region.
 
 | Sienna field | Unit | From | Mapping |
 | --- | --- | --- | --- |
-| `name` | | `<Region>_load` | `derived` |
-| `bus` | | The node of the region | `derived` |
-| `max_active_power` | MW | `Region.Load`, or the peak of its profile | `derived` |
-| `active_power` | MW | `Region.Load` at the first snapshot | `derived` |
+| `name` | | `<Region>_load`, or `<Region>_load_<Node>` for a region of more nodes | `derived` |
+| `bus` | | One node of the region | `derived` |
+| `max_active_power` | MW | `Region.Load`, or the peak of its profile, divided by the count of nodes | `derived` |
+| `active_power` | MW | `Region.Load` at the first snapshot, divided by the count of nodes | `derived` |
 | `base_power` | MVA | The peak demand | `derived` |
 | `reactive_power` | MVAR | `0.0` | `default` |
 | `max_reactive_power` | MVAR | `0.0` | `default` |
@@ -238,8 +240,23 @@ scale it back. The translation leaves that profile out, records the gap and writ
 A region `Load` stated as a participation share, not as megawatts, stops the translation
 rather than reading a share as a quantity of power.
 
-A region that contains more than one node is not translated, because a Sienna `PowerLoad`
-sits on one bus.
+### The share of the demand that each node carries
+
+PLEXOS states no share of a regional demand for each node, so the equal share is the choice
+of the translator. A region of 7 nodes gives 7 loads, and each load has one seventh of the
+demand. A file-backed region profile goes to each of those loads at the same share: the
+association row holds the peak of the whole profile as its `scaling_factor`, and
+`max_active_power` holds that peak at the share, so the sink writes the profile at the
+share.
+
+Each load that the translator writes this way carries one `TRANSLATOR_DEFAULT_APPLIED`
+event. The event names the region, the count of nodes and the share, so a reader of
+`decisions.md` sees that tz-oss-interop placed the demand and the model did not. The event
+is per load, not per region.
+
+A region that contains no node is not translated, and a region whose nodes are in part
+buses gives one load for each node that is a bus. The translator does not read a per-node
+share of a regional demand, so it divides the demand equally instead.
 
 ## `Load` object → `PowerLoad`
 
