@@ -14,6 +14,7 @@ from pytest_bdd import parsers, then
 from interop_testing.builders.pypsa_networks import read_network
 from interop_testing.steps.pypsa_network._written_network import (
     BUS,
+    CARRIER,
     COMPONENTS,
     GENERATOR,
     LINE,
@@ -107,6 +108,24 @@ def assert_bus_location(path: str, name: str, location: str) -> None:
 @then(parsers.parse('the PyPSA network "{path}" bus "{name}" has empty location'))
 def assert_bus_location_empty(path: str, name: str) -> None:
     WrittenComponent(path, BUS, name).assert_label("location", _EMPTY)
+
+
+# ---------- Carriers ----------
+
+
+@then(parsers.parse('the PyPSA network "{path}" has {count:d} carriers'))
+def assert_carrier_count(path: str, count: int) -> None:
+    assert_component_count(path, CARRIER, count)
+
+
+@then(parsers.parse('the PyPSA network "{path}" has no carrier "{name}"'))
+def assert_network_has_no_carrier(path: str, name: str) -> None:
+    WrittenComponent(path, CARRIER, name).assert_absent()
+
+
+@then(parsers.parse('the PyPSA network "{path}" carrier "{name}" attribute "{attr}" is {value:g}'))
+def assert_carrier_attribute(path: str, name: str, attr: str, value: float) -> None:
+    WrittenComponent(path, CARRIER, name).assert_close(attr, value)
 
 
 # ---------- Generators ----------

@@ -16,6 +16,7 @@ from interop.plugins.shared.plexos_sienna_translations import (
 from interop.plugins.shared.plexos_sienna_user_mappings import PlexosSiennaCarrierMappings
 from interop.plugins.shared.plexos_user_mappings import PlexosNetworkMappings
 from interop.plugins.steps.plexos_to_sienna.map_buses import PlexosToSiennaMapBuses
+from interop.plugins.steps.plexos_to_sienna.map_carriers import PlexosToSiennaMapCarriers
 from interop.plugins.steps.plexos_to_sienna.map_constraints import (
     PlexosToSiennaMapConstraints,
 )
@@ -76,6 +77,7 @@ class PlexosToSiennaMapComponents(TranslationStep):
             PlexosToSiennaMapReserves(_scoped(recorder, PlexosToSiennaMapReserves.name)),
             PlexosToSiennaMapOutages(_scoped(recorder, PlexosToSiennaMapOutages.name)),
             PlexosToSiennaMapConstraints(_scoped(recorder, PlexosToSiennaMapConstraints.name)),
+            PlexosToSiennaMapCarriers(_scoped(recorder, PlexosToSiennaMapCarriers.name)),
         )
 
     def run(self, state: State, params: BaseModel | None) -> State:

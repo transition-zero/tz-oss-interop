@@ -17,6 +17,7 @@ from interop.plugins.shared.pypsa_constants import (
     UNROUNDED_OUTPUT_COLUMNS,
     LinkPort,
     PyPSABusCol,
+    PyPSACarrierCol,
     PyPSAComponent,
     PyPSADestinationTable,
     PyPSAGeneratorCol,
@@ -90,6 +91,7 @@ def build_network(
     window = find_snapshot_window(state)
     if window is not None:
         network.set_snapshots(window.list_snapshots())
+    carriers = state.destination_tables.get(PyPSADestinationTable.CARRIERS)
     buses = state.destination_tables.get(PyPSADestinationTable.BUSES)
     generators = state.destination_tables.get(PyPSADestinationTable.GENERATORS)
     storage_units = state.destination_tables.get(PyPSADestinationTable.STORAGE_UNITS)
@@ -108,6 +110,7 @@ def build_network(
             (links, _list_named_ports(links)),
         ]
     )
+    _add_carriers(network, carriers)
     _add_buses(network, buses, referenced)
     _add_generators(network, generators)
     _add_storage_units(network, storage_units)
@@ -192,6 +195,22 @@ def _add_in_bulk(
             static.loc[rows, column] = pd.Series(
                 carried[column].to_list(), index=rows, dtype=static[column].dtype
             )
+
+
+def _add_carriers(network: pypsa.Network, carriers: pl.DataFrame | None) -> None:
+    """Add the carriers first, because PyPSA invents a bare Carrier for a name it meets.
+
+    A bare one carries no emission rate, so a CO2 limit over the network then counts nothing.
+    """
+    if carriers is None:
+        return
+    _add_in_bulk(
+        network,
+        PyPSAComponent.CARRIER,
+        carriers,
+        PyPSACarrierCol.NAME,
+        required=(PyPSACarrierCol.CO2_EMISSIONS,),
+    )
 
 
 def _add_buses(network: pypsa.Network, buses: pl.DataFrame | None, referenced: set[str]) -> None:

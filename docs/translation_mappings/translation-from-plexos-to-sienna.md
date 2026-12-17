@@ -799,6 +799,12 @@ carbon term to `operation_cost.variable_operation_cost`, which is `price × prod
 
 An emission cap is `dropped`. Only the price reaches the cost.
 
+The `Production Rate` also becomes the `co2_emissions` of a `carrier` record of the extensions
+sidecar, in tonnes of CO2 for each MWh of the fuel, which is
+`production rate × 3.6 ÷ 1000`. Sienna holds no carrier object, so the record is how the rate
+reaches a destination that does, such as the PyPSA leg of `plexos-to-pypsa`. The record names
+the fuel, and a fuel that states no `Production Rate` takes no record.
+
 ## `Reserve` → `OnlineReserve` or `OfflineReserve`
 
 The PLEXOS `Type` of a reserve chooses the Sienna service:

@@ -29,6 +29,7 @@ from interop.plugins.shared.sienna_pypsa_translations.unapplied_bounds import (
 from interop.plugins.shared.sienna_pypsa_translations.unheld import report_unheld
 from interop.plugins.shared.staged_samples import choose_ensemble_samples
 from interop.plugins.steps.sienna_to_pypsa.map_buses import map_buses
+from interop.plugins.steps.sienna_to_pypsa.map_carriers import SiennaToPypsaMapCarriers
 from interop.plugins.steps.sienna_to_pypsa.map_conversions import SiennaToPypsaMapConversions
 from interop.plugins.steps.sienna_to_pypsa.map_fuels import SiennaToPypsaMapFuels
 from interop.plugins.steps.sienna_to_pypsa.map_generators import SiennaToPypsaMapGenerators
@@ -112,6 +113,7 @@ class SiennaToPypsaMapComponents(TranslationStep):
             SiennaToPypsaMapConversions(self._scoped(SiennaToPypsaMapConversions.name), reader),
             SiennaToPypsaMapFuels(self._scoped(SiennaToPypsaMapFuels.name), reader),
             SiennaToPypsaMapPlantLinks(self._scoped(SiennaToPypsaMapPlantLinks.name), reader),
+            SiennaToPypsaMapCarriers(self._scoped(SiennaToPypsaMapCarriers.name), reader),
         )
 
     def _scoped(self, step: str) -> ScopedRecorder:

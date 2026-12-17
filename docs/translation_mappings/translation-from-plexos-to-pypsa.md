@@ -41,8 +41,8 @@ It gives the source of each field.
 | [`Generator`](#hydro--storageunit-or-generator), run-of-river | `Generator` with the carrier its `Fuel` or category names |
 | [`Generator` and two `Storage`](#pumped-storage--storageunit), pumped storage | One `StorageUnit` with the carrier `PHS` |
 | [`Battery`](#battery--storageunit) | `StorageUnit` with the carrier `battery` |
-| [`Fuel`](#fuel) | No component. It sets the generator `carrier` and part of the `marginal_cost`. |
-| [`Emission`](#emission) | No component. It adds a carbon term to the `marginal_cost`. |
+| [`Fuel`](#fuel) | A `Carrier`. It also sets the generator `carrier` and part of the `marginal_cost`. |
+| [`Emission`](#emission) | No component. Its `Production Rate` becomes `Carrier.co2_emissions`, and it adds a carbon term to the `marginal_cost`. |
 | [`Market`](#market--generator) | An import `Generator` |
 | [`Reserve`](#reserve--extensions-sidecar) | No component. The translator carries it to the reserves sidecar, but nothing applies it. |
 | Region `VoLL` | No component. `decisions.md` names it as dropped. |
@@ -648,6 +648,30 @@ carbon price ($/tonne) × production rate (kg/GJ) × heat rate (GJ/MWh) ÷ 1000
 
 Thus the carbon changes the merit order. The translator drops the emission caps.
 
+The `Production Rate` also becomes the emission rate of the carrier of the fuel:
+
+```
+production rate (kg/GJ) × 3.6 (GJ/MWh) ÷ 1000 (kg/tonne)
+```
+
+Thus a CO2 limit that you add to the written network counts the output of each component of
+that carrier. Refer to [`Carrier`](#carrier).
+
+## `Carrier`
+
+The translator writes one PyPSA `Carrier` for each carrier that a bus, a generator or a
+storage unit names. A carrier that a `Fuel` names takes the emission rate above. Every other
+carrier, such as one that a generator category names, takes `co2_emissions` of 0, because no
+`Fuel` of the model sits behind it. `decisions.md` records each rate and each default.
+
+| PyPSA field | Unit | From | Mapping |
+| --- | --- | --- | --- |
+| `name` | | The carrier that a component names | `direct` |
+| `co2_emissions` | t/MWh | The `Production Rate` of the `Fuel` | `derived` |
+
+The composite route to PyPSA goes through Sienna, which holds no carrier object, so the rate
+travels as a `carrier` record of the extensions sidecar and the hop into PyPSA reads it back.
+
 ## `Market` → `Generator`
 
 The translator writes one import generator for each trading region, at the bus of that
@@ -1149,7 +1173,7 @@ reservoir, but has a tail reservoir or states a `Pump Load`.
 | `Constraint` | Nothing applies the custom constraints. This includes the energy budgets, the running hour limits, the RPS targets and the emission targets. The translator reports every one, and carries each one it can read to the extensions sidecar. Refer to [`Constraint`](#constraint--extensions-sidecar). |
 | `Waterway` | The cascade route between reservoirs is lost. Each reservoir is independent. |
 | `Decision Variable` | The translator does not carry it. |
-| Emission caps | Nothing applies them. Only the carbon price goes into the cost. |
+| Emission caps | Nothing applies them. The carbon price goes into the cost, and `Carrier.co2_emissions` states the rate that a CO2 limit of your own counts. |
 | Market exports | Refer to [Market](#market--generator). |
 | More than one scenario | The translator uses the values of the selected model only. |
 | Ancillary service and demand response pseudo-generators | The translator skips nothing. Refer to [`Generator`](#generator--generator). |

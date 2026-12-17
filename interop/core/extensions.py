@@ -93,6 +93,10 @@ class ExtensionKind(StrEnum):
     # model; OSeMOSYS states it as a conversion or an export technology; Sienna has no
     # component for it, so the whole record lives here.
     CONVERSION = "conversion"
+    # PyPSA Carrier: the fuel or the technology a component names, and what it emits. Sienna
+    # states a fuel and a prime mover on the component itself and holds no such object, and
+    # PLEXOS states a Fuel and an Emission as two objects of its own.
+    CARRIER = "carrier"
 
 
 class ReserveDirection(StrEnum):
@@ -392,6 +396,14 @@ class NetworkExtension(ExtensionRecord):
     objective: float | None = None
 
 
+class CarrierExtension(ExtensionRecord):
+    """What one PyPSA Carrier states. The name is the carrier, as the source model words it."""
+
+    # t of CO2 for each MWh of the fuel that the carrier names, which PyPSA multiplies by the
+    # output of each component of that carrier and by one over its efficiency.
+    co2_emissions: float | None = None
+
+
 class Extensions(BaseModel):
     """The sidecar document. Each field name is a kind, and holds that kind's records."""
 
@@ -410,6 +422,7 @@ class Extensions(BaseModel):
     representative_period: list[RepresentativePeriodExtension] = []
     technology: list[TechnologyExtension] = []
     conversion: list[ConversionExtension] = []
+    carrier: list[CarrierExtension] = []
 
     @model_validator(mode="after")
     def _validate_unique_names(self) -> Self:

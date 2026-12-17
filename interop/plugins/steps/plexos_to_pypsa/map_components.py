@@ -16,6 +16,7 @@ from interop.plugins.shared.plexos_pypsa_translations.decisions import (
 from interop.plugins.shared.plexos_user_mappings import PlexosNetworkMappings
 from interop.plugins.shared.pypsa_time_series import drop_profiles_off_the_window
 from interop.plugins.steps.plexos_to_pypsa.map_buses import PlexosToPypsaMapBuses
+from interop.plugins.steps.plexos_to_pypsa.map_carriers import PlexosToPypsaMapCarriers
 from interop.plugins.steps.plexos_to_pypsa.map_constraints import PlexosToPypsaMapConstraints
 from interop.plugins.steps.plexos_to_pypsa.map_generators import PlexosToPypsaMapGenerators
 from interop.plugins.steps.plexos_to_pypsa.map_loads import PlexosToPypsaMapLoads
@@ -48,7 +49,8 @@ class PlexosToPypsaMapComponents(TranslationStep):
     Reserves and constraints have no native PyPSA home: a reserve is carried to the
     extensions sidecar rather than enforced, and a constraint only to the report. Storage
     units reference a bus by name, which the sink auto-creates, so they need no buses table
-    to be mapped.
+    to be mapped. The carriers run last, because a carriers row exists only where a bus, a
+    generator or a storage unit names the carrier.
     """
 
     name: ClassVar[str] = "plexos_to_pypsa_map_components"
@@ -70,6 +72,7 @@ class PlexosToPypsaMapComponents(TranslationStep):
             PlexosToPypsaMapReserves(_scoped(recorder, PlexosToPypsaMapReserves.name)),
             PlexosToPypsaMapStorageUnits(_scoped(recorder, PlexosToPypsaMapStorageUnits.name)),
             PlexosToPypsaMapConstraints(_scoped(recorder, PlexosToPypsaMapConstraints.name)),
+            PlexosToPypsaMapCarriers(_scoped(recorder, PlexosToPypsaMapCarriers.name)),
         )
         self._ensemble_recorder = _scoped(recorder, _CHOOSE_ENSEMBLE_SAMPLES)
         self._off_window_recorder = _scoped(recorder, _DROP_PROFILES_OFF_THE_WINDOW)

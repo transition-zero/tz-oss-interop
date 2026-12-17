@@ -460,6 +460,9 @@ PYPSA_GENERATOR_DEFAULTS: dict[str, PyPSADefault] = {
 PYPSA_LOAD_DEFAULTS: dict[str, PyPSADefault] = {
     PyPSALoadCol.P_SET: 0.0,
 }
+PYPSA_CARRIER_DEFAULTS: dict[str, PyPSADefault] = {
+    PyPSACarrierCol.CO2_EMISSIONS: 0.0,
+}
 PYPSA_STORAGE_UNIT_DEFAULTS: dict[str, PyPSADefault] = {
     PyPSAStorageUnitCol.P_NOM: 0.0,
     PyPSAStorageUnitCol.P_NOM_EXTENDABLE: False,
@@ -523,6 +526,7 @@ class PyPSADestinationTable:
     LINES = "lines"
     TRANSFORMERS = "transformers"
     LINKS = "links"
+    CARRIERS = "carriers"
     TIME_SERIES_METADATA = "time_series_metadata"
     # A key of ``State.destination_time_series``: one row for each snapshot.
     SNAPSHOT_WEIGHTINGS = "snapshot_weightings"
@@ -565,6 +569,11 @@ class ReverseTimeSeriesMetadataCol:
     INITIAL_TIMESTAMP = "initial_timestamp"
     LENGTH = "length"
 
+
+CARRIERS_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
+    PyPSACarrierCol.NAME: pl.Utf8,
+    PyPSACarrierCol.CO2_EMISSIONS: pl.Float64,
+}
 
 BUSES_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     PyPSABusCol.NAME: pl.Utf8,

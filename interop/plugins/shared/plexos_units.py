@@ -201,6 +201,11 @@ _FACTOR_TO_CANONICAL: dict[str, dict[str, float]] = {
 _CURRENCY_PATTERN = re.compile(r"^[A-Za-z]{0,2}[^\w\s/]")
 
 
+def convert_kg_per_gj_to_tonnes_per_mwh(rate: float) -> float:
+    """One emission rate of a fuel, in t for each MWh of it rather than kg for each GJ."""
+    return rate * _GJ_PER_MWH_THERMAL / _KILOGRAMS_PER_TONNE
+
+
 def choose_canonical_unit(collection: str, property_name: str) -> str | None:
     """The unit this property stages in, or None where the model's own unit stands."""
     return CANONICAL_UNIT.get((collection, property_name))
