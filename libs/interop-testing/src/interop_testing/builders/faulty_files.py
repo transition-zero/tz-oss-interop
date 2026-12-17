@@ -86,7 +86,12 @@ class FileFault(StrEnum):
     UNCLOSED_QUOTE = "a quote that opens a field no line closes"
     DOUBLED_QUOTE = "a field holding two quotes the rules forbid"
     LONG_NUMBERS = "a string of many digits before a number of as many digits"
+    LONG_FLOAT_BEFORE_A_LONG_NUMBER = "a float of many digits before a number of as many digits"
     NESTED_FIELD = "an element inside a record whose field end tag names no open element"
+    AMPERSAND_BEFORE_A_DOCTYPE = "a comment that states a bare ampersand before a declaration"
+    BROKEN_RECORD_WITHOUT_AN_END_TAG = (
+        "an element deeper than a field in a record that never closes"
+    )
 
 
 def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
@@ -178,6 +183,15 @@ def write_declared_encoding(path: Path, name: str) -> None:
     quote = data[start + len(b"encoding=") : start + len(b"encoding=") + 1]
     end = data.index(quote, start + len(b"encoding=") + 1)
     path.write_bytes(data[:start] + b"encoding=" + quote + name.encode() + data[end:])
+
+
+def write_bytes_of_no_container(path: Path) -> None:
+    """Replace the bytes of a binary container with bytes that no container reader reads.
+
+    The bytes state the magic number of nothing, so the reader stops at the index.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"not a container\n" * 64)
 
 
 def write_empty_file(path: Path) -> None:
@@ -273,6 +287,22 @@ def _write_long_numbers(data: bytes, at: int, width: int) -> bytes:
     if match is None:
         raise AssertionError("the document states no number after the named text")
     return with_string[: match.start(1)] + _LONG_DIGITS + with_string[match.end(1) :]
+
+
+def _write_long_float_before_a_long_number(data: bytes, at: int, width: int) -> bytes:
+    """State a float of many digits in the number after the named text, and in the one after it.
+
+    The standard library reads the float and refuses the integer, so a reader that searched
+    the digits of the document would name the float that it had already read.
+    """
+    first = _STATED_NUMBER.search(data, at + width)
+    if first is None:
+        raise AssertionError("the document states no number after the named text")
+    second = _STATED_NUMBER.search(data, first.end(1))
+    if second is None:
+        raise AssertionError("the document states no second number after the named text")
+    with_integer = data[: second.start(1)] + _LONG_DIGITS + data[second.end(1) :]
+    return with_integer[: first.start(1)] + b"0." + _LONG_DIGITS + with_integer[first.end(1) :]
 
 
 def _write_bare_ampersand(data: bytes, at: int, width: int) -> bytes:
@@ -417,6 +447,19 @@ def _write_nested_field(data: bytes, at: int, width: int) -> bytes:
     return broken[:end] + b"<nested><deeper/></nested>" + broken[end:]
 
 
+def _write_broken_record_without_an_end_tag(data: bytes, at: int, width: int) -> bytes:
+    """Put an element deeper than a field in the record of the named text, and take its end tag out.
+
+    The record states no end of its own, so the walk reads on to the end tag of the root and
+    every record after the broken one sits one level inside it.
+    """
+    name = _build_record_name(data, at)
+    start = data.find(b"</" + name + b">", at + width)
+    if start == -1:
+        raise AssertionError(f"the record <{name.decode()}> states no end tag to take out")
+    return data[:start] + b"<nested><deeper/></nested>" + data[start + len(name) + 3 :]
+
+
 def _write_broken_self_closing_record(data: bytes, at: int, width: int) -> bytes:
     """Put a self-closing record whose tag states no value after the record of the text."""
     name = _build_record_name(data, at)
@@ -427,6 +470,17 @@ def _write_broken_self_closing_record(data: bytes, at: int, width: int) -> bytes
 def _write_element_after_the_root(data: bytes, at: int, width: int) -> bytes:
     """Put one more element after the end tag of the root, which no document holds."""
     return data.rstrip() + b"\n<t_object><name>Outside</name></t_object>\n"
+
+
+def _write_ampersand_before_a_doctype(data: bytes, at: int, width: int) -> bytes:
+    """Put a comment that holds a bare & before a document type declaration of its own.
+
+    A reader that starts its scan of the literals at the end of the declaration reads no
+    span before it, and then repairs the & of the comment that no parser objects to.
+    """
+    start = data.index(b"<", data.index(b"?>") + 2)
+    prologue = b"<!-- Gas & Oil -->\n<!DOCTYPE MasterDataSet>\n"
+    return _build_inserted(data, start, prologue)
 
 
 def _write_doctype_in_a_comment(data: bytes, at: int, width: int) -> bytes:
@@ -455,6 +509,8 @@ _WRITERS = {
     FileFault.BROKEN_SELF_CLOSING_RECORD: _write_broken_self_closing_record,
     FileFault.ELEMENT_AFTER_THE_ROOT: _write_element_after_the_root,
     FileFault.DOCTYPE_IN_A_COMMENT: _write_doctype_in_a_comment,
+    FileFault.AMPERSAND_BEFORE_A_DOCTYPE: _write_ampersand_before_a_doctype,
+    FileFault.BROKEN_RECORD_WITHOUT_AN_END_TAG: _write_broken_record_without_an_end_tag,
     FileFault.UNDECLARED_ENTITY: _write_undeclared_entity,
     FileFault.DECLARED_ENTITY: _write_declared_entity,
     FileFault.COMMENTED_SUBSET: _write_commented_subset,
@@ -463,4 +519,5 @@ _WRITERS = {
     FileFault.UNCLOSED_QUOTE: _write_unclosed_quote,
     FileFault.DOUBLED_QUOTE: _write_doubled_quote,
     FileFault.LONG_NUMBERS: _write_long_numbers,
+    FileFault.LONG_FLOAT_BEFORE_A_LONG_NUMBER: _write_long_float_before_a_long_number,
 }

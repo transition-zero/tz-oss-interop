@@ -528,10 +528,9 @@ def _stage_time_series(
     associations = _drop_unnamed_owners(_drop_unconvertible(associations), name_by_owner)
     capacity_by_owner = _capacity_by_owner(system, associations)
     key_dirs: dict[tuple[str, str], Path] = {}
+    scratch_path = write_series_scratch(h5_file, staging_dir / InfraStoreSidecar.STAGING_DIRECTORY)
     with read_binary_container(
-        lambda: load_series_store(
-            h5_file, associations, staging_dir / InfraStoreSidecar.STAGING_DIRECTORY
-        ),
+        lambda: load_series_store(scratch_path, associations),
         h5_name,
         INFRASTORE_COMPANION,
     ) as store:
@@ -649,18 +648,24 @@ def _capacity_by_owner(
     return build_capacity_by_owner(owners, system.get(SiennaSchemasSystem.COMPONENTS, {}))
 
 
-def load_series_store(
-    h5_file: IO[bytes], associations: list[dict[str, Any]], store_dir: Path
-) -> Store:
-    """Open the sidecar as a store that holds the rows of the document.
+def write_series_scratch(h5_file: IO[bytes], store_dir: Path) -> Path:
+    """Copy the sidecar stream to a file of ``store_dir``, and give back its path.
 
-    The file arrives as a stream and the store needs a path, so the bytes go to ``store_dir``
-    first. The sidecar holds arrays only, and its catalog is the document's rows.
+    The file arrives as a stream and the store needs a path. The copy stays outside
+    ``read_binary_container``, because a disk that is full is no fault of the input.
     """
     store_dir.mkdir(parents=True, exist_ok=True)
     path = store_dir / InfraStoreSidecar.SCRATCH_FILENAME
     with path.open("wb") as scratch:
         shutil.copyfileobj(h5_file, scratch)
+    return path
+
+
+def load_series_store(path: Path, associations: list[dict[str, Any]]) -> Store:
+    """Open the file at ``path`` as a store that holds the rows of the document.
+
+    The sidecar holds arrays only, and its catalog is the document's rows.
+    """
     store = Store.open_without_catalog(str(path))
     store.import_time_series_associations_openapi(json.dumps(associations))
     return store

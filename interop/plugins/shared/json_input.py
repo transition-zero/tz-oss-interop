@@ -41,7 +41,9 @@ _STRING_CONTROL_BYTES = b"\t\n\r"
 _UNESCAPED_QUOTE = re.compile(rb'(?<!\\)(?:\\\\)*"')
 
 # A run of digits, which names the number that the standard library refuses to read.
-_DIGITS = re.compile(rb"[0-9]+")
+# The digits of an integer token: the limit of the standard library holds for an integer
+# alone, so a run inside the fraction or the exponent of a float is no fault.
+_INTEGER_DIGITS = re.compile(rb"(?<![0-9.eE])(?<![eE][+-])[0-9]+(?![0-9.eE])")
 
 
 def read_json_object(stream: IO[bytes], faults: ParseFaults) -> Any:
@@ -150,14 +152,16 @@ def _build_value_fault_message(repaired: RepairedText, file_name: str, error: Va
 
 
 def _find_long_number(repaired: RepairedText) -> str | None:
-    """The place of the first number of more digits than the reader reads, or None.
+    """The place of the first integer of more digits than the reader reads, or None.
 
     A string can state as many digits as a number does, and the reader read every string
     that the document states, so a run of digits inside one is no fault of the document.
+    The limit holds for an integer alone, so the fraction and the exponent of a float state
+    as many digits as they like and only an integer token counts here.
     """
     limit = sys.get_int_max_str_digits()
     quotes = _list_quote_ends(repaired.data)
-    for match in _DIGITS.finditer(repaired.data):
+    for match in _INTEGER_DIGITS.finditer(repaired.data):
         if match.end() - match.start() <= limit:
             continue
         if _is_inside_string(quotes, match.start()):

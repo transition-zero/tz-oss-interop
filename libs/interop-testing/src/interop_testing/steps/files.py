@@ -18,6 +18,7 @@ from interop_testing.builders.faulty_files import (
     WideFault,
     write_blank_first_line,
     write_byte_order_mark,
+    write_bytes_of_no_container,
     write_carriage_return_line_ends,
     write_declared_encoding,
     write_empty_file,
@@ -84,6 +85,11 @@ def given_file_stops_inside(path: str, inside: str) -> None:
 @given(parsers.parse('the file "{path}" ends its lines with a carriage return alone'))
 def given_file_ends_lines_with_a_carriage_return(path: str) -> None:
     write_carriage_return_line_ends(Path(path))
+
+
+@given(parsers.parse('the file "{path}" holds the bytes of no container'))
+def given_file_holds_the_bytes_of_no_container(path: str) -> None:
+    write_bytes_of_no_container(Path(path))
 
 
 @given(parsers.parse('the file "{path}" holds no row'))

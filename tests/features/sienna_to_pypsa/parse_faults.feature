@@ -64,3 +64,27 @@ Feature: a fault in the bytes of a Sienna document never stops the translation s
     When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
     Then the printed output contains "inputs/system.json states no JSON at line 9, column 18"
     And the printed output contains "Exceeds the limit"
+
+  Scenario: a companion that holds the bytes of no store names the file the run read
+    An InfraStore companion holds an index that points all over the file, so one fault
+    costs the whole file. The reader names the companion of the document and not the
+    scratch file that the run copied it to.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system contains a PowerLoad "load_1" on bus "node_a" with max_active_power 200.0
+    And the PowerLoad "load_1" has a max_active_power series 0.5 1.0
+    And the system is saved as "inputs/system.json"
+    And the file "inputs/system_time_series_storage.h5" holds the bytes of no container
+    When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the printed output contains "system_time_series_storage.h5 did not read as a SiennaSchemas InfraStore companion"
+
+  Scenario: a float of as many digits as the number the reader refuses is not the place
+    The limit of the standard library holds for an integer alone, so a float states as many
+    digits of its fraction as it likes and the place must be the integer that follows it.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system is saved as "inputs/system.json"
+    And the file "inputs/system.json" holds a float of many digits before a number of as many digits inside "node_a"
+    When I run translate against "inputs/system.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the printed output contains "inputs/system.json states no JSON at line 12, column 24"
+    And the printed output contains "Exceeds the limit"

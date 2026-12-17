@@ -228,19 +228,34 @@ def _list_literal_spans(data: bytes) -> list[tuple[int, int]]:
 
     The document type declaration is one span of its own, because an entity of it can state
     the opener of a comment inside its quotes, and because the & of an entity declaration
-    stands for the entity and not for the character.
+    stands for the entity and not for the character. It takes its place in the walk, so a
+    comment of the prologue that sits before it stays a span too.
     """
     spans: list[tuple[int, int]] = []
     at = 0
-    doctype_at = _find_doctype_at(data)
-    if doctype_at != -1:
-        at = _find_doctype_end(data, doctype_at)
-        spans.append((doctype_at, at))
+    doctype = _find_doctype_span(data)
     openers = _OpenerScan(data)
-    while (span := openers.find_span(at)) is not None:
+    while (span := _choose_first_span(openers.find_span(at), doctype)) is not None:
         spans.append(span)
         at = span[1]
+        if span == doctype:
+            doctype = None
     return spans
+
+
+def _find_doctype_span(data: bytes) -> tuple[int, int] | None:
+    """Where the document type declaration starts and ends, or ``None`` when it states none."""
+    at = _find_doctype_at(data)
+    return None if at == -1 else (at, _find_doctype_end(data, at))
+
+
+def _choose_first_span(
+    found: tuple[int, int] | None, doctype: tuple[int, int] | None
+) -> tuple[int, int] | None:
+    """Whichever of the two spans starts first, or ``None`` when neither is left."""
+    if doctype is None:
+        return found
+    return doctype if found is None or doctype[0] < found[0] else found
 
 
 class _OpenerScan:
@@ -369,7 +384,9 @@ class _RecordWalk:
         if depth > _RECORD_LEVEL and tag.name == self._name:
             return _RecordEnd(at=tag.at, is_closed=False)
         if depth > _FIELD_LEVEL and self._field_at is not None:
-            self._broken_at = self._field_at
+            # Every record after the broken one sits inside it, so a later offset is past
+            # records that the reader must still read and the earliest offset loses none.
+            self._broken_at = self._field_at if self._broken_at is None else self._broken_at
             return None
         if depth == _FIELD_LEVEL:
             self._field_at = tag.at

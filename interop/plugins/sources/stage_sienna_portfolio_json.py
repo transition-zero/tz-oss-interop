@@ -51,6 +51,7 @@ from interop.plugins.sources.stage_sienna_system_json import (
     StagedSystem,
     load_series_store,
     stage_system,
+    write_series_scratch,
 )
 from interop.ports.errors import MissingInputError
 from interop.ports.outbound.filesystem import FilesystemPort, InputFile, Location, location_name
@@ -303,7 +304,7 @@ def stage_portfolio_series(
     unowned: list[tuple[str, int]] = []
     associations = portfolio[PortfolioDocument.TIME_SERIES_ASSOCIATIONS]
     store_dir = staging_dir / _PORTFOLIO_STORE_DIRECTORY
-    with load_series_store(h5_file, associations, store_dir) as store:
+    with load_series_store(write_series_scratch(h5_file, store_dir), associations) as store:
         for association in associations:
             owner = (
                 association[TimeSeriesAssociationCol.OWNER_TYPE],

@@ -593,3 +593,31 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     Then the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
     And the file "validation-report.md" contains "a quote opens a field that no line of the file closes"
     And the file "validation-report.md" contains "| WARNING | row | Gen_MaxCapacity.csv | line 3 |"
+
+  Scenario: a comment that sits before a declaration keeps the ampersand that it states
+    The declaration is one span of the literal scan, so a scan that started at its end
+    would read no span before it, repair the & of such a comment and record a fault that
+    no parser objects to.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a comment that states a bare ampersand before a declaration inside "Turbine"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" does not contain "the & starts no entity reference"
+
+  Scenario: a record that never closes costs no record of another name after it
+    Every record after such a record sits one level inside it, so a reader that took the
+    last of them for the start of the broken record's own fields would leave out each
+    record between the two. The fault costs the record of the fuel alone, so the generator
+    that burns that fuel states no carrier and the other generator keeps its node.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Lignite, Max Capacity=800, Heat Rate=10"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an element deeper than a field in a record that never closes inside "Lignite"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" generator "Turbine" attribute "p_nom" is 250.0
+    And the log contains "1 Generator(s) have a carrier the user mappings file does not name"
