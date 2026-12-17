@@ -1597,10 +1597,29 @@ def _report_link_losses(
     _report_partial_outage(translated, reporter, line, window)
     _report_derated_line(translated, reporter, line, window)
     _report_dated_limit(translated, reporter, line, window)
+    _report_zero_bound_limit(translated, reporter, line, window)
     _report_lost_flow_bound(translated, reporter, line, window)
     _report_lost_reverse_bound(translated, reporter, line, window)
     _report_unbounded_rating(translated, reporter, line, window, bound_property)
     _report_banded_bound(translated, reporter, line, window)
+
+
+def _report_zero_bound_limit(
+    translated: TranslatedTransmission,
+    reporter: SiennaComponentReporter,
+    line: StagedLine,
+    window: _WindowValues,
+) -> None:
+    """Say so where a flow limit of zero that PLEXOS never enforces stays at zero in PyPSA."""
+    bound = _choose_flow_bound(line, window)
+    if bound is None or find_limit_multiple(line.properties, window.limit) is None:
+        return
+    limits = _build_flow_limits(line, bound, window)
+    if max(limits.forward_max, limits.reverse_max) != NO_FLOW:
+        return
+    _report_unenforced_limit(
+        translated, reporter, line, _ZERO_RATING, _ZERO_RATING_LIMIT_NOTE, window
+    )
 
 
 def _report_lost_flow_bound(
@@ -1867,14 +1886,44 @@ def _derive_ratings(line: StagedLine, window: _WindowValues) -> Decision:
     if bound is None:
         return _derive_unrated_ratings(line)
     multiple = find_limit_multiple(line.properties, window.limit) or 1.0
-    forward = bound.megawatts * multiple
-    reverse = _build_lifted_reverse_bound(line, bound, window, multiple)
     derivation = _LIMITS_DERIVATION if multiple == 1.0 else _LIFTED_LIMITS_DERIVATION
     return Decision.derived(
-        _build_ratings(forward, reverse),
+        _build_ratings(_build_flow_limits(line, bound, window)),
         _build_bound_sources(line, bound, window),
         derivation,
     )
+
+
+class _FlowLimits(NamedTuple):
+    """What a transport branch carries in each direction, in megawatts."""
+
+    forward_max: float
+    reverse_max: float
+    forward_min: float
+
+
+def _build_flow_limits(line: StagedLine, bound: _FlowBound, window: _WindowValues) -> _FlowLimits:
+    """What the transport branch carries forward, backward and at least, in megawatts."""
+    multiple = find_limit_multiple(line.properties, window.limit) or 1.0
+    forward = bound.megawatts * multiple
+    return _FlowLimits(
+        forward_max=forward,
+        reverse_max=_build_lifted_reverse_bound(line, bound, window, multiple),
+        forward_min=_build_forward_minimum(line, window, forward),
+    )
+
+
+def _build_forward_minimum(line: StagedLine, window: _WindowValues, forward_max: float) -> float:
+    """What the line must carry forward, where the model states a minimum its limit allows.
+
+    A Min Flow above the forward limit contradicts that limit, and a Sienna branch of such a
+    pair solves nowhere, so the branch keeps no minimum and the sidecar carries the number to
+    the PyPSA leg alone.
+    """
+    min_flow = _find_min_flow(line, window)
+    if min_flow is None or min_flow <= 0.0 or min_flow > forward_max:
+        return 0.0
+    return min_flow
 
 
 def _build_lifted_reverse_bound(
@@ -2040,7 +2089,9 @@ def _derive_unrated_ratings(line: StagedLine) -> Decision:
     """A line that states no flow limit at all moves no power."""
     min_flow = line.properties.get(PlexosProperty.MIN_FLOW, 0.0)
     note = _build_unrated_min_flow_note(min_flow) if min_flow else _LIMITS_NOTE
-    return Decision.default(_build_ratings(0.0, 0.0), _build_unrated_note(line, note))
+    return Decision.default(
+        _build_ratings(_FlowLimits(0.0, 0.0, 0.0)), _build_unrated_note(line, note)
+    )
 
 
 def _build_unrated_note(line: StagedLine, stated_nothing_note: str) -> str:
@@ -2051,15 +2102,15 @@ def _build_unrated_note(line: StagedLine, stated_nothing_note: str) -> str:
     return stated_nothing_note
 
 
-def _build_ratings(forward_max: float, reverse_max: float) -> PerColumn:
+def _build_ratings(limits: _FlowLimits) -> PerColumn:
     return PerColumn(
         {
-            SiennaLinkCol.RATING: max(forward_max, reverse_max),
+            SiennaLinkCol.RATING: max(limits.forward_max, limits.reverse_max),
             SiennaLinkCol.OPERATIONAL_FLOW_LIMIT: {
-                OperationalFlowLimitField.FROM_TO_MIN: 0.0,
-                OperationalFlowLimitField.FROM_TO_MAX: forward_max,
+                OperationalFlowLimitField.FROM_TO_MIN: limits.forward_min,
+                OperationalFlowLimitField.FROM_TO_MAX: limits.forward_max,
                 OperationalFlowLimitField.TO_FROM_MIN: 0.0,
-                OperationalFlowLimitField.TO_FROM_MAX: reverse_max,
+                OperationalFlowLimitField.TO_FROM_MAX: limits.reverse_max,
             },
         }
     )

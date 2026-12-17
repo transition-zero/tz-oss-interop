@@ -433,7 +433,8 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
 | `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
 | `operational_flow_limit.to_from_max` | MW | `0.0` where `from_to_max` is 0.0, whatever the `Min Flow`, because no flow passes a forward limit of zero. Otherwise `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way or where an `Enforce Limits` of Never lifts the limit, else `0.0`. | `derived` |
-| `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
+| `operational_flow_limit.from_to_min` | MW | `Min Flow` where it is positive and at or below `from_to_max`, else `0.0` | `derived` |
+| `operational_flow_limit.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
 | `reactive_power_limits_from` / `_to` | MVAR | `(0.0, 0.0)` | `default` |
@@ -463,9 +464,12 @@ An `Enforce Limits` of Never binds the line in neither direction, so the reverse
 such a line stands at the lifted capacity and not at zero. The sidecar states the same
 reverse bound to the `plexos-to-pypsa` leg, so both readers of the system agree.
 
-A positive `Min Flow` is a lower bound on the forward flow, which no Sienna field holds, so
-the share of the capacity that the line must carry travels in the sidecar as `p_min_pu` and
-the `plexos-to-pypsa` leg reads it back in megawatts.
+A positive `Min Flow` is a lower bound on the forward flow, which the branch states as
+`operational_flow_limit.from_to_min` in megawatts. The share of the capacity that the line
+must carry travels in the sidecar as `p_min_pu` too, and the `plexos-to-pypsa` leg reads
+that share back. A `Min Flow` above the forward limit contradicts that limit, and a Sienna
+branch of such a pair solves nowhere, so `from_to_min` stays 0.0 and the sidecar carries the
+number alone.
 
 ### A line that states zero impedance
 

@@ -124,6 +124,20 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "validation-report.md" contains "the control character U+0000 is one the rules of the format forbid" 2 times
     And the file "validation-report.md" does not contain "utf-16-le"
 
+  Scenario: a short data file of single characters keeps its own bytes
+    A narrow file of one character fields states the NUL places of a UTF-16 file, and a file
+    this short states one whole window of four bytes alone. The report names the bytes that
+    the file really holds.
+    Given a Plexos model
+    And the model contains data file "SolarProfile" at "profiles/solar.csv" with hourly values "100, 150, 200"
+    And the model contains generator "Solar1" with "node=GridNode, category=Solar, Max Capacity=200, Rating=file:SolarProfile"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/profiles/solar.csv" holds a few single characters with the NUL places of a wide encoding
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the file "validation-report.md" contains "the control character U+0000 is one the rules of the format forbid" 2 times
+    And the file "validation-report.md" does not contain "utf-16-le"
+
   Scenario: an ampersand that starts no entity reference reads as an ampersand
     Given a Plexos model
     And the model contains generator "Turbine" with "node=GasOil, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"

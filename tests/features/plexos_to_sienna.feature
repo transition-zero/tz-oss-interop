@@ -386,6 +386,22 @@ Feature: PLEXOS to Sienna, in one hop
     And the file "decisions.md" does not contain "file-backed Load profile -> a max_active_power time series"
     And the log contains "1 load profile(s) peak at 0 MW and fall below it, so no max_active_power scales them and each is left out: North_load"
 
+  Scenario: a positive Min Flow states the forward minimum of the branch
+    PLEXOS states a flow the line must carry as a positive Min Flow, and a Sienna branch holds
+    that number as the from-to minimum of its operational flow limit.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North_Node" to "South_Node" with max flow 500 min flow 100
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.from_to_min" set to 100.0
+    And the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.from_to_max" set to 500.0
+
   Scenario: a Max Flow of zero holds the line at no rating against its Min Flow
     A stated zero is a limit the model states, so the line moves no power at all, and the
     reverse flow that a negative Min Flow opens closes with it.
@@ -782,6 +798,23 @@ Feature: PLEXOS to Sienna, in one hop
       | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the written Sienna system states a "GeometricDistributionForcedOutage" attribute for "ThermalStandard" "GasPlant" with "mean_time_to_recovery" set to 600
+
+  Scenario: a transport line of a zero flow limit the model never enforces says so
+    A limit of zero that PLEXOS never enforces still closes the branch, because PyPSA states a
+    limit as a multiple of the rating, so the loss reaches the report of the line.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North_Node" to "South_Node" with no flow limits
+    And the model contains property "Max Flow" of 0 on line "North_South"
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "decisions.md" contains "Enforce Limits is Never and the rating is 0.0, so the PyPSA flow limit stays at 0.0"
 
   Scenario: a limit the model never enforces lifts off both directions of the Sienna row
     An Enforce Limits of Never binds the line in neither direction, so the reverse flow of

@@ -43,8 +43,8 @@ from interop.plugins.sources.plexos_tables import (
 _NO_SCALING = 1.0
 _PERCENT = 100.0
 
-# What a stand-in path opens with. No relative path of a real file holds either bracket, on
-# Windows or anywhere else, so a stand-in never reads as the path of a file the model names.
+# What a stand-in path opens with. PLEXOS writes a model on Windows, which allows neither
+# bracket in a path, so a stand-in never reads as the path of a file the model names.
 _STAND_IN_PREFIX = "<no Filename> "
 
 

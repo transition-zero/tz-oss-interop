@@ -319,7 +319,7 @@ Feature: stage_plexos_xml source stages a PLEXOS model into per-class Parquet pa
     And the export omits the filename text of data file "demand.csv"
     And the model is saved as "inputs/model.xml"
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the PyPSA network "outputs/network.nc" load "Grid_Node" has no p_set time series
+    Then the PyPSA network "outputs/network.nc" has no loads
     And the file "validation-report.md" contains "the Data File states no Filename"
 
   Scenario: a Data File the package omits leaves out one profile, not the translation

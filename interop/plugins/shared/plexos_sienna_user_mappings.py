@@ -2,9 +2,9 @@
 
 The file holds two sections. `carriers` names each string of the model and the Sienna type
 it becomes, and this module holds its schema. `network` states the conventions of the model
-that the translator cannot read, and `plexos_user_mappings` holds its schema, because a run
-that derives the carrier file replaces the user's own file for that schema and a `network`
-section inside it would go without a word.
+that the translator cannot read, and `plexos_user_mappings` holds its schema. A run that
+derives the carrier file writes every other section of the user's own file again, the
+`network` section included.
 
 Each row names a string from the PLEXOS model and the Sienna type it becomes. The
 `plexos_concept` field says where that string comes from, because a Fuel named "Solar" and a

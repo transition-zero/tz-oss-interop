@@ -104,8 +104,7 @@ class ParseFaults:
             return
         log.warning(
             "%s: %s holds %d fault(s) that this reader repaired or left out: %s. "
-            "Each one is a WARNING finding, which the validation report holds where the run "
-            "reads the whole file.",
+            "Each one is a WARNING finding.",
             self._node,
             self._file_name,
             len(self._faults),

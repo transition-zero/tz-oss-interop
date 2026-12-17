@@ -998,6 +998,29 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-ensemble-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" line "North_South" is not active
 
+  Scenario: a count the model states for every sample answers each sample of the other count
+    One count reads a data file of two samples and the other changes on a date, so the dated
+    count names no sample at all. It answers for each sample of the sampled count, and the
+    line holds no circuit in service at either snapshot.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains data file "Circuits" at "profiles/units.csv" with rows:
+      | NAME        | YEAR | MONTH | DAY | PERIOD | 1 | 2 |
+      | North_South | 2026 | 1     | 1   | 1      | 1 | 1 |
+      | North_South | 2026 | 1     | 2   | 1      | 1 | 1 |
+    And line "North_South" has property "Units" of 2 from data file "Circuits"
+    And the model contains property "Units Out" of 1 on line "North_South"
+    And line "North_South" states "Units Out" of 1 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-ensemble-direct" that maps every sample of PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-ensemble-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+
   Scenario: an outage carries the reverse bound where the dated rating leaves the network
     PyPSA reads both bounds of a link as a multiple of its rating, so one row of the column
     holds the reverse bound. A rating profile that does not fit the snapshot window leaves

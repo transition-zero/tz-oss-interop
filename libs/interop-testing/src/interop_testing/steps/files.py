@@ -23,6 +23,7 @@ from interop_testing.builders.faulty_files import (
     write_declared_encoding,
     write_empty_file,
     write_fault_into_file,
+    write_short_wide_look_alike,
     write_truncation_into_file,
     write_wide_encoding,
     write_wide_fault_into_file,
@@ -69,6 +70,15 @@ def given_file_written_as_utf_16(path: str) -> None:
 @given(parsers.parse('the file "{path}" starts with the NUL bytes of a wide encoding'))
 def given_file_starts_with_wide_nul_bytes(path: str) -> None:
     write_wide_look_alike_start(Path(path))
+
+
+@given(
+    parsers.parse(
+        'the file "{path}" holds a few single characters with the NUL places of a wide encoding'
+    )
+)
+def given_file_holds_short_wide_look_alike(path: str) -> None:
+    write_short_wide_look_alike(Path(path))
 
 
 @given(parsers.parse('the file "{path}" holds {fault} inside "{inside}", as UTF-16'))

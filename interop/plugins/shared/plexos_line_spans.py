@@ -164,11 +164,28 @@ def _build_difference_table(
     subtrahend_floor: float | None,
 ) -> pl.LazyFrame | None:
     """The difference of the two properties at each snapshot, or None where neither dates one."""
-    minuend = _find_highest_of_snapshot(state, minuend_property, _MINUEND)
-    subtrahend = _find_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND, subtrahend_floor)
+    minuend = _drop_one_sample(_find_highest_of_snapshot(state, minuend_property, _MINUEND))
+    subtrahend = _drop_one_sample(
+        _find_lowest_of_snapshot(state, subtrahend_property, _SUBTRAHEND, subtrahend_floor)
+    )
     if minuend is None and subtrahend is None:
         return None
     return _enrich_with_difference(_build_joined_sides(minuend, subtrahend), statics)
+
+
+def _drop_one_sample(side: pl.LazyFrame | None) -> pl.LazyFrame | None:
+    """One side of the difference, without the sample column where it names no sample.
+
+    A property the model states once answers for every sample of the other side, and a join
+    matches the sentinel of such a property against no label of a sample. The side then loses
+    the column, so each sample of the other side reads the one value.
+    """
+    if side is None or StagedTimeSeriesCol.SAMPLE not in side.collect_schema().names():
+        return side
+    samples = side.select(StagedTimeSeriesCol.SAMPLE).unique().collect(engine="streaming")
+    if samples.height == 1 and samples.row(0)[0] == UNSAMPLED_SENTINEL:
+        return side.drop(StagedTimeSeriesCol.SAMPLE)
+    return side
 
 
 def _find_highest_of_snapshot(

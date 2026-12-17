@@ -128,6 +128,16 @@ def write_wide_look_alike_start(path: Path) -> None:
     path.write_bytes(data[:1] + b"\x00" + data[1:2] + b"\x00" + data[2:])
 
 
+def write_short_wide_look_alike(path: Path) -> None:
+    """Write a short file of single characters, each followed by a NUL, and one line end.
+
+    Every whole window of four bytes then states the NUL places of a UTF-16 file, and the
+    file holds one such window alone, so a reader that read whole windows only would read
+    the file as UTF-16 and read its line end as text.
+    """
+    path.write_bytes(b"1\x002\x003\n")
+
+
 def write_wide_fault_into_file(path: Path, fault: WideFault, inside: str) -> None:
     """Write a UTF-16 file again with ``fault`` put just after ``inside``.
 

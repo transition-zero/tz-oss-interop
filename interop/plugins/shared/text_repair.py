@@ -262,13 +262,23 @@ def _is_wide_sample(data: bytes, pattern: tuple[bool | None, ...]) -> bool:
     """
     width = len(pattern)
     places = [at for at, wanted in enumerate(pattern) if wanted is True]
-    windows = [
-        data[at : at + width] for at in range(0, min(len(data), _SAMPLED_BYTES) - width + 1, width)
-    ]
+    sampled = min(len(data), _SAMPLED_BYTES)
+    windows = [data[at : at + width] for at in range(0, sampled, width)]
     if not windows:
         return False
-    matching = sum(1 for window in windows if all(window[place] == 0 for place in places))
+    matching = sum(1 for window in windows if _is_matching_window(window, places))
     return matching >= len(windows) * _MATCHING_SHARE
+
+
+def _is_matching_window(window: bytes, places: list[int]) -> bool:
+    """Whether the window states a NUL at each place of the pattern that it reaches.
+
+    The last window of a short file can be narrower than the pattern, because a file of
+    single bytes states a byte count that the width does not divide. A short narrow file
+    whose first fields hold one character each would otherwise state one whole window alone,
+    and that window states the NUL places of a wide file.
+    """
+    return all(window[place] == 0 for place in places if place < len(window))
 
 
 def _repair_control_bytes(data: bytes, index: LineIndex, faults: ParseFaults, unit: str) -> bytes:
