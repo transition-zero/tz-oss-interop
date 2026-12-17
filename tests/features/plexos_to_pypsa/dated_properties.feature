@@ -170,6 +170,26 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     Then the log contains "leave service for part of the snapshot window"
     And the file "decisions.md" contains "`plexos.Line.North_South.Units` = 0.0 |"
 
+  Scenario: two counts that change on dates of their own meet at every snapshot
+    A dated property holds its value until the date it next changes on, and the source reads
+    it at every snapshot of the window. So the two counts of a line that changes them on dates
+    of their own meet at each snapshot, and neither reads the value the line opens with there.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 900
+    And the model contains property "Units" of 2 on line "North_South"
+    And the model contains property "Units Out" of 2 on line "North_South"
+    And line "North_South" states "Units" of 1 from "2026-01-02"
+    And line "North_South" states "Units Out" of 1 from "2026-01-03"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 3 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" is not active
+    And the log does not contain "leave service for part of the snapshot window"
+
   Scenario: a line out of service through the whole window arrives inactive
     The outage changes inside the window, so the span decides, and the line is out at every
     snapshot of it.

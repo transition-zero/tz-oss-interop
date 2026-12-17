@@ -141,6 +141,22 @@ Feature: Sienna to PyPSA Pipeline translates Sienna Line to PyPSA Line
     And the PyPSA network "outputs/network.nc" line "line_1" has no s_max_pu time series
     And the log contains "name a companion series that holds no value they can read"
 
+  Scenario: a companion row of a line the hop left out keeps the series of the line it wrote
+    The snapshots of a companion column state the window of every series in it, so a row of a
+    line that reaches no network column must not change that window.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system contains a bus "node_b"
+    And the system contains a Line "line_1" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_1" has an ext "rating_series" series 1.0 0.9 0.8
+    And the system contains a Line "line_2" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_2" has an ext "rating_series" series 0.5 at hours "9"
+    And the Line "line_2" states power_units NATURAL_UNITS
+    And the system is saved as "inputs/line_left_out_rows.json"
+    When I run translate against "inputs/line_left_out_rows.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "line_1" has a s_max_pu time series 1.0 0.9 0.8
+    And the PyPSA network "outputs/network.nc" has no line "line_2"
+
   Scenario: a rating series that skips a snapshot leaves the line at its static rating
     A PyPSA column holds one step for the whole run, so a companion whose snapshots skip a
     step would reach the network on the wrong dates.

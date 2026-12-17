@@ -5,10 +5,11 @@ names neither the file nor the row. The scan is lazy, so that message comes out 
 or a sink rather than out of the source that read the file.
 
 So a source reads tolerantly, which keeps every row, and names the rows that are wrong
-itself. Naming them exactly needs a quote-aware pass over the file, which costs about one
-second for each hundred megabytes, so every reader here pays for it: a test that only
-counted the delimiters of the whole file would answer "no ragged row" for a file that
-holds a long row and a short one.
+itself. Naming them exactly needs a quote-aware pass over the file, so every reader here
+pays for it: a test that only counted the delimiters of the whole file would answer "no
+ragged row" for a file that holds a long row and a short one. The pass reads a line that
+states a quote one character at a time, and it reads no character of a line that states
+none, which is every line of most files.
 
 A byte of cp1252 in a cell is the same fault as one in an XML, and Polars refuses the
 whole file over it, so these readers repair the bytes first.
@@ -448,7 +449,13 @@ class _LineScan:
         self._add_fresh_line(number, content)
 
     def _add_fresh_line(self, number: int, content: str) -> None:
-        """Read a line that opens its own first field."""
+        """Read a line that opens its own first field.
+
+        A line that states no quote states no faulty quote and leaves no field open, so the
+        reader skips the pass over its characters.
+        """
+        if _QUOTE not in content:
+            return
         fields = _build_fields(content)
         if fields.has_faulty_quote:
             self._reasons[number] = _QUOTE_INSIDE_FIELD

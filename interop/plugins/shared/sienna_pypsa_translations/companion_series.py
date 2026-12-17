@@ -69,7 +69,7 @@ def stage_companion_columns(
     for one in columns:
         if one.column not in held:
             continue
-        staged = _staged_column(frame, one.column)
+        staged = _staged_column(frame, one.column, written)
         if not _is_evenly_spaced(staged):
             _warn_unevenly_spaced(one, staged)
             continue
@@ -110,10 +110,18 @@ def _warn_unevenly_spaced(one: CompanionColumn, staged: pl.LazyFrame) -> None:
     )
 
 
-def _staged_column(frame: pl.LazyFrame, column: str) -> pl.LazyFrame:
-    """One companion column, in the shape every staged source series takes."""
+def _staged_column(frame: pl.LazyFrame, column: str, written: dict[str, float]) -> pl.LazyFrame:
+    """One companion column, in the shape every staged source series takes.
+
+    A row that names a component the hop did not write reaches no column of the network, and
+    the snapshots of the staged column state the window of every series in it, so such a row
+    leaves the column before the window is read.
+    """
     return (
-        frame.filter(pl.col(column).is_not_null())
+        frame.filter(
+            pl.col(column).is_not_null(),
+            pl.col(CompanionSeriesCol.NAME).is_in(list(written)),
+        )
         .select(
             pl.col(CompanionSeriesCol.SNAPSHOT).alias(StagedTimeSeriesCol.SNAPSHOT),
             pl.col(CompanionSeriesCol.NAME).alias(StagedTimeSeriesCol.COMPONENT),
@@ -126,8 +134,8 @@ def _staged_column(frame: pl.LazyFrame, column: str) -> pl.LazyFrame:
 def _companion_metadata(
     staged: pl.LazyFrame, one: CompanionColumn, written: dict[str, float]
 ) -> list[dict[str, Any]]:
-    """One metadata row for each component the column names that the hop wrote."""
-    named = [name for name in series_components(staged) if name in written]
+    """One metadata row for each component the column names, which the hop wrote."""
+    named = series_components(staged)
     if not named:
         return []
     timing = series_timing(staged)
