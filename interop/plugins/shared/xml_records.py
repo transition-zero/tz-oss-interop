@@ -328,13 +328,16 @@ class _RecordWalk:
     A flat document writes its records as siblings and the fields of a record one level
     inside it, so two tags prove that a record never closed: a start tag of the record's
     own name, and a tag one level deeper than a field. The tag that follows is the next
-    record, so one record that never closes costs one record.
+    record, so one record that never closes costs one record. A tag deeper than a field
+    proves the record broke and states no end for it, because the record still states its
+    own end tag most of the time.
     """
 
     def __init__(self, name: str) -> None:
         self._name = name
         self._open_names: list[str] = []
         self._field_at: int | None = None
+        self._broken_at: int | None = None
 
     def find_end(self, tag: _Tag) -> _RecordEnd | None:
         """Where the record ends, or None where this tag does not end it."""
@@ -366,10 +369,22 @@ class _RecordWalk:
         if depth > _RECORD_LEVEL and tag.name == self._name:
             return _RecordEnd(at=tag.at, is_closed=False)
         if depth > _FIELD_LEVEL and self._field_at is not None:
-            return _RecordEnd(at=self._field_at, is_closed=False)
+            self._broken_at = self._field_at
+            return None
         if depth == _FIELD_LEVEL:
             self._field_at = tag.at
         return None
+
+    def build_broken_end(self) -> _RecordEnd | None:
+        """Where a record that the walk proved broken ends, where no tag after it says so.
+
+        A tag deeper than a field proves the record broke, and the record still states its
+        own end tag most of the time, so the walk reads on to it. A reader that starts again
+        at the field would read that field as a record of its own.
+        """
+        if self._broken_at is None:
+            return None
+        return _RecordEnd(at=self._broken_at, is_closed=False)
 
     def _find_closed_end(self, tag: _Tag) -> _RecordEnd | None:
         """Where the record's own end tag ends it, or None where this tag closes nothing.
@@ -819,7 +834,7 @@ class _RecordReader:
             end = walk.find_end(tag)
             if end is not None:
                 return end
-        return None
+        return walk.build_broken_end()
 
     def _find_record_start(self, at: int) -> int | None:
         """The next record at or after ``at``, and after the offset the last parser began at.

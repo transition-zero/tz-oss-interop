@@ -480,6 +480,22 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the file "validation-report.md" contains "the XML is not well formed here (mismatched tag)"
     And the file "validation-report.md" does not contain "the name that starts here"
 
+  Scenario: a record that holds an element deeper than a field costs that one record
+    A reader that starts again at the field of a broken record reads that field as a record
+    of its own, so the walk reads on to the end tag of the record itself.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model contains generator "WindFarm" with "node=GridNode, fuel=Natural Gas, Max Capacity=400, Heat Rate=9"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds an element inside a record whose field end tag names no open element inside "CoalUnit"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 2 generators
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the PyPSA network "outputs/network.nc" generator "WindFarm" has bus "GridNode"
+    And the file "validation-report.md" contains "one t_object is left out"
+    And the file "validation-report.md" does not contain "the bytes up to the next record are left out"
+
   Scenario: a self-closing record that states no value is named as the record it is
     Given a Plexos model
     And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"

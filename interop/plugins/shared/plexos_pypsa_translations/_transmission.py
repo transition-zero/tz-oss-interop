@@ -897,14 +897,15 @@ def _write_lines(
         _record_dropped(reporter, line, _DROPPED_LINE_PROPERTIES)
     _report_window_losses(reporter, lines, inputs, _LINE_SERIES_TARGET)
     _report_series(reporter, lines, inputs, _LINE_SERIES_TARGET)
-    _report_outage_series(state, reporter, lines, inputs, _LINE_SERIES_TARGET)
+    plan = _build_series_plan(state, lines, inputs)
+    _report_outage_series(reporter, plan, _LINE_SERIES_TARGET)
     append_destination_rows(
         state,
         PyPSADestinationTable.LINES,
         [destination_row(mapping, PyPSALineCol.NAME, mapping.name) for mapping in mappings],
         LINES_DESTINATION_SCHEMA,
     )
-    _append_series(state, lines, inputs, _LINE_SERIES_TARGET)
+    _append_series(state, lines, inputs, plan, _LINE_SERIES_TARGET)
 
 
 class _LineInputs(NamedTuple):
@@ -931,17 +932,18 @@ def _write_links(
         _record_dropped(reporter, line, _DROPPED_LINK_PROPERTIES)
     _report_window_losses(reporter, lines, inputs, _LINK_SERIES_TARGET)
     _report_series(reporter, lines, inputs, _LINK_SERIES_TARGET)
-    _report_outage_series(state, reporter, lines, inputs, _LINK_SERIES_TARGET)
+    plan = _build_series_plan(state, lines, inputs)
+    _report_outage_series(reporter, plan, _LINK_SERIES_TARGET)
     append_destination_rows(
         state,
         PyPSADestinationTable.LINKS,
         [destination_row(mapping, PyPSALinkCol.NAME, mapping.name) for mapping in mappings],
         LINKS_DESTINATION_SCHEMA,
     )
-    _append_series(state, lines, inputs, _LINK_SERIES_TARGET)
+    _append_series(state, lines, inputs, plan, _LINK_SERIES_TARGET)
     reverse_by_line = _build_reverse_by_line(mappings)
-    _report_reverse_series(state, reporter, lines, inputs, reverse_by_line)
-    _append_reverse_series(state, lines, inputs, reverse_by_line)
+    _report_reverse_series(reporter, lines, inputs, plan, reverse_by_line)
+    _append_reverse_series(state, lines, inputs, plan, reverse_by_line)
 
 
 def _build_reverse_by_line(mappings: list[_LinkMapping]) -> dict[str, float]:
@@ -1613,13 +1615,16 @@ def _build_unrated_min_flow_note(min_flow: float) -> str:
 
 
 def _append_series(
-    state: State, lines: list[StagedLine], inputs: _BranchInputs, target: _SeriesTarget
+    state: State,
+    lines: list[StagedLine],
+    inputs: _BranchInputs,
+    plan: _SeriesPlan,
+    target: _SeriesTarget,
 ) -> None:
     """Write the series each line's dated limit and dated outage ask the sink to read."""
     append_metadata(
         state,
-        _list_rating_rows(state, lines, inputs, target)
-        + _list_outage_rows(state, lines, inputs, target),
+        _list_rating_rows(lines, inputs, plan, target) + _list_outage_rows(plan, target),
     )
 
 
@@ -1648,46 +1653,33 @@ def _report_series(
 
 
 def _report_outage_series(
-    state: State,
-    reporter: ComponentReporter,
-    lines: list[StagedLine],
-    inputs: _BranchInputs,
-    target: _SeriesTarget,
+    reporter: ComponentReporter, plan: _SeriesPlan, target: _SeriesTarget
 ) -> None:
     """Record the derate that the circuits out of each line write into its limit column."""
     mapped = MappedColumns((target.attribute,))
-    readings = _build_staged_readings(state)
-    for name, derate in sorted(_build_derate_by_line(lines, inputs).items()):
-        if not _is_staged(readings, derate.plexos_property, name):
+    for name, derate in sorted(plan.derate_by_line.items()):
+        if not plan.is_staged(derate.plexos_property, name):
             continue
         source = _build_line_source(name, PlexosProperty.UNITS, derate.circuits)
         decision = Decision.derived(derate.plexos_property, [source], _DERATE_SHARE_DERIVATION)
         reporter.record(name, mapped, decision)
 
 
-def _is_staged(readings: dict[str, _StagedReading], plexos_property: str, name: str) -> bool:
-    """Whether the staged table of one property names one line."""
-    reading = readings.get(plexos_property)
-    return reading is not None and name in reading.components
-
-
 def _report_reverse_series(
-    state: State,
     reporter: ComponentReporter,
     lines: list[StagedLine],
     inputs: _BranchInputs,
+    plan: _SeriesPlan,
     reverse_by_line: dict[str, float],
 ) -> None:
     """Record each staged property that moves the reverse bound of a link with it."""
     mapped = MappedColumns((PyPSALinkCol.P_MIN_PU,))
     peak_by_line = _build_link_peaks(lines, inputs)
     rated_names = _build_rated_reverse_names(lines, inputs)
-    derate_by_line = _build_derate_by_line(lines, inputs)
-    readings = _build_staged_readings(state)
     for name in sorted(reverse_by_line):
-        steps = _list_reverse_steps(name, peak_by_line, rated_names, derate_by_line)
+        steps = _list_reverse_steps(name, peak_by_line, rated_names, plan.derate_by_line)
         for plexos_property, derivation in steps:
-            if not _is_staged(readings, plexos_property, name):
+            if not plan.is_staged(plexos_property, name):
                 continue
             source = _build_line_source(name, plexos_property, reverse_by_line[name])
             decision = Decision.derived(plexos_property, [source], derivation)
@@ -1715,12 +1707,12 @@ def _list_reverse_steps(
 
 
 def _list_rating_rows(
-    state: State, lines: list[StagedLine], inputs: _BranchInputs, target: _SeriesTarget
+    lines: list[StagedLine], inputs: _BranchInputs, plan: _SeriesPlan, target: _SeriesTarget
 ) -> list[dict[str, Any]]:
     """One row for each line whose limit the window dates, by the property that states it."""
     rows: list[dict[str, Any]] = []
     for plexos_property, peak_by_line in _build_series_peaks(lines, inputs, target).items():
-        rows.extend(_list_rows_of_property(state, target, plexos_property, peak_by_line))
+        rows.extend(_list_rows_of_property(plan, target, plexos_property, peak_by_line))
     return rows
 
 
@@ -1739,14 +1731,14 @@ def _build_series_peaks(
 
 
 def _list_rows_of_property(
-    state: State, target: _SeriesTarget, plexos_property: str, peak_by_line: dict[str, float]
+    plan: _SeriesPlan, target: _SeriesTarget, plexos_property: str, peak_by_line: dict[str, float]
 ) -> list[dict[str, Any]]:
     """The rows of one dated limit, whose staged series times them and names their lines."""
-    staged = state.source_time_series.get((PlexosClass.LINE, plexos_property))
-    if staged is None:
+    reading = plan.readings.get(plexos_property)
+    if reading is None:
         return []
-    timing = series_timing(staged)
-    present = set(series_components(staged))
+    timing = reading.timing
+    present = reading.components
     return [
         metadata_row(
             component_table=target.table,
@@ -1764,7 +1756,11 @@ def _list_rows_of_property(
 
 
 def _append_reverse_series(
-    state: State, lines: list[StagedLine], inputs: _BranchInputs, reverse_by_line: dict[str, float]
+    state: State,
+    lines: list[StagedLine],
+    inputs: _BranchInputs,
+    plan: _SeriesPlan,
+    reverse_by_line: dict[str, float],
 ) -> None:
     """Ask the sink to move the reverse bound of each two-way link with its forward bound.
 
@@ -1775,9 +1771,8 @@ def _append_reverse_series(
     """
     rows: list[dict[str, Any]] = []
     peak_by_line = _build_link_peaks(lines, inputs)
-    derate_by_line = _build_derate_by_line(lines, inputs)
+    readings = plan.readings
     rated_names = _build_rated_reverse_names(lines, inputs)
-    readings = _build_staged_readings(state)
     for name, reverse in sorted(reverse_by_line.items()):
         peak = peak_by_line.get(name) if name in rated_names else None
         rated = _list_reverse_rating_rows(readings, name, reverse, peak)
@@ -1785,7 +1780,7 @@ def _append_reverse_series(
         rows.extend(rated)
         rows.extend(
             _list_reverse_outage_rows(
-                readings, name, derate_by_line.get(name), None if carried else reverse
+                readings, name, plan.derate_by_line.get(name), None if carried else reverse
             )
         )
     append_metadata(state, rows)
@@ -1816,6 +1811,27 @@ class _StagedReading(NamedTuple):
     timing: tuple[int, str, int]
     # The lines whose values of this property fit the snapshot window, so a row of it stays.
     on_the_window: frozenset[str] = frozenset()
+
+
+class _SeriesPlan(NamedTuple):
+    """What the staged series of one translation state, read once for the whole run.
+
+    A reading of a staged table scans it, and the reports and the metadata rows ask the same
+    questions of it, so both read this one plan.
+    """
+
+    readings: dict[str, _StagedReading]
+    derate_by_line: dict[str, _Derate]
+
+    def is_staged(self, plexos_property: str, name: str) -> bool:
+        """Whether the staged table of one property names one line."""
+        reading = self.readings.get(plexos_property)
+        return reading is not None and name in reading.components
+
+
+def _build_series_plan(state: State, lines: list[StagedLine], inputs: _BranchInputs) -> _SeriesPlan:
+    """Every staged reading and every derate of one translation, built once."""
+    return _SeriesPlan(_build_staged_readings(state), _build_derate_by_line(lines, inputs))
 
 
 def _build_staged_readings(state: State) -> dict[str, _StagedReading]:
@@ -1939,14 +1955,11 @@ class _Derate(NamedTuple):
         return 0.0
 
 
-def _list_outage_rows(
-    state: State, lines: list[StagedLine], inputs: _BranchInputs, target: _SeriesTarget
-) -> list[dict[str, Any]]:
+def _list_outage_rows(plan: _SeriesPlan, target: _SeriesTarget) -> list[dict[str, Any]]:
     """Derate each line by the circuits its model keeps in service at each snapshot."""
-    readings = _build_staged_readings(state)
     rows = []
-    for name, derate in sorted(_build_derate_by_line(lines, inputs).items()):
-        reading = readings.get(derate.plexos_property)
+    for name, derate in sorted(plan.derate_by_line.items()):
+        reading = plan.readings.get(derate.plexos_property)
         if reading is None or name not in reading.components:
             continue
         rows.append(

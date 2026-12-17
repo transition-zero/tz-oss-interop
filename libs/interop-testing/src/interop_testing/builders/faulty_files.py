@@ -86,6 +86,7 @@ class FileFault(StrEnum):
     UNCLOSED_QUOTE = "a quote that opens a field no line closes"
     DOUBLED_QUOTE = "a field holding two quotes the rules forbid"
     LONG_NUMBERS = "a string of many digits before a number of as many digits"
+    NESTED_FIELD = "an element inside a record whose field end tag names no open element"
 
 
 def write_fault_into_file(path: Path, fault: FileFault, inside: str) -> None:
@@ -404,6 +405,18 @@ def _write_misspelt_field_end(data: bytes, at: int, width: int) -> bytes:
     return data[: end - 1] + data[end:]
 
 
+def _write_nested_field(data: bytes, at: int, width: int) -> bytes:
+    """Break the end tag of a field, then put an element of its own inside the record.
+
+    The element sits one level deeper than a field, which proves that the record broke. A
+    reader that starts again at the field itself reads that field as a record of its own.
+    """
+    start = data.index(b"</", at + width)
+    end = data.index(b">", start)
+    broken = data[: end - 1] + data[end:]
+    return broken[:end] + b"<nested><deeper/></nested>" + broken[end:]
+
+
 def _write_broken_self_closing_record(data: bytes, at: int, width: int) -> bytes:
     """Put a self-closing record whose tag states no value after the record of the text."""
     name = _build_record_name(data, at)
@@ -438,6 +451,7 @@ _WRITERS = {
     FileFault.RAGGED_ROW: _write_ragged_row,
     FileFault.TRUNCATED_SEQUENCE: _write_truncated_sequence,
     FileFault.MISSPELT_FIELD_END: _write_misspelt_field_end,
+    FileFault.NESTED_FIELD: _write_nested_field,
     FileFault.BROKEN_SELF_CLOSING_RECORD: _write_broken_self_closing_record,
     FileFault.ELEMENT_AFTER_THE_ROOT: _write_element_after_the_root,
     FileFault.DOCTYPE_IN_A_COMMENT: _write_doctype_in_a_comment,
