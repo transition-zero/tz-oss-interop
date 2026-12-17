@@ -1,8 +1,12 @@
 """PLEXOS Load property -> PyPSA Load translation.
 
-A Region's ``Load`` property becomes one PyPSA ``Load`` named ``<Region>_load``, attached
-to the node that region contains. A file-backed ``Load`` profile is keyed in the staged
-series by the Region name, so the metadata row carries both that name and the load's.
+A Region's ``Load`` property becomes one PyPSA ``Load`` on each Node that Region holds.
+A Region of one Node gives one load named ``<Region>_load``, and a Region of several Nodes
+gives one load for each, named ``<Region>_load_<Node>``, which carries an equal share of
+the Region's demand. PLEXOS states no share for each Node, so the equal division is the
+translator's choice and each such load carries an event that says so. A file-backed
+``Load`` profile is keyed in the staged series by the Region name, so the metadata row
+carries both that name and the load's, and the share scales the profile.
 
 A Node may also carry its own ``Load``, which becomes a load named after the node, on that
 node's bus. Both are translated: a model states demand one way or the other, and some
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import polars as pl
 
@@ -31,6 +36,7 @@ from interop.plugins.shared.plexos_pypsa_translations._shared import (
     built_bus_names,
     collapse_properties_by_object,
     read_file_backed_properties,
+    read_property_data_files,
     relate_child,
 )
 from interop.plugins.shared.plexos_pypsa_translations.decisions import (
@@ -54,6 +60,7 @@ from interop.plugins.shared.pypsa_time_series import (
     series_components,
     series_timing,
 )
+from interop.ports.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +68,8 @@ log = logging.getLogger(__name__)
 _LOAD_SERIES_KEY = (PlexosClass.REGION, PlexosProperty.LOAD)
 _NODE_LOAD_SERIES_KEY = (PlexosClass.NODE, PlexosProperty.LOAD)
 
-# A file-backed Load profile is absolute MW, used directly (no per-region scaling).
+# A file-backed Load profile is absolute MW, so a load that carries a whole demand reads it
+# unchanged and a load that carries one Node's share reads it at that share.
 _ABSOLUTE_PROFILE_SCALING = 1.0
 
 _NO_DEMAND = 0.0
@@ -89,29 +97,46 @@ _BUS_COLUMN = MappedColumns((PyPSALoadCol.BUS,))
 _P_SET_COLUMN = MappedColumns((PyPSALoadCol.P_SET,), UNIT_MW)
 
 _NAME_DERIVATION = "<Region>_load"
+_SPLIT_NAME_DERIVATION = "<Region>_load_<Node>"
 _NODE_NAME_DERIVATION = "the Node's own name"
 _BUS_DERIVATION = "the Node the Region contains -> bus"
 _NODE_BUS_DERIVATION = "the Node stating the Load -> bus"
 _P_SET_DERIVATION = "the region Load"
+_SPLIT_P_SET_DERIVATION = "the region Load, divided equally over the Nodes the Region holds"
 _NODE_P_SET_DERIVATION = "the node Load"
 _P_SET_NOTE = "Region carries no scalar Load; p_set defaults to 0.0"
 _NODE_P_SET_NOTE = "Node carries no scalar Load; p_set defaults to 0.0"
 _PROFILE_DERIVATION = "file-backed Load profile -> loads_t.p_set"
-_MISSING_PROFILE_NOTE = (
-    "declared a file-backed Load profile with no staged series, so its "
-    "demand falls back to the scalar Load"
+_UNREAD_PROFILE_NOTE = (
+    "names the Data File {file} for its Load, which staged no series for it. The number the "
+    "XML states beside that reference is a placeholder, so the demand is left out"
 )
+_UNNAMED_FILE = "that the model does not name"
 _BUSLESS_NOTE = "Region contains no Node, so its demand has no bus"
 _NODE_BUSLESS_NOTE = "the Node was not translated to a bus, so its demand has no home"
 _PARTICIPATION_SHARE_NOTE = (
     "the Region Loads are participation shares of a system-wide profile, not MW, and "
     "translating shares is not supported"
 )
+_SHARE_NOTE = (
+    "the Region {region} holds {count} Nodes and PLEXOS states no share of the Region's "
+    "demand for each one, so tz-oss-interop divides the demand equally and places 1/{count} "
+    "of it on this load"
+)
+
+# A Region of one Node needs no share, so the whole demand reaches its one load.
+_WHOLE_DEMAND_SHARE = 1.0
+_ONE_NODE = 1
 
 
 def load_name_for(region: str) -> str:
     """The PyPSA load a region's demand becomes."""
     return f"{region}_load"
+
+
+def split_load_name_for(region: str, node: str) -> str:
+    """The PyPSA load one Node's share of a Region's demand becomes."""
+    return f"{load_name_for(region)}_{node}"
 
 
 @dataclass(frozen=True)
@@ -120,7 +145,8 @@ class _LoadMapping:
 
     ``derived_name`` reports where the load's name came from, which the row takes from
     ``name``; ``profile`` is a second event on ``p_set`` for a demand that arrives as a
-    time series.
+    time series; ``region_share`` is a third, for a load that carries one Node's share of a
+    Region's demand. ``profile_scaling`` is the share the sink multiplies the profile by.
     """
 
     name: str
@@ -130,6 +156,8 @@ class _LoadMapping:
     states_scalar: bool
     bus: Decision = declares(_BUS_COLUMN)
     p_set: Decision = declares(_P_SET_COLUMN)
+    region_share: Decision | None = None
+    profile_scaling: float = _ABSOLUTE_PROFILE_SCALING
 
 
 def map_loads(
@@ -160,6 +188,7 @@ class _RegionDemand:
 
     scalar_by_region: dict[str, float]
     profile_regions: set[str]
+    unread_regions: set[str]
 
 
 def _derive_region_loads(state: State, reporter: ComponentReporter) -> list[_LoadMapping]:
@@ -170,11 +199,13 @@ def _read_demand(state: State, reporter: ComponentReporter) -> _RegionDemand:
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     region_properties = collapse_properties_by_object(properties, PlexosClass.REGION)
     scalar_by_region = _demand_by_region(region_properties)
+    profiles = _read_load_profiles(
+        state, properties, reporter, PlexosClass.REGION, _LOAD_SERIES_KEY
+    )
     return _RegionDemand(
         scalar_by_region=_drop_participation_shares(scalar_by_region, reporter),
-        profile_regions=_staged_profile_owners(
-            state, properties, reporter, PlexosClass.REGION, _LOAD_SERIES_KEY
-        ),
+        profile_regions=profiles.staged,
+        unread_regions=profiles.unread,
     )
 
 
@@ -205,27 +236,55 @@ def _record_dropped(
                 )
 
 
-def _staged_profile_owners(
+class _LoadProfiles(NamedTuple):
+    """Which owners of a file-backed Load staged a series, and which named an unread file."""
+
+    staged: set[str]
+    unread: set[str]
+
+
+def _read_load_profiles(
     state: State,
     properties: pl.LazyFrame,
     reporter: ComponentReporter,
     owner_class: PlexosClass,
     series_key: tuple[str, str],
-) -> set[str]:
-    """Objects whose file-backed Load reached ``State.source_time_series``.
-
-    An object declaring a profile with no staged series falls back to its scalar Load, so
-    the gap is recorded rather than left as a p_set the decisions report contradicts.
-    """
+) -> _LoadProfiles:
+    """Which objects of a class carry a Load profile that reached ``source_time_series``."""
     declared = _owners_with_load_profile(properties, owner_class)
     frame = state.source_time_series.get(series_key)
     staged = set[str]() if frame is None else declared & set(series_components(frame))
-    for owner in sorted(declared - staged):
-        reporter.record_dropped(
-            SourceValue(owner_class, owner, PlexosProperty.LOAD, None, UNIT_MW),
-            f"{owner_class} {_MISSING_PROFILE_NOTE}",
+    unread = declared - staged
+    _report_unread_load_files(properties, reporter, owner_class, unread)
+    return _LoadProfiles(staged=staged, unread=unread)
+
+
+def _report_unread_load_files(
+    properties: pl.LazyFrame,
+    reporter: ComponentReporter,
+    owner_class: PlexosClass,
+    unread: set[str],
+) -> None:
+    """Leave out each demand whose data file staged no series for it, and warn once.
+
+    A demand of 0 MW that the model never stated solves as no demand at all, so a named gap
+    is the safer answer.
+    """
+    if not unread:
+        return
+    files = read_property_data_files(properties, owner_class, PlexosProperty.LOAD)
+    for owner in sorted(unread):
+        reporter.record_skipped(
+            SourceValue(owner_class, owner, PlexosProperty.LOAD, files.get(owner)),
+            _UNREAD_PROFILE_NOTE.format(file=files.get(owner, _UNNAMED_FILE)),
         )
-    return staged
+    log.warning(
+        "plexos: %d %s(s) name a Data File for their Load that staged no series, so "
+        "each demand is left out: %s",
+        len(unread),
+        owner_class,
+        name_a_few(sorted(unread)),
+    )
 
 
 def _owners_with_load_profile(properties: pl.LazyFrame, owner_class: PlexosClass) -> set[str]:
@@ -269,27 +328,57 @@ def _has_participation_shares(demand_by_region: dict[str, float]) -> bool:
     return abs(sum(demands) - _PARTICIPATION_FRACTION_SUM) <= _PARTICIPATION_FRACTION_TOLERANCE
 
 
+class _RegionPlacement(NamedTuple):
+    """Where one share of a Region's demand goes, and how many ways the demand divides."""
+
+    region: str
+    node: str
+    node_count: int
+
+    @property
+    def share(self) -> float:
+        """The part of the Region's demand this load carries."""
+        return _WHOLE_DEMAND_SHARE / self.node_count
+
+    @property
+    def is_split(self) -> bool:
+        """Whether the Region's demand divides over more than one Node."""
+        return self.node_count > _ONE_NODE
+
+    @property
+    def load_name(self) -> str:
+        """The name the load takes, which states the Node only where the demand divides."""
+        if self.is_split:
+            return split_load_name_for(self.region, self.node)
+        return load_name_for(self.region)
+
+
 def _derive_loads(
     state: State, demand: _RegionDemand, reporter: ComponentReporter
 ) -> list[_LoadMapping]:
-    regions = sorted(set(demand.scalar_by_region) | demand.profile_regions)
-    node_by_region = _node_by_region(state, set(regions), reporter)
+    nodes_by_region = _nodes_by_region(state)
     buses = built_bus_names(state)
-    mappings = []
-    for region in regions:
-        node = node_by_region.get(region)
-        if node is None or node not in buses:
-            _record_busless(reporter, region, node)
-            continue
-        mappings.append(
-            _derive_load(
-                region,
-                node,
-                demand.scalar_by_region.get(region),
-                region in demand.profile_regions,
-            )
-        )
+    mappings: list[_LoadMapping] = []
+    for region in _load_carrying_regions(demand):
+        nodes = nodes_by_region.get(region, [])
+        bussed = [node for node in nodes if node in buses]
+        if bussed:
+            mappings += _derive_loads_on_nodes(region, bussed, demand)
+        else:
+            _record_busless(reporter, region, nodes[0] if nodes else None)
     return mappings
+
+
+def _load_carrying_regions(demand: _RegionDemand) -> list[str]:
+    """Each Region whose demand this translation can read, sorted so ids are stable."""
+    return sorted((set(demand.scalar_by_region) | demand.profile_regions) - demand.unread_regions)
+
+
+def _derive_loads_on_nodes(
+    region: str, nodes: list[str], demand: _RegionDemand
+) -> list[_LoadMapping]:
+    """One load for each Node the Region holds, each with an equal share of the demand."""
+    return [_derive_load(_RegionPlacement(region, node, len(nodes)), demand) for node in nodes]
 
 
 def _record_busless(reporter: ComponentReporter, region: str, node: str | None) -> None:
@@ -300,22 +389,34 @@ def _record_busless(reporter: ComponentReporter, region: str, node: str | None) 
     reporter.record_skipped(source, note)
 
 
-def _derive_load(region: str, node: str, demand: float | None, has_profile: bool) -> _LoadMapping:
-    name = load_name_for(region)
+def _derive_load(placement: _RegionPlacement, demand: _RegionDemand) -> _LoadMapping:
+    region = placement.region
+    scalar = demand.scalar_by_region.get(region)
+    p_set = _p_set(placement, scalar)
     return _LoadMapping(
-        name=name,
+        name=placement.load_name,
         owner=region,
-        derived_name=_derived_name(region, name),
-        profile=_profile(PlexosClass.REGION, region) if has_profile else None,
-        states_scalar=demand is not None,
-        bus=_bus(region, node),
-        p_set=_p_set(region, demand),
+        derived_name=_derived_name(placement),
+        profile=_profile(PlexosClass.REGION, region) if region in demand.profile_regions else None,
+        states_scalar=scalar is not None,
+        bus=_bus(region, placement.node),
+        p_set=p_set,
+        region_share=_region_share(placement, p_set.value) if placement.is_split else None,
+        profile_scaling=placement.share,
     )
 
 
-def _derived_name(region: str, name: str) -> Decision:
+def _derived_name(placement: _RegionPlacement) -> Decision:
+    region = placement.region
     source = SourceValue(PlexosClass.REGION, region, PlexosCollection.REGIONS, region)
-    return Decision.derived(name, [source], _NAME_DERIVATION)
+    derivation = _SPLIT_NAME_DERIVATION if placement.is_split else _NAME_DERIVATION
+    return Decision.derived(placement.load_name, [source], derivation)
+
+
+def _region_share(placement: _RegionPlacement, p_set: float) -> Decision:
+    """The event that says tz-oss-interop placed this share of the demand, not the model."""
+    note = _SHARE_NOTE.format(region=placement.region, count=placement.node_count)
+    return Decision.default(p_set, note)
 
 
 def _bus(region: str, node: str) -> Decision:
@@ -323,11 +424,13 @@ def _bus(region: str, node: str) -> Decision:
     return Decision.derived(node, [source], _BUS_DERIVATION)
 
 
-def _p_set(region: str, demand: float | None) -> Decision:
+def _p_set(placement: _RegionPlacement, demand: float | None) -> Decision:
     if demand is None:
         return Decision.default(_NO_DEMAND, _P_SET_NOTE)
+    region = placement.region
     source = SourceValue(PlexosClass.REGION, region, PlexosProperty.LOAD, demand, UNIT_MW)
-    return Decision.derived(demand, [source], _P_SET_DERIVATION)
+    derivation = _SPLIT_P_SET_DERIVATION if placement.is_split else _P_SET_DERIVATION
+    return Decision.derived(demand * placement.share, [source], derivation)
 
 
 def _profile(owner_class: PlexosClass, owner: str) -> Decision:
@@ -335,55 +438,17 @@ def _profile(owner_class: PlexosClass, owner: str) -> Decision:
     return Decision.derived(None, [source], _PROFILE_DERIVATION)
 
 
-def _node_by_region(state: State, regions: set[str], reporter: ComponentReporter) -> dict[str, str]:
-    """The single Node each region contains.
-
-    Demand is regional but a PyPSA load sits on one bus, so a region spread over several
-    nodes has no unambiguous home for its demand and is left out.
-    """
+def _nodes_by_region(state: State) -> dict[str, list[str]]:
+    """Every Node each Region holds, sorted, so a split places its shares in a stable order."""
     region_by_node = relate_child(
         state.source_topology[PlexosResolvedTable.MEMBERSHIPS],
         PlexosClass.NODE,
         PlexosCollection.REGION,
     )
     nodes_by_region: dict[str, list[str]] = {}
-    for node, region in region_by_node.items():
+    for node, region in sorted(region_by_node.items()):
         nodes_by_region.setdefault(region, []).append(node)
-    ambiguous = _report_ambiguous_regions(nodes_by_region, regions, reporter)
-    return {
-        region: sorted(nodes)[0]
-        for region, nodes in nodes_by_region.items()
-        if region not in ambiguous
-    }
-
-
-def _report_ambiguous_regions(
-    nodes_by_region: dict[str, list[str]], regions: set[str], reporter: ComponentReporter
-) -> set[str]:
-    """Name each load-carrying region spread over several nodes, warning about it."""
-    ambiguous = {
-        region: sorted(nodes)
-        for region, nodes in nodes_by_region.items()
-        if region in regions and len(nodes) > 1
-    }
-    if not ambiguous:
-        return set()
-    log.warning(
-        "plexos: Regions carrying Load contain more than one Node: %s; a PyPSA load sits "
-        "on one bus, so the region's demand has no unambiguous home and is left out",
-        ambiguous,
-    )
-    for region, nodes in ambiguous.items():
-        source = SourceValue(PlexosClass.REGION, region, PlexosCollection.NODES, nodes)
-        reporter.record_skipped(source, _ambiguous_region_note(nodes))
-    return set(ambiguous)
-
-
-def _ambiguous_region_note(nodes: list[str]) -> str:
-    return (
-        f"the Region contains {len(nodes)} Nodes, and a PyPSA load sits on one bus, so "
-        "demand over several Nodes has no home"
-    )
+    return nodes_by_region
 
 
 # --- Node Load: demand stated on the node itself -----------------------------
@@ -393,12 +458,13 @@ def _derive_node_loads(state: State, reporter: ComponentReporter) -> list[_LoadM
     """One load per Node stating its own demand, named and bussed after that node."""
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     demand_by_node = _demand_by_node(properties)
-    profile_nodes = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, reporter, PlexosClass.NODE, _NODE_LOAD_SERIES_KEY
     )
+    profile_nodes = profiles.staged
     buses = built_bus_names(state)
     mappings = []
-    for node in sorted(set(demand_by_node) | profile_nodes):
+    for node in sorted((set(demand_by_node) | profile_nodes) - profiles.unread):
         demand = demand_by_node.get(node)
         if node not in buses:
             _record_busless_node(reporter, node, demand)
@@ -463,6 +529,8 @@ def _record_load(reporter: ComponentReporter, mapping: _LoadMapping) -> None:
         reporter.record(mapping.name, _P_SET_COLUMN, mapping.p_set)
     if mapping.profile is not None:
         reporter.record(mapping.name, _P_SET_COLUMN, mapping.profile)
+    if mapping.region_share is not None:
+        reporter.record(mapping.name, _P_SET_COLUMN, mapping.region_share)
 
 
 def _write_loads(state: State, mappings: list[_LoadMapping]) -> None:
@@ -492,7 +560,7 @@ def _record_load_profiles(
             source_owner_type=owner_class,
             source_component_name=mapping.owner,
             source_series_name=PlexosProperty.LOAD,
-            scaling_factor=_ABSOLUTE_PROFILE_SCALING,
+            scaling_factor=mapping.profile_scaling,
             timing=timing,
         )
         for mapping in mappings

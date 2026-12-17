@@ -460,6 +460,9 @@ PYPSA_GENERATOR_DEFAULTS: dict[str, PyPSADefault] = {
 PYPSA_LOAD_DEFAULTS: dict[str, PyPSADefault] = {
     PyPSALoadCol.P_SET: 0.0,
 }
+PYPSA_CARRIER_DEFAULTS: dict[str, PyPSADefault] = {
+    PyPSACarrierCol.CO2_EMISSIONS: 0.0,
+}
 PYPSA_STORAGE_UNIT_DEFAULTS: dict[str, PyPSADefault] = {
     PyPSAStorageUnitCol.P_NOM: 0.0,
     PyPSAStorageUnitCol.P_NOM_EXTENDABLE: False,
@@ -523,6 +526,7 @@ class PyPSADestinationTable:
     LINES = "lines"
     TRANSFORMERS = "transformers"
     LINKS = "links"
+    CARRIERS = "carriers"
     TIME_SERIES_METADATA = "time_series_metadata"
     # A key of ``State.destination_time_series``: one row for each snapshot.
     SNAPSHOT_WEIGHTINGS = "snapshot_weightings"
@@ -557,10 +561,19 @@ class ReverseTimeSeriesMetadataCol:
     SOURCE_SERIES_NAME = "source_series_name"
     SCALING_FACTOR = "scaling_factor"
     OFFSET = "offset"
+    # The smallest staged value the sink reads. It clamps a smaller one at this value before
+    # it scales it, so a source that states a value no destination attribute can hold writes
+    # the nearest value that it can. Null leaves every staged value as it stands.
+    LOWEST_SOURCE_VALUE = "lowest_source_value"
     RESOLUTION_SECONDS = "resolution_seconds"
     INITIAL_TIMESTAMP = "initial_timestamp"
     LENGTH = "length"
 
+
+CARRIERS_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
+    PyPSACarrierCol.NAME: pl.Utf8,
+    PyPSACarrierCol.CO2_EMISSIONS: pl.Float64,
+}
 
 BUSES_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     PyPSABusCol.NAME: pl.Utf8,
@@ -673,6 +686,7 @@ LINES_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     PyPSALineCol.V_ANG_MAX: pl.Float64,
     PyPSALineCol.S_NOM_EXTENDABLE: pl.Boolean,
     PyPSALineCol.S_NOM_MIN: pl.Float64,
+    PyPSALineCol.S_MAX_PU: pl.Float64,
 }
 
 TRANSFORMERS_DESTINATION_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
@@ -751,6 +765,7 @@ REVERSE_TIME_SERIES_METADATA_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] 
     ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME: pl.Utf8,
     ReverseTimeSeriesMetadataCol.SCALING_FACTOR: pl.Float64,
     ReverseTimeSeriesMetadataCol.OFFSET: pl.Float64,
+    ReverseTimeSeriesMetadataCol.LOWEST_SOURCE_VALUE: pl.Float64,
     ReverseTimeSeriesMetadataCol.RESOLUTION_SECONDS: pl.Int64,
     ReverseTimeSeriesMetadataCol.INITIAL_TIMESTAMP: pl.Utf8,
     ReverseTimeSeriesMetadataCol.LENGTH: pl.Int64,

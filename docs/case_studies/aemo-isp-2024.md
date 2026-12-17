@@ -267,7 +267,7 @@ and writes an otoole CSV model. This section writes the system of
 [The Sienna path](#the-sienna-path) back, reads the written model with `stage_osemosys_csv`,
 and gives the counts of what the written model holds. It covers the Step Change scenario.
 
-We did the runs of this section on 2026-11-29, on the branch `issue-188-emit-osemosys-csv` of
+We did the runs of this section on 2026-12-16, on the branch `feature/plexos-line-fidelity` of
 tz-oss-interop. Get the input as [Get the input](#get-the-input) says.
 
 The mappings file of these runs sits beside this page as
@@ -307,9 +307,10 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemo
 ```
 
 `wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
-and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files, the otoole
-configuration and the mappings file. The CSV files are 136 MB. The sink writes a file only for
-a table that the stage holds, so a parameter with no row gets no file.
+and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 95 CSV files, the otoole
+configuration and the mappings file. The CSV files are 137 MB, and 31 of the 95 files hold a
+row. The sink writes a file for every parameter that the configuration declares, so a parameter
+with no row gets a file of its header alone.
 
 The run writes the warnings of the console to `decisions.md` as well, with one event for each
 component and each field that reaches no row. [What reaches no row](#what-reaches-no-row)
@@ -460,10 +461,10 @@ and the other 8,965 reach no event.
 
 | Part of the written model | Count |
 | --- | --- |
-| Sets with a file | 7 |
-| Parameters with a file | 14 |
-| Parameter rows | 3,677,423 |
-| CSV files | 21 |
+| Sets with a file | 11 |
+| Parameters with a file | 20 |
+| Parameter rows | 3,704,799 |
+| CSV files | 95 |
 
 These are the members of each set:
 
@@ -476,6 +477,9 @@ These are the members of each set:
 | `TECHNOLOGY` | 815 | The components below |
 | `STORAGE` | 134 | The 134 `EnergyReservoirStorage` components |
 | `MODE_OF_OPERATION` | 1 | The one mode that each technology runs |
+| `SEASON` | 181 | One season for each day that the invented calendar holds |
+| `DAYTYPE` | 1 | The one day type of that calendar |
+| `DAILYTIMEBRACKET` | 48 | One bracket for each half hour of the day |
 
 A bus name of this model holds no `/`, so the leg reads each bus as one region that balances
 electricity. The twelve regions are `CNSW`, `CQ`, `CSA`, `GG`, `NNSW`, `NQ`, `SESA`, `SNSW`,
@@ -502,7 +506,9 @@ All twelve regions hold a demand. `CapacityFactor` holds 3,562,080 rows for 410 
 | --- | --- | --- |
 | `TwoTerminalGenericHVDCLine` | 16, 20,659 MW of rating in all | Each bus is its own region, so each line joins two regions. OSeMOSYS keys a technology by one region, and the trade group reads a route from a `conversion` record alone. The twelve regions therefore trade nothing. |
 | A `constraint` record of the sidecar | 163 | The type of the record names no emission limit, no renewable target and no reserve margin |
-| An extension record that reaches no mapping | 79 | 55 `storage`, 12 `bus` and 12 `load` records |
+| An extension record that reaches no mapping | 67 | 55 `storage` and 12 `load` records |
+| An attribute of a component | 461 | OSeMOSYS holds no supplemental attribute of a technology, so each `GeometricDistributionForcedOutage` reaches no parameter |
+| A field of a `bus` record | 12 | The region and the fuel come from the name of the bus |
 | A field of a `generator` record | 2,679 | No mapping maps it and none relays it |
 | A field of a `storage` record | 402 | The same cause |
 | A field of a `constraint` record | 150 | The same cause |
@@ -511,21 +517,24 @@ All twelve regions hold a demand. `CapacityFactor` holds 3,562,080 rows for 410 
 | The build cost of a storage | 134 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 134 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row. The emissions budget constraints of the plan reach no limit for the same reason. |
-| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each step of the series. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+
+The sidecar states no `representative_period` record, so the leg writes the day structure of its
+own series: 181 seasons, one day type and 48 daily time brackets, with `DaySplit`,
+`DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` beside them.
 
 `decisions.md` groups every event of the run:
 
 | Group | Events |
 | --- | --- |
-| Values derived | 10,993 |
-| Translator defaults applied | 567 |
+| Values derived | 3,834 |
+| Translator defaults applied | 9,722 |
 | Components skipped | 179 |
-| Fields not mapped | 4,157 |
+| Fields not mapped | 4,618 |
 
-The 179 `COMPONENT_SKIPPED` events are the 163 constraint records and the 16 lines. The 4,157
-`NOT_MAPPED` events are the 3,263 dropped record fields, the 547 generator ratings, the 268
-storage build and life values, and one event for each of the 79 whole records that reach no
-mapping.
+The 179 `COMPONENT_SKIPPED` events are the 163 constraint records and the 16 lines. The 4,618
+`NOT_MAPPED` events are the 3,275 dropped record fields, the 461 outage attributes, the 547
+generator ratings, the 268 storage build and life values, and one event for each of the 67 whole
+records that reach no mapping.
 
 ## The headline number
 

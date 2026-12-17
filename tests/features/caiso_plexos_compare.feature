@@ -141,3 +141,20 @@ Feature: the CAISO PLEXOS stack model is comparable against a PyPSA network
     When I compare the CAISO PLEXOS stack model against the pypsa network in "inputs/solved.nc"
     Then the file "decisions.md" contains "`results.results.available_capacity.variable` MW<br>`results.results.load.variable` MW | `results.results.surplus.variable` MW"
     And the file "decisions.md" does not contain "`pypsa.Generator.*.p_nom` MW<br>`pypsa.StorageUnit.*.p_nom` MW<br>`pypsa.Load.*.p_set` MW | `results.results.surplus.variable` MW"
+
+  Scenario: a stack model that states no row leaves the appendix to answer the comparison
+    A download that gave nothing states no row for the reader to read, which stops no run.
+    Given a CAISO stack model
+    And the stack model covers month 7 day 15 hour ending 18 with load 1000.0 and surplus 250.0
+    And the appendix gives "Natural Gas" 1250.0 in Jul
+    And the stack model is saved as "inputs/stack_model.csv" and the appendix as "inputs/appendix.csv"
+    And the file "inputs/stack_model.csv" holds no row
+    And a PyPSA network
+    And the network has 1 snapshots starting 2026-07-01T00:00 at 60 minute intervals
+    And the network contains bus "b0" carrier "AC" v_nom 380.0
+    And the network contains generator "gas" on "b0" carrier "Natural Gas" p_nom 1250.0
+    And the snapshot weightings are 1.0
+    And the network is saved as "inputs/solved.nc"
+    When I compare the pypsa network in "inputs/solved.nc" against the CAISO PLEXOS stack model
+    Then the file "outputs/comparison_summary.md" exists
+    And the file "outputs/comparison_summary.md" contains "| available_capacity | Natural Gas | 1 | 0 | 0 |"

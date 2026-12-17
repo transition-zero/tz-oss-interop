@@ -1,15 +1,19 @@
 """PLEXOS Load -> Sienna PowerLoad translation.
 
 PLEXOS states demand in three places. A Region states a ``Load``, which becomes one load on
-the single Node that Region contains; a Node states its own ``Load``, which becomes a load
-of the Node's name; an object of the Load class states a ``Load`` and joins one Node, and
-becomes a load of its own name on that Node. Each may state a number or name a data file,
-and a file-backed Load becomes a time series the sink streams from the PLEXOS frame.
+each Node that Region holds; a Node states its own ``Load``, which becomes a load of the
+Node's name; an object of the Load class states a ``Load`` and joins one Node, and becomes
+a load of its own name on that Node. Each may state a number or name a data file, and a
+file-backed Load becomes a time series the sink streams from the PLEXOS frame.
 
-Two readings leave a Region's demand out. A Region spread over several Nodes has no one
-bus to sit on. Region Loads that are each in (0, 1] and sum to one across the model are
-participation shares of a system-wide profile rather than megawatts, and writing them as
-megawatts would give a network with one megawatt of demand.
+A Region of several Nodes gives one load for each, named ``<Region>_load_<Node>``, and
+each carries an equal share of the Region's demand and of its profile. PLEXOS states no
+share for each Node, so the equal division is the translator's choice and each such load
+carries an event that says so.
+
+One reading still leaves a Region's demand out. Region Loads that are each in (0, 1] and
+sum to one across the model are participation shares of a system-wide profile rather than
+megawatts, and writing them as megawatts would give a network with one megawatt of demand.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ from interop.plugins.shared.plexos_constants import (
 from interop.plugins.shared.plexos_pypsa_translations._shared import (
     collapse_properties_by_object,
     read_file_backed_properties,
+    read_property_data_files,
     relate_child,
 )
 from interop.plugins.shared.plexos_sienna_translations._shared import (
@@ -43,7 +48,6 @@ from interop.plugins.shared.plexos_sienna_translations._shared import (
     skipped,
 )
 from interop.plugins.shared.pypsa_constants import PYPSA_LOAD_SIGN
-from interop.plugins.shared.pypsa_time_series import series_components
 from interop.plugins.shared.series_earliest import build_earliest_values
 from interop.plugins.shared.sienna_constants import (
     LOAD_CONFORMITY_DTYPE,
@@ -77,6 +81,7 @@ from interop.plugins.shared.translation_runner import (
     drop_skipped,
     express_document_id,
 )
+from interop.ports.warning_text import name_a_few
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +94,7 @@ LOAD_DEMAND = "load_demand"
 LOAD_PEAK = "load_peak"
 LOAD_LOWEST = "load_lowest"
 LOAD_FIRST = "load_first"
+LOAD_NODE_COUNT = "load_node_count"
 
 _SOURCE_SCHEMA: dict[str, Any] = {
     LOAD_NAME: pl.Utf8,
@@ -99,6 +105,7 @@ _SOURCE_SCHEMA: dict[str, Any] = {
     LOAD_PEAK: pl.Float64,
     LOAD_LOWEST: pl.Float64,
     LOAD_FIRST: pl.Float64,
+    LOAD_NODE_COUNT: pl.Int64,
 }
 
 # The frames stage_plexos_xml keys a file-backed Load by, one per owning class.
@@ -119,6 +126,10 @@ _PARTICIPATION_FRACTION_SUM = 1.0
 _PARTICIPATION_FRACTION_TOLERANCE = 1e-6
 _PARTICIPATION_REGIONS_MINIMUM = 2
 
+# A Region of one Node needs no share, so the whole demand reaches its one load.
+_WHOLE_DEMAND_SHARE = 1.0
+_ONE_NODE = 1
+
 _AVAILABLE_NOTE = "PLEXOS states no Load availability; every load is available"
 _BUS_NAME_NOTE = "bus string name; the sink resolves it to an ACBus id"
 _REACTIVE_POWER_NOTE = "PLEXOS states no reactive demand; reactive_power defaults to 0.0"
@@ -126,23 +137,32 @@ _MAX_REACTIVE_POWER_NOTE = "PLEXOS states no reactive demand; max_reactive_power
 _CONFORMITY_NOTE = "PLEXOS has no load conformity concept"
 _BASE_POWER_DERIVATION = f"max(max_active_power, {MIN_BASE_POWER_MVA}) MVA"
 _NAME_DERIVATION = "<Region>_load"
+_SPLIT_NAME_DERIVATION = "<Region>_load_<Node>"
 _NODE_NAME_DERIVATION = "the Node's own name"
 _LOAD_OBJECT_NAME_DERIVATION = "the Load object's own name"
 _BUS_DERIVATION = "the Node the Region contains -> bus"
 _NODE_BUS_DERIVATION = "the Node stating the Load -> bus"
 _LOAD_OBJECT_BUS_DERIVATION = "the Node the Load object joins -> bus"
 _ACTIVE_POWER_DERIVATION = "the Load"
+_SPLIT_SUFFIX = ", divided equally over the Nodes the Region holds"
 _ACTIVE_POWER_PROFILE_DERIVATION = "the Load profile at its first snapshot"
 _ACTIVE_POWER_NOTE = "the object carries no scalar Load; active_power defaults to 0.0"
 _MAX_ACTIVE_POWER_DERIVATION = "the Load"
+_SPLIT_SUFFIX = ", divided equally over the Nodes the Region holds"
 _MAX_ACTIVE_POWER_PROFILE_DERIVATION = "the peak of the Load profile"
 _MAX_ACTIVE_POWER_NOTE = "the object carries no scalar Load; max_active_power defaults to 0.0"
 _PROFILE_DERIVATION = "file-backed Load profile -> a max_active_power time series"
-_MISSING_PROFILE_NOTE = (
-    "names a data file for its Load that the source staged no series for, so the scalar "
-    "Load stands in its place"
+_UNREAD_PROFILE_NOTE = (
+    "names the Data File {file} for its Load, which staged no series for it. The number the "
+    "XML states beside that reference is a placeholder, so the demand is left out"
 )
+_UNNAMED_FILE = "that the model does not name"
 _BUSLESS_NOTE = "Region contains no Node, so its demand has no bus"
+_SHARE_NOTE = (
+    "the Region {region} holds {count} Nodes and PLEXOS states no share of the Region's "
+    "demand for each one, so tz-oss-interop divides the demand equally and places 1/{count} "
+    "of it on this load"
+)
 _NODE_BUSLESS_NOTE = "the Node was not translated to a bus, so its demand has no home"
 _LOAD_OBJECT_SCHEMA: dict[str, Any] = {
     LOAD_NAME: pl.Utf8,
@@ -207,6 +227,11 @@ DROPPED_REGION_PROPERTIES: tuple[str, ...] = (
 def load_name_for(region: str) -> str:
     """The Sienna load a Region's demand becomes."""
     return f"{region}_load"
+
+
+def split_load_name_for(region: str, node: str) -> str:
+    """The Sienna load one Node's share of a Region's demand becomes."""
+    return f"{load_name_for(region)}_{node}"
 
 
 def build_loads_source_table(state: State, recorder: ScopedRecorder) -> pl.DataFrame:
@@ -287,42 +312,64 @@ def _build_region_load_rows(state: State, recorder: ScopedRecorder) -> list[dict
     demand_by_region = _drop_participation_shares(
         _demand_by_object(properties, PlexosClass.REGION), recorder
     )
-    profile_regions = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, recorder, PlexosClass.REGION, REGION_LOAD_SERIES_KEY
     )
-    regions = sorted(set(demand_by_region) | profile_regions)
-    node_by_region = _node_by_region(state, set(regions), recorder)
+    profile_regions = profiles.staged
+    regions = sorted((set(demand_by_region) | profile_regions) - profiles.unread)
+    nodes_by_region = _nodes_by_region(state)
     buses = _bus_names(state)
-    stats = _series_stats(state, REGION_LOAD_SERIES_KEY)
     rows = []
     for region in regions:
-        node = node_by_region.get(region)
-        if node is None or node not in buses:
-            _record_busless_region(recorder, region, node)
+        nodes = nodes_by_region.get(region, [])
+        bussed = [node for node in nodes if node in buses]
+        if not bussed:
+            _record_busless_region(recorder, region, nodes[0] if nodes else None)
             continue
-        rows.append(
-            _load_row(
-                name=load_name_for(region),
-                owner=region,
-                owner_class=PlexosClass.REGION,
-                bus=node,
-                demand=demand_by_region.get(region),
-                stats=stats.get(region) if region in profile_regions else None,
-            )
-        )
+        rows += _build_region_rows_on(region, bussed, demand_by_region, profiles)
     return rows
+
+
+def _build_region_rows_on(
+    region: str,
+    nodes: list[str],
+    demand_by_region: dict[str, float],
+    profiles: _LoadProfiles,
+) -> list[dict[str, Any]]:
+    """One row for each Node the Region holds, each naming how many ways the demand divides."""
+    stats = profiles.stats.get(region) if region in profiles.staged else None
+    return [
+        _load_row(
+            name=_region_load_name(region, node, len(nodes)),
+            owner=region,
+            owner_class=PlexosClass.REGION,
+            bus=node,
+            demand=demand_by_region.get(region),
+            stats=stats,
+            node_count=len(nodes),
+        )
+        for node in nodes
+    ]
+
+
+def _region_load_name(region: str, node: str, node_count: int) -> str:
+    """The load's name, which states the Node only where the Region's demand divides."""
+    if node_count > _ONE_NODE:
+        return split_load_name_for(region, node)
+    return load_name_for(region)
 
 
 def _build_node_load_rows(state: State, recorder: ScopedRecorder) -> list[dict[str, Any]]:
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     demand_by_node = _demand_by_object(properties, PlexosClass.NODE)
-    profile_nodes = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, recorder, PlexosClass.NODE, NODE_LOAD_SERIES_KEY
     )
+    profile_nodes = profiles.staged
     buses = _bus_names(state)
-    stats = _series_stats(state, NODE_LOAD_SERIES_KEY)
+    stats = profiles.stats
     rows = []
-    for node in sorted(set(demand_by_node) | profile_nodes):
+    for node in sorted((set(demand_by_node) | profile_nodes) - profiles.unread):
         if node not in buses:
             _record_busless_node(recorder, node, demand_by_node.get(node))
             continue
@@ -345,16 +392,19 @@ def _build_load_object_rows(
     """One row per Load object that joins a bus and whose name no other load takes."""
     properties = state.source_topology[PlexosResolvedTable.PROPERTIES]
     demand_by_load = _demand_by_object(properties, PlexosClass.LOAD)
-    profile_loads = _staged_profile_owners(
+    profiles = _read_load_profiles(
         state, properties, recorder, PlexosClass.LOAD, LOAD_OBJECT_SERIES_KEY
     )
-    candidates = _build_load_object_table(state, demand_by_load, profile_loads)
+    profile_loads = profiles.staged
+    candidates = _build_load_object_table(
+        state, _drop_unread(demand_by_load, profiles.unread), profile_loads
+    )
     rules = (
         SkipRule(pl.col(LOAD_BUS).is_in(sorted(_bus_names(state))), _LOAD_OBJECT_BUSLESS_REPORT),
         SkipRule(~pl.col(LOAD_NAME).is_in(sorted(taken_names)), _LOAD_OBJECT_DUPLICATE_REPORT),
     )
     kept = drop_skipped(candidates, rules, recorder)
-    stats = _series_stats(state, LOAD_OBJECT_SERIES_KEY)
+    stats = profiles.stats
     return [
         _load_row(
             name=row[LOAD_NAME],
@@ -366,6 +416,11 @@ def _build_load_object_rows(
         )
         for row in kept.iter_rows(named=True)
     ]
+
+
+def _drop_unread(demand_by_load: dict[str, float], unread: set[str]) -> dict[str, float]:
+    """The demand of each Load object whose own data file the source read."""
+    return {name: demand for name, demand in demand_by_load.items() if name not in unread}
 
 
 def _build_load_object_table(
@@ -391,8 +446,10 @@ def _load_row(
     bus: str,
     demand: float | None,
     stats: _ProfileStats | None,
+    node_count: int = _ONE_NODE,
 ) -> dict[str, Any]:
     return {
+        LOAD_NODE_COUNT: node_count,
         LOAD_NAME: name,
         LOAD_OWNER: owner,
         LOAD_OWNER_CLASS: owner_class,
@@ -443,38 +500,79 @@ def _series_stats(state: State, key: tuple[str, str]) -> dict[str, _ProfileStats
             float(row["peak"]), float(row["lowest"]), float(first_by_name[row["component"]])
         )
         for row in extremes.iter_rows(named=True)
-        if row["component"] in first_by_name
+        if row["component"] in first_by_name and _has_numbers(row, first_by_name)
     }
 
 
-def _staged_profile_owners(
+def _has_numbers(row: dict[str, Any], first_by_name: dict[str, Any]) -> bool:
+    """Whether the peak, the lowest value and the first value of one component are numbers.
+
+    A profile of nulls alone states no demand, so the owner counts as one that staged no
+    series and its demand is left out rather than read as 0 MW.
+    """
+    return all(
+        value is not None for value in (row["peak"], row["lowest"], first_by_name[row["component"]])
+    )
+
+
+class _LoadProfiles(NamedTuple):
+    """Which owners of a file-backed Load staged a series, and which named an unread file."""
+
+    staged: set[str]
+    unread: set[str]
+    stats: dict[str, _ProfileStats]
+
+
+def _read_load_profiles(
     state: State,
     properties: pl.LazyFrame,
     recorder: ScopedRecorder,
     owner_class: PlexosClass,
     series_key: tuple[str, str],
-) -> set[str]:
-    """Objects whose file-backed Load reached ``State.source_time_series``.
-
-    An object declaring a profile with no staged series falls back to its scalar Load, so
-    the gap is recorded rather than left as a demand the decisions report contradicts.
-    """
+) -> _LoadProfiles:
+    """Which objects of a class carry a Load profile that reached ``source_time_series``."""
     declared = {
         owner
         for owner, file_backed in read_file_backed_properties(properties, owner_class).items()
         if PlexosProperty.LOAD in file_backed
     }
-    frame = state.source_time_series.get(series_key)
-    staged = set[str]() if frame is None else declared & set(series_components(frame))
-    for owner in sorted(declared - staged):
+    stats = _series_stats(state, series_key)
+    staged = declared & set(stats)
+    unread = declared - staged
+    _report_unread_load_files(properties, recorder, owner_class, unread)
+    return _LoadProfiles(staged=staged, unread=unread, stats=stats)
+
+
+def _report_unread_load_files(
+    properties: pl.LazyFrame,
+    recorder: ScopedRecorder,
+    owner_class: PlexosClass,
+    unread: set[str],
+) -> None:
+    """Leave out each demand whose data file staged no series for it, and warn once.
+
+    A demand of 0 MW that the model never stated solves as no demand at all, so a named gap
+    is the safer answer. The file is absent, or it states no row, or its layout names no
+    column for this owner, and the source reports which of the three it read.
+    """
+    if not unread:
+        return
+    files = read_property_data_files(properties, owner_class, PlexosProperty.LOAD)
+    for owner in sorted(unread):
         record(
             recorder,
-            dropped(
-                [plexos_field(owner_class, owner, PlexosProperty.LOAD, None, UNIT_MW)],
-                f"{owner_class} {_MISSING_PROFILE_NOTE}",
+            skipped(
+                [plexos_field(owner_class, owner, PlexosProperty.LOAD, files.get(owner))],
+                _UNREAD_PROFILE_NOTE.format(file=files.get(owner, _UNNAMED_FILE)),
             ),
         )
-    return staged
+    log.warning(
+        "plexos: %d %s(s) name a Data File for their Load that staged no series, so "
+        "each demand is left out: %s",
+        len(unread),
+        owner_class,
+        name_a_few(sorted(unread)),
+    )
 
 
 def _drop_participation_shares(
@@ -509,59 +607,17 @@ def _has_participation_shares(demand_by_region: dict[str, float]) -> bool:
     return abs(sum(demands) - _PARTICIPATION_FRACTION_SUM) <= _PARTICIPATION_FRACTION_TOLERANCE
 
 
-def _node_by_region(state: State, regions: set[str], recorder: ScopedRecorder) -> dict[str, str]:
-    """The single Node each Region contains.
-
-    Demand is regional but a Sienna load sits on one bus, so a Region spread over several
-    Nodes has no unambiguous home for its demand and is left out.
-    """
+def _nodes_by_region(state: State) -> dict[str, list[str]]:
+    """Every Node each Region holds, sorted, so a split places its shares in a stable order."""
     region_by_node = relate_child(
         state.source_topology[PlexosResolvedTable.MEMBERSHIPS],
         PlexosClass.NODE,
         PlexosCollection.REGION,
     )
     nodes_by_region: dict[str, list[str]] = {}
-    for node, region in region_by_node.items():
+    for node, region in sorted(region_by_node.items()):
         nodes_by_region.setdefault(region, []).append(node)
-    ambiguous = _report_ambiguous_regions(nodes_by_region, regions, recorder)
-    return {
-        region: sorted(nodes)[0]
-        for region, nodes in nodes_by_region.items()
-        if region not in ambiguous
-    }
-
-
-def _report_ambiguous_regions(
-    nodes_by_region: dict[str, list[str]], regions: set[str], recorder: ScopedRecorder
-) -> set[str]:
-    ambiguous = {
-        region: sorted(nodes)
-        for region, nodes in nodes_by_region.items()
-        if region in regions and len(nodes) > 1
-    }
-    if not ambiguous:
-        return set()
-    log.warning(
-        "plexos: Regions carrying Load contain more than one Node: %s; a Sienna load sits "
-        "on one bus, so the region's demand has no unambiguous home and is left out",
-        ambiguous,
-    )
-    for region, nodes in ambiguous.items():
-        record(
-            recorder,
-            skipped(
-                [plexos_field(PlexosClass.REGION, region, PlexosCollection.NODES, nodes)],
-                _ambiguous_region_note(nodes),
-            ),
-        )
-    return set(ambiguous)
-
-
-def _ambiguous_region_note(nodes: list[str]) -> str:
-    return (
-        f"the Region contains {len(nodes)} Nodes, and a Sienna load sits on one bus, so "
-        "demand over several Nodes has no home"
-    )
+    return nodes_by_region
 
 
 def _record_busless_region(recorder: ScopedRecorder, region: str, node: str | None) -> None:
@@ -652,6 +708,21 @@ def _load_dest(name: str, attribute: str, value: Any = None, unit: str | None = 
     return build_sienna_field(SiennaComponent.POWER_LOAD, name, attribute, value, unit)
 
 
+def _is_split(row: dict[str, Any]) -> bool:
+    """Whether this load carries one Node's share of a Region's demand."""
+    return bool(row[LOAD_NODE_COUNT] > _ONE_NODE)
+
+
+def _with_split(derivation: str, row: dict[str, Any]) -> str:
+    """The derivation, stating the division where the Region's demand divides."""
+    return f"{derivation}{_SPLIT_SUFFIX}" if _is_split(row) else derivation
+
+
+def _express_share(column: str) -> pl.Expr:
+    """The column divided by the count of Nodes the Region holds, which is 1 elsewhere."""
+    return pl.col(column) / pl.col(LOAD_NODE_COUNT)
+
+
 LOAD_ID = Translation(
     exprs=[express_document_id().alias(SiennaLoadCol.ID)],
     make_events=lambda old, new: build_defaulted(
@@ -675,7 +746,7 @@ LOAD_NAME_TRANSLATION = Translation(
             )
         ],
         [_load_dest(new[SiennaLoadCol.NAME], SiennaLoadCol.NAME, new[SiennaLoadCol.NAME])],
-        _NAME_DERIVATIONS[old[LOAD_OWNER_CLASS]],
+        (_SPLIT_NAME_DERIVATION if _is_split(old) else _NAME_DERIVATIONS[old[LOAD_OWNER_CLASS]]),
     ),
 )
 
@@ -706,8 +777,8 @@ LOAD_BUS_NAME = Translation(
 LOAD_ACTIVE_POWER = Translation(
     exprs=[
         pl.when(pl.col(LOAD_FIRST).is_not_null())
-        .then(pl.col(LOAD_FIRST))
-        .otherwise(pl.col(LOAD_DEMAND).fill_null(_NO_DEMAND))
+        .then(_express_share(LOAD_FIRST))
+        .otherwise(_express_share(LOAD_DEMAND).fill_null(_NO_DEMAND))
         .alias(SiennaLoadCol.ACTIVE_POWER)
     ],
     make_events=lambda old, new: (
@@ -741,10 +812,13 @@ LOAD_ACTIVE_POWER = Translation(
                     UNIT_MW,
                 )
             ],
-            (
-                _ACTIVE_POWER_DERIVATION
-                if old[LOAD_FIRST] is None
-                else _ACTIVE_POWER_PROFILE_DERIVATION
+            _with_split(
+                (
+                    _ACTIVE_POWER_DERIVATION
+                    if old[LOAD_FIRST] is None
+                    else _ACTIVE_POWER_PROFILE_DERIVATION
+                ),
+                old,
             ),
         )
     ),
@@ -753,8 +827,8 @@ LOAD_ACTIVE_POWER = Translation(
 LOAD_MAX_ACTIVE_POWER = Translation(
     exprs=[
         pl.when(pl.col(LOAD_PEAK).is_not_null())
-        .then(pl.col(LOAD_PEAK))
-        .otherwise(pl.col(LOAD_DEMAND).fill_null(_NO_DEMAND))
+        .then(_express_share(LOAD_PEAK))
+        .otherwise(_express_share(LOAD_DEMAND).fill_null(_NO_DEMAND))
         .alias(SiennaLoadCol.MAX_ACTIVE_POWER)
     ],
     make_events=lambda old, new: (
@@ -788,10 +862,13 @@ LOAD_MAX_ACTIVE_POWER = Translation(
                     UNIT_MW,
                 )
             ],
-            (
-                _MAX_ACTIVE_POWER_DERIVATION
-                if old[LOAD_PEAK] is None
-                else _MAX_ACTIVE_POWER_PROFILE_DERIVATION
+            _with_split(
+                (
+                    _MAX_ACTIVE_POWER_DERIVATION
+                    if old[LOAD_PEAK] is None
+                    else _MAX_ACTIVE_POWER_PROFILE_DERIVATION
+                ),
+                old,
             ),
         )
     ),
@@ -843,7 +920,7 @@ LOAD_PROFILE = Translation(
         build_derived(
             [plexos_field(old[LOAD_OWNER_CLASS], old[LOAD_OWNER], PlexosProperty.LOAD)],
             [_load_dest(new[LOAD_NAME], f"{SiennaLoadCol.MAX_ACTIVE_POWER} time series")],
-            _PROFILE_DERIVATION,
+            _with_split(_PROFILE_DERIVATION, old),
         )
         if old[LOAD_PEAK] is not None and not _is_unscalable(old)
         else []
@@ -880,6 +957,26 @@ LOAD_BASE_POWER = Translation(
     ),
 )
 
+# A share this writes is the translator's, not the model's, so each such load says so.
+LOAD_REGION_SHARE = Translation(
+    exprs=[],
+    make_events=lambda old, new: (
+        build_defaulted(
+            [
+                _load_dest(
+                    new[LOAD_NAME],
+                    SiennaLoadCol.MAX_ACTIVE_POWER,
+                    new[SiennaLoadCol.MAX_ACTIVE_POWER],
+                    UNIT_MW,
+                )
+            ],
+            _SHARE_NOTE.format(region=old[LOAD_OWNER], count=old[LOAD_NODE_COUNT]),
+        )
+        if _is_split(old)
+        else []
+    ),
+)
+
 LOAD_POWER_UNITS = Translation(
     exprs=[
         pl.lit(SiennaUnitSystem.NATURAL_UNITS, dtype=UNIT_SYSTEM_DTYPE).alias(
@@ -901,6 +998,7 @@ LOAD_TRANSLATIONS: list[Translation] = [
     LOAD_ACTIVE_POWER,
     LOAD_REACTIVE_POWER,
     LOAD_MAX_ACTIVE_POWER,
+    LOAD_REGION_SHARE,
     LOAD_MAX_REACTIVE_POWER,
     LOAD_CONFORMITY,
     LOAD_PROFILE,

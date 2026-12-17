@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any, Protocol, TypeAlias, runtime_checkable
 
 from pydantic import BaseModel
@@ -9,6 +10,19 @@ from pydantic import BaseModel
 # Both are plain strings; the aliases only make the dict shapes below readable.
 FrameworkName: TypeAlias = str
 PipelineName: TypeAlias = str
+
+
+class UserMappingsNeed(Enum):
+    """Whether a run must have a user mappings file, may have one, or reads none."""
+
+    NONE = "none"
+    OPTIONAL = "optional"
+    REQUIRED = "required"
+
+    @property
+    def is_offered(self) -> bool:
+        """Whether an adapter asks the user for a file at all."""
+        return self is not UserMappingsNeed.NONE
 
 
 @dataclass(frozen=True)
@@ -25,9 +39,9 @@ class PipelineStructure:
     source: NodeStructure
     steps: tuple[NodeStructure, ...] = ()
     sinks: tuple[NodeStructure, ...] = ()
-    needs_user_mappings: bool = False
+    user_mappings_need: UserMappingsNeed = UserMappingsNeed.NONE
     # The first leg only, matching the one leg `validate` runs.
-    validation_needs_user_mappings: bool = False
+    validation_user_mappings_need: UserMappingsNeed = UserMappingsNeed.NONE
 
 
 @runtime_checkable

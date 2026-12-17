@@ -69,7 +69,7 @@ Feature: PLEXOS to Sienna, in one hop
     And the model contains node "North_Node" in region "North" with voltage 220
     And the model contains node "South_Node" in region "North" with voltage 220
     And the model contains line "NS" from "North_Node" to "South_Node" with no flow limits
-    And the model states line "NS" property "Resistance" as 4.84
+    And the model states line "NS" property "Resistance" as 0.01
     And the model names data file "LineValues" at "profiles/line_values.csv" but the package omits it
     And line "NS" has property "Reactance" of 0 from data file "LineValues"
     And line "NS" has property "Max Rating" of 1e30 from data file "LineValues"
@@ -91,15 +91,15 @@ Feature: PLEXOS to Sienna, in one hop
     PowerSystems.jl refuses a Line whose two endpoint buses hold different base voltages, and
     says the data looks like transformer data. So a PLEXOS Line that states impedance between
     two Nodes of different voltage becomes a TwoWindingTransformer and the TransformerCircuit
-    that holds its electrical data. The impedance converts against the from-Node voltage, which
-    base_voltage_primary states.
+    that holds its electrical data. PLEXOS states an impedance in per unit, so the value passes
+    through, and base_voltage_primary states the from-Node voltage.
     Given a Plexos model
     And the model contains region "North"
     And the model contains node "High_Node" in region "North" with voltage 220
     And the model contains node "Low_Node" in region "North" with voltage 110
     And the model contains line "Step" from "High_Node" to "Low_Node" with no flow limits
-    And the model states line "Step" property "Resistance" as 4.84
-    And the model states line "Step" property "Reactance" as 48.4
+    And the model states line "Step" property "Resistance" as 0.01
+    And the model states line "Step" property "Reactance" as 0.1
     And the model states line "Step" property "Max Rating" as 200
     And the model is saved as "inputs/model.xml"
     And a PLEXOS mappings file:
@@ -120,6 +120,31 @@ Feature: PLEXOS to Sienna, in one hop
     And the component ids in the written Sienna system are unique
     And the file "decisions.md" contains "the stated Voltage of each endpoint Node"
 
+  Scenario: each field of a line sidecar record names the PLEXOS value behind it
+    SiennaSchemas holds no length, no circuit count and no flag that lifts a limit off a
+    line, so each one travels in the sidecar. The report names the PLEXOS value behind each
+    of them, so a reader can trace an s_max_pu of a million back to the Enforce Limits of
+    Never that asked for it.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North" with voltage 220
+    And the model contains node "South_Node" in region "North" with voltage 220
+    And the model contains line "NS" from "North_Node" to "South_Node" with no flow limits
+    And the model states line "NS" property "Resistance" as 4.84
+    And the model states line "NS" property "Reactance" as 9.68
+    And the model states line "NS" property "Max Rating" as 200
+    And the model states line "NS" property "Length" as 120
+    And the model states line "NS" property "Circuits" as 2
+    And the model states line "NS" property "Enforce Limits" as 0
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "decisions.md" contains "| `plexos.Line.NS.Enforce Limits` = 0.0 | `sienna.Line.NS.extensions.s_max_pu` = 1000000.0 | an Enforce Limits of Never, which lifts the rating off the line as a multiple of it |"
+    And the file "decisions.md" contains "| `plexos.Line.NS.Length` = 120.0 km | `sienna.Line.NS.extensions.length` = 120.0 km | the line Length |"
+    And the file "decisions.md" contains "| `plexos.Line.NS.Circuits` = 2.0 | `sienna.Line.NS.extensions.num_parallel` = 2.0 | the line Circuits |"
+
   Scenario: a line between two Nodes of one voltage stays a Line
     Given a Plexos model
     And the model contains region "North"
@@ -127,6 +152,7 @@ Feature: PLEXOS to Sienna, in one hop
     And the model contains node "South_Node" in region "North" with voltage 220
     And the model contains line "NS" from "North_Node" to "South_Node" with no flow limits
     And the model states line "NS" property "Resistance" as 4.84
+    And the model states line "NS" property "Reactance" as 9.68
     And the model is saved as "inputs/model.xml"
     And a PLEXOS mappings file:
       | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
@@ -146,6 +172,7 @@ Feature: PLEXOS to Sienna, in one hop
     And the model contains node "Quiet_Node" in region "North"
     And the model contains line "NQ" from "North_Node" to "Quiet_Node" with no flow limits
     And the model states line "NQ" property "Resistance" as 4.84
+    And the model states line "NQ" property "Reactance" as 9.68
     And the model is saved as "inputs/model.xml"
     And a PLEXOS mappings file:
       | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
@@ -209,6 +236,25 @@ Feature: PLEXOS to Sienna, in one hop
       | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the file "outputs/system.json" parses as JSON with component "ThermalStandard" named "GasPlant" having "active_power_limits.max" set to 450.0
+
+  Scenario: a generator whose Max Capacity reads an hourly data file reaches Sienna
+    The file states the capacity in megawatts at each hour, so the peak of the file rates
+    the generator and each hour rides as a share of that peak.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North_Node" in region "North"
+    And the model contains fuel "Natural Gas" with price 3
+    And the model contains data file "Capacities" at "profiles/capacity.csv" with hourly values "60, 100, 80"
+    And the model contains generator "GasPlant" with "node=North_Node, fuel=Natural Gas, Max Capacity=0, Heat Rate=9"
+    And generator "GasPlant" has property "Max Capacity" from data file "Capacities"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "ThermalStandard" named "GasPlant" having "active_power_limits.max" set to 100.0
+    And the h5 file "outputs/system_time_series_storage.h5" has a time series for component "ThermalStandard" named "GasPlant" attribute "max_active_power" with values 60 100 80
+    And the log does not contain "read Max Capacity from a data file"
 
   Scenario: the report names the fuel behind a generator's Sienna type
     Given a Plexos model
@@ -340,6 +386,74 @@ Feature: PLEXOS to Sienna, in one hop
     And the file "decisions.md" does not contain "file-backed Load profile -> a max_active_power time series"
     And the log contains "1 load profile(s) peak at 0 MW and fall below it, so no max_active_power scales them and each is left out: North_load"
 
+  Scenario: a positive Min Flow states the forward minimum of the branch
+    PLEXOS states a flow the line must carry as a positive Min Flow, and a Sienna branch holds
+    that number as the from-to minimum of its operational flow limit.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North_Node" to "South_Node" with max flow 500 min flow 100
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.from_to_min" set to 100.0
+    And the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.from_to_max" set to 500.0
+
+  Scenario: a Max Flow of zero holds the line at no rating against its Min Flow
+    A stated zero is a limit the model states, so the line moves no power at all, and the
+    reverse flow that a negative Min Flow opens closes with it.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains transport line "North_South" from "North_Node" to "South_Node" with max flow 0 min flow -40
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "rating" set to 0.0
+
+  Scenario: a reactance that the base impedance divides to zero becomes an HVDC line
+    An ohm reactance divides by the base impedance of the from-Node voltage, and a voltage
+    of 1e150 gives a base that drives a reactance of 1e-30 below the smallest number a
+    computer holds. Sienna solves no power flow over a Line of zero reactance, so the
+    branch becomes a TwoTerminalGenericHVDCLine.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 1e150
+    And the model contains node "South_Node" in region "Grid" with voltage 1e150
+    And the model contains electrical line "North_South" from "North_Node" to "South_Node" resistance 0.5 reactance 1e-30 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    And the PLEXOS mappings file states impedance in "ohm" on a base of 100 MVA
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "rating" set to 900.0
+    And the file "decisions.md" contains "reaches no value a power flow can solve"
+    And the log contains "reaches no per unit value a power flow can solve"
+
+  Scenario: a per unit reactance on a base near the largest float stays an electrical Line
+    A per unit value moves from the base of the model to the Sienna system base. The value
+    times the system base passes the largest float, while the answer itself is 10.0 per
+    unit, so the conversion divides by the base of the model first.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 220
+    And the model contains node "South_Node" in region "Grid" with voltage 220
+    And the model contains electrical line "North_South" from "North_Node" to "South_Node" resistance 0.5 reactance 1e307 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    And the PLEXOS mappings file states impedance in "per_unit" on a base of 1e308 MVA
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "Line" named "North_South" having "x" set to 10.0
+
   Scenario: the units basis of each Sienna type is stated
     Given a Plexos model
     And the model contains region "North"
@@ -395,6 +509,41 @@ Feature: PLEXOS to Sienna, in one hop
     And the h5 file "outputs/system_time_series_storage.h5" has a time series for component "PowerLoad" named "North_Homes" attribute "max_active_power" with length 3
     And every time series association in the written Sienna system is valid SiennaSchemas 0.2
     And the file "decisions.md" contains "file-backed Load profile -> a max_active_power time series"
+
+  Scenario: a demand whose data file states no number at any row writes no PowerLoad
+    A file of blank cells states no demand, so the demand is left out rather than read as
+    0 MW or as the placeholder the XML states beside the reference.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "Grid_Node" in region "Grid"
+    And the model contains data file "Demand" at "Demand/DE00.csv" with rows:
+      | Year | Month | Day | Period | Value |
+      | 2024 | 1     | 1   | 1      |       |
+      | 2024 | 1     | 1   | 2      |       |
+    And the model contains load "Grid_Node" with peak 30000 from data file "Demand"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with 0 components of type "PowerLoad"
+    And the log contains "name a Data File for their Load that staged no series"
+
+  Scenario: a Load object whose data file staged no series writes no PowerLoad
+    The number the XML states beside a file reference is a placeholder, so writing it would
+    give a demand of 0 MW that the model never meant.
+    Given a Plexos model
+    And the model contains region "North"
+    And the model contains node "North" in region "North"
+    And the model names data file "Demand" at "Demand/DE00.csv" but the package omits it
+    And the model contains a Load object "North_Homes" on node "North" with peak 0 from data file "Demand"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with 0 components of type "PowerLoad"
+    And the log contains "name a Data File for their Load that staged no series"
+    And the file "decisions.md" contains "names the Data File Demand/DE00.csv for its Load, which staged no series for it"
 
   Scenario: a Load object profile keeps its own start when a Node load profile starts on another day
     Given a Plexos model
@@ -649,3 +798,52 @@ Feature: PLEXOS to Sienna, in one hop
       | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
     Then the written Sienna system states a "GeometricDistributionForcedOutage" attribute for "ThermalStandard" "GasPlant" with "mean_time_to_recovery" set to 600
+
+  Scenario: a transport line of a zero flow limit the model never enforces says so
+    A limit of zero that PLEXOS never enforces still closes the branch, because PyPSA states a
+    limit as a multiple of the rating, so the loss reaches the report of the line.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North_Node" to "South_Node" with no flow limits
+    And the model contains property "Max Flow" of 0 on line "North_South"
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "decisions.md" contains "Enforce Limits is Never and the rating is 0.0, so the PyPSA flow limit stays at 0.0"
+
+  Scenario: a limit the model never enforces lifts off both directions of the Sienna row
+    An Enforce Limits of Never binds the line in neither direction, so the reverse flow of
+    the Sienna row stands at the lifted capacity as the forward flow does. The sidecar
+    states the same reverse bound, so both readers of the system agree.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 230
+    And the model contains node "South_Node" in region "Grid" with voltage 230
+    And the model contains line "North_South" from "North_Node" to "South_Node" with no flow limits
+    And the model contains property "Max Flow" of 400 on line "North_South"
+    And the model contains property "Enforce Limits" of 0 on line "North_South"
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.from_to_max" set to 400000000.0
+    And the file "outputs/system.json" parses as JSON with component "TwoTerminalGenericHVDCLine" named "North_South" having "operational_flow_limit.to_from_max" set to 400000000.0
+
+  Scenario: the run that derives the carriers keeps the network section of the file
+    The derived file stands where the user's own mappings file stands, so every section of
+    that file other than the carriers travels into the new one. The network section states
+    the impedance convention of the model, and losing it would change every line.
+    Given a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    And the PLEXOS mappings file states impedance in "ohm" on a base of 100 MVA
+    When I derive the carrier mappings into "user_mappings.yaml"
+    Then the file "user_mappings.yaml" contains "impedance_unit: ohm"
+    And the file "user_mappings.yaml" contains "impedance_base_mva: 100"
+    And the file "user_mappings.yaml" contains "Natural Gas"

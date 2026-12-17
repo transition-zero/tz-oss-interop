@@ -19,6 +19,8 @@ import polars as pl
 from pydantic import BaseModel, DirectoryPath
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.csv_input import has_readable_column, read_csv_tolerantly
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.ports.outbound.filesystem import FilesystemPort
 
 _COMPONENTS = ("buses", "generators", "loads", "carriers")
@@ -47,20 +49,26 @@ class StagePypsaCsv(StagedSource):
                 f"{type(self).__name__} requires {StagePypsaCsvParams.__name__}, "
                 f"got {type(params).__name__}"
             )
+        # One run of a source is one report, so each run starts its own log, and each read
+        # takes it as an argument rather than finding it on the instance.
+        faults = ParseFaultLog(self.name)
         folder = params.path
-        snapshots = self._read_snapshots(folder)
+        snapshots = self._read_snapshots(folder, faults)
 
         topology: dict[str, pl.LazyFrame] = {}
         for component in _COMPONENTS:
-            frame = self._read_csv(folder / f"{component}.csv")
-            if frame is not None:
+            frame = self._read_csv(folder / f"{component}.csv", faults)
+            # A file that states no row gives a table of no column, which stages nothing.
+            if frame is not None and has_readable_column(frame):
                 topology[component] = self._stage(
                     frame, staging_dir / "topology" / f"{component}.parquet"
                 )
 
         time_series: dict[tuple[str, str], pl.LazyFrame] = {}
         for component, attribute in _TIME_SERIES:
-            reshaped = self._read_time_series(folder, component, attribute, snapshots)
+            if snapshots is None:
+                continue
+            reshaped = self._read_time_series(folder, component, attribute, snapshots, faults)
             if reshaped is not None:
                 time_series[(component, attribute)] = self._stage(
                     reshaped, staging_dir / "time_series" / component / f"{attribute}.parquet"
@@ -70,6 +78,7 @@ class StagePypsaCsv(StagedSource):
             staging_dir=staging_dir,
             source_topology=topology,
             source_time_series=time_series,
+            validation_errors=faults.errors,
         )
 
     def _stage(self, frame: pl.DataFrame, out: Path) -> pl.LazyFrame:
@@ -83,24 +92,38 @@ class StagePypsaCsv(StagedSource):
         frame.write_parquet(out)
         return pl.scan_parquet(out)
 
-    def _read_csv(self, path: Path) -> pl.DataFrame | None:
+    def _read_csv(self, path: Path, faults: ParseFaultLog) -> pl.DataFrame | None:
         try:
             data = self._fs.read_bytes(path)
         except FileNotFoundError:
             return None
-        return pl.read_csv(data)
+        # Every source reads through a tolerant reader: a row of the wrong width costs its
+        # own fields and never the whole file.
+        return read_csv_tolerantly(data, faults.build_faults(str(path)))
 
-    def _read_snapshots(self, folder: Path) -> pl.Series:
-        frame = self._read_csv(folder / "snapshots.csv")
+    def _read_snapshots(self, folder: Path, faults: ParseFaultLog) -> pl.Series | None:
+        """The snapshots of the network, or None where the file states no row at all.
+
+        A download that gave nothing leaves the file empty, and the reader gives a table of
+        no column, so no snapshot-dependent file reads and the topology still stages.
+        """
+        frame = self._read_csv(folder / "snapshots.csv", faults)
         if frame is None:
             raise ValueError(f"{folder}/snapshots.csv is required to stage time series")
+        if not has_readable_column(frame):
+            return None
         return frame["snapshot"].str.to_datetime().alias("snapshot")
 
     def _read_time_series(
-        self, folder: Path, component: str, attribute: str, snapshots: pl.Series
+        self,
+        folder: Path,
+        component: str,
+        attribute: str,
+        snapshots: pl.Series,
+        faults: ParseFaultLog,
     ) -> pl.DataFrame | None:
-        frame = self._read_csv(folder / f"{component}-{attribute}.csv")
-        if frame is None:
+        frame = self._read_csv(folder / f"{component}-{attribute}.csv", faults)
+        if frame is None or not has_readable_column(frame):
             return None
         # Drop PyPSA's integer snapshot-position index (first column), attach the
         # datetime snapshots, then reshape wide (one column per component) to the

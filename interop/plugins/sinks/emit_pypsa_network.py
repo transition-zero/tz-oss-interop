@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any, ClassVar
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import pypsa
@@ -16,6 +17,7 @@ from interop.plugins.shared.pypsa_constants import (
     UNROUNDED_OUTPUT_COLUMNS,
     LinkPort,
     PyPSABusCol,
+    PyPSACarrierCol,
     PyPSAComponent,
     PyPSADestinationTable,
     PyPSAGeneratorCol,
@@ -89,6 +91,7 @@ def build_network(
     window = find_snapshot_window(state)
     if window is not None:
         network.set_snapshots(window.list_snapshots())
+    carriers = state.destination_tables.get(PyPSADestinationTable.CARRIERS)
     buses = state.destination_tables.get(PyPSADestinationTable.BUSES)
     generators = state.destination_tables.get(PyPSADestinationTable.GENERATORS)
     storage_units = state.destination_tables.get(PyPSADestinationTable.STORAGE_UNITS)
@@ -107,6 +110,7 @@ def build_network(
             (links, _list_named_ports(links)),
         ]
     )
+    _add_carriers(network, carriers)
     _add_buses(network, buses, referenced)
     _add_generators(network, generators)
     _add_storage_units(network, storage_units)
@@ -166,7 +170,8 @@ def _add_in_bulk(
     PyPSA rebuilds a component's frame on each ``add``, so adding a few hundred components
     one at a time is what dominates writing a network, and an ensemble writes one network
     per replication. Optional columns are applied afterwards over the rows that carry a
-    value, leaving PyPSA's own default in place for the rest.
+    value, leaving PyPSA's own default in place for the rest. A column the table does not
+    hold leaves that default too.
     """
     if frame.height == 0:
         return
@@ -181,6 +186,8 @@ def _add_in_bulk(
     network.add(component, names, **columns)  # type: ignore[arg-type]
     static = network.components[component].static
     for column in optional:
+        if column not in frame.columns:
+            continue
         carried = frame.filter(pl.col(column).is_not_null())
         if carried.height:
             rows = carried[name_column].to_list()
@@ -188,6 +195,22 @@ def _add_in_bulk(
             static.loc[rows, column] = pd.Series(
                 carried[column].to_list(), index=rows, dtype=static[column].dtype
             )
+
+
+def _add_carriers(network: pypsa.Network, carriers: pl.DataFrame | None) -> None:
+    """Add the carriers first, because PyPSA invents a bare Carrier for a name it meets.
+
+    A bare one carries no emission rate, so a CO2 limit over the network then counts nothing.
+    """
+    if carriers is None:
+        return
+    _add_in_bulk(
+        network,
+        PyPSAComponent.CARRIER,
+        carriers,
+        PyPSACarrierCol.NAME,
+        required=(PyPSACarrierCol.CO2_EMISSIONS,),
+    )
 
 
 def _add_buses(network: pypsa.Network, buses: pl.DataFrame | None, referenced: set[str]) -> None:
@@ -265,6 +288,7 @@ def _add_lines(network: pypsa.Network, lines: pl.DataFrame | None) -> None:
             PyPSALineCol.V_ANG_MAX,
             PyPSALineCol.S_NOM_EXTENDABLE,
             PyPSALineCol.S_NOM_MIN,
+            PyPSALineCol.S_MAX_PU,
         ),
     )
 
@@ -446,6 +470,7 @@ def _attach_time_series(
         PyPSADestinationTable.STORAGE_UNITS: network.storage_units_t,
         PyPSADestinationTable.LOADS: network.loads_t,
         PyPSADestinationTable.LINKS: network.links_t,
+        PyPSADestinationTable.LINES: network.lines_t,
     }
     for (table, attribute), by_component in _columns_by_attribute(
         metadata, state, sample, series_cache
@@ -479,7 +504,9 @@ def _columns_by_attribute(
         scaling = row[ReverseTimeSeriesMetadataCol.SCALING_FACTOR]
         offset = row[ReverseTimeSeriesMetadataCol.OFFSET]
         staged = series_cache[cache_key].get(source_component, NO_VALUES)
-        scaled = staged * scaling + offset
+        lowest = row[ReverseTimeSeriesMetadataCol.LOWEST_SOURCE_VALUE]
+        read = staged if lowest is None else np.maximum(staged, lowest)
+        scaled = read * scaling + offset
         key = (
             row[ReverseTimeSeriesMetadataCol.COMPONENT_TABLE],
             row[ReverseTimeSeriesMetadataCol.ATTRIBUTE],

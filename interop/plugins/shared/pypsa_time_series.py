@@ -88,11 +88,15 @@ def metadata_row(
     timing: tuple[int, str, int],
     offset: float = 0.0,
     source_component_name: str | None = None,
+    lowest_source_value: float | None = None,
 ) -> dict[str, Any]:
     """Build one reverse time-series metadata row from a series' timing and scaling.
 
     The sink reads the series as ``value * scaling_factor + offset``, so a derate expressed as
     a count away from full (units out of service) becomes a fraction of full output.
+
+    ``lowest_source_value`` is the smallest staged value the sink reads, so a source that
+    states a value the destination attribute cannot hold gives the nearest value that it can.
 
     ``source_component_name`` keys the staged series; it defaults to ``component_name``
     for the mappings that keep the source's name on the PyPSA component.
@@ -109,6 +113,7 @@ def metadata_row(
         ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME: source_series_name,
         ReverseTimeSeriesMetadataCol.SCALING_FACTOR: scaling_factor,
         ReverseTimeSeriesMetadataCol.OFFSET: offset,
+        ReverseTimeSeriesMetadataCol.LOWEST_SOURCE_VALUE: lowest_source_value,
         ReverseTimeSeriesMetadataCol.RESOLUTION_SECONDS: resolution,
         ReverseTimeSeriesMetadataCol.INITIAL_TIMESTAMP: initial_timestamp,
         ReverseTimeSeriesMetadataCol.LENGTH: length,
@@ -192,6 +197,21 @@ class OffWindowProfiles(NamedTuple):
         )
 
 
+def build_components_on_the_window(state: State, key: tuple[str, str]) -> frozenset[str]:
+    """The components of one staged series whose values fit the snapshot window.
+
+    A step that emits two rows against one column reads this before it decides which of them
+    carries a bound, because the drop leaves no row of a series that does not fit.
+    """
+    window = find_snapshot_window(state)
+    frame = state.source_time_series.get(key)
+    if window is None or frame is None:
+        return frozenset()
+    return frozenset(
+        component for component, held in _list_held_series(frame).items() if held.fits(window)
+    )
+
+
 def drop_profiles_off_the_window(state: State, advice: str) -> OffWindowProfiles:
     """Leave a profile that does not fit the snapshot window off the network, and say so.
 
@@ -232,9 +252,14 @@ def _warn_off_the_window(
 
 
 def _without_profiles(metadata: pl.DataFrame, dropped: list[OffWindowProfile]) -> pl.DataFrame:
-    """The metadata rows other than the named (series, component) profiles."""
+    """The metadata rows other than the named (owner, series, component) profiles.
+
+    A Line and a Generator of one name hold separate profiles under the same series name,
+    so the owner belongs to the key and a drop on one class leaves the other in place.
+    """
     keys = pl.DataFrame(
         {
+            ReverseTimeSeriesMetadataCol.SOURCE_OWNER_TYPE: [p.owner_type for p in dropped],
             ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME: [p.series for p in dropped],
             ReverseTimeSeriesMetadataCol.SOURCE_COMPONENT_NAME: [p.component for p in dropped],
         }
@@ -242,6 +267,7 @@ def _without_profiles(metadata: pl.DataFrame, dropped: list[OffWindowProfile]) -
     return metadata.join(
         keys,
         on=[
+            ReverseTimeSeriesMetadataCol.SOURCE_OWNER_TYPE,
             ReverseTimeSeriesMetadataCol.SOURCE_SERIES_NAME,
             ReverseTimeSeriesMetadataCol.SOURCE_COMPONENT_NAME,
         ],

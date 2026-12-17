@@ -378,9 +378,9 @@ Most rows follow their own name. Six groups do not.
   fuel `OTHER`, and they supply that one load.
 - **The rows that reach no generator.** `DefaultFuel` and `Dummy` name no generator that the
   translation keeps. The `DR` category and the `DR - High` and `DR - Mid` fuels name the 18
-  demand response generators, and the PLEXOS to PyPSA leg drops every one of them, because
-  each states its Max Capacity in a data file rather than as a value. The five rows are here
-  so that the file covers every word the model states.
+  demand response generators. Each one states its Max Capacity in a data file, and the source
+  reads that file, so 15 of the 18 reach the network at the peak of their own series, 970.5 MW
+  in all. The other three hold a series that peaks at 0 MW, so each is left out.
 
 Leaving the import group out costs the system 13 generators and 4,485 MW. Leaving `CA Hydro`
 out costs another 4 generators and 7,570 MW. Both figures are the `p_nom` the PyPSA leg of
@@ -419,9 +419,9 @@ That run writes six files into `outputs/`:
 Those files are the product. The last two carry values that a Sienna component states no
 field for, static or varying, so the sidecar names the file each one rides in.
 
-The system holds 6 `ACBus`, 6 `Area`, 9 `Arc`, 5 `PowerLoad`, 267 `ThermalStandard`, 144
+The system holds 6 `ACBus`, 6 `Area`, 9 `Arc`, 5 `PowerLoad`, 289 `ThermalStandard`, 144
 `RenewableDispatch`, 245 `EnergyReservoirStorage`, 9 `TwoTerminalGenericHVDCLine` and 3
-`OnlineReserve` components, over 720 hourly snapshots, with 415 time-series associations.
+`OnlineReserve` components, over 720 hourly snapshots, with 437 time-series associations.
 
 All seven CAISO reserves reach `extensions.json`, and the six whose requirement changes each
 snapshot reach `reserves.parquet` beside it. Three of the seven also become an `OnlineReserve`
@@ -462,7 +462,7 @@ and writes an otoole CSV model. This section writes the system of
 [The Sienna path](#the-sienna-path) back, reads the written model with `stage_osemosys_csv`,
 and gives the counts of what the written model holds.
 
-We did the runs of this section on 2026-11-29, on the branch `issue-188-emit-osemosys-csv` of
+We did the runs of this section on 2026-12-16, on the branch `feature/plexos-line-fidelity` of
 tz-oss-interop. Get the input as [Get the input](#get-the-input) says. Correct the dates in the
 gas price file first, as
 [Correct the dates in the gas price file](#correct-the-dates-in-the-gas-price-file) says.
@@ -492,20 +492,23 @@ INTEROP_LOG_LEVEL=WARNING uv run interop headless_cli --pipeline sienna-to-osemo
 ```
 
 `wants_every_parameter` asks the sink for every parameter of the canonical schema, which is 82,
-and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 21 CSV files, the otoole
-configuration and the mappings file. The CSV files are 7.3 MB. The sink writes a file only for
-a table that the stage holds, so a parameter with no row gets no file.
+and not for the 54 of OSeMOSYS v1.0.1 alone. The second run writes 95 CSV files, the otoole
+configuration and the mappings file. The CSV files are 8.1 MB, and 31 of the 95 files hold a
+row. The sink writes a file for every parameter that the configuration declares, so a parameter
+with no row gets a file of its header alone.
 
-The console shows seven warnings:
+The console shows these warnings:
 
 ```
 WARNING ... sienna-to-osemosys: the sidecar states no representative period, so the leg invented the calendar: one timeslice for each of the 720 snapshot(s) of the series
 WARNING ... sienna-to-osemosys: the series covers 720 hour(s) from 2026-09-01T00:00:00, and not the 8760 hours of a year, so the written model states that window as a whole year
-WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 411 technology(ies): ADLIN_1_UNITS, AGRICO_6_PL3N5, AGRICO_7_UNIT and 408 more
+WARNING ... sienna-to-osemosys: no Sienna field states the output_activity_ratio that one unit of the activity of a technology puts out, so the leg writes it as 1 for 433 technology(ies): ADLIN_1_UNITS, AGRICO_6_PL3N5, AGRICO_7_UNIT and 430 more
 WARNING ... sienna-to-osemosys: 9 line(s) join two regions, so each is left out. Each one: PG&E_BAY_to_PG&E_VLY, PG&E_VLY Purchase, PG&E_VLY_to_SCE and 6 more
 WARNING ... sienna-to-osemosys: 169 constraint record(s) state no policy that OSeMOSYS holds, so each is left out. Each one: 0034_CONV, 0035_CONV, 50PCTLFDRisk and 166 more
-WARNING ... 18 extension record(s) reach no mapping, so each is dropped: bus CIPB, bus CIPV, bus CISC and 15 more
-WARNING ... 3225 field(s) of extension records reach no mapping and no relay, so each is dropped: generator ADLIN_1_UNITS.carrier, generator ADLIN_1_UNITS.p_nom_extendable, generator ADLIN_1_UNITS.category and 3222 more
+WARNING ... sienna-to-osemosys: 3 OnlineReserve(s) have no OSeMOSYS counterpart, so each is left out: LoadFollowingDown, Reg Down, Reg Up
+WARNING ... sienna-to-osemosys: 415 component(s) contribute to a service of the type OnlineReserve, which OSeMOSYS holds as a policy over a region, so each contribution is left out: ADLIN_1_UNITS, AGRICO_6_PL3N5, ALAMIT_2_AESBT2 and 412 more
+WARNING ... 12 extension record(s) reach no mapping, so each is dropped: load LFD_load, load PG&E_BAY_load, load PG&E_VLY_load and 9 more
+WARNING ... 3329 field(s) of extension records reach no mapping and no relay, so each is dropped: bus CIPB.carrier, bus CIPV.carrier, bus CISC.carrier and 3326 more
 ```
 
 The series covers 720 hours from 1 September 2026, which is one month and not a year. Each invented timeslice takes an equal share of a whole year, so the
@@ -525,9 +528,9 @@ USD and emissions in t, so each pair of values compares directly.
 
 | What we measured | Sienna system | Written model | Difference |
 | --- | --- | --- | --- |
-| Generators | 411 | 411 | none |
+| Generators | 433 | 433 | none |
 | Storages | 245 | 245 | none |
-| Nameplate capacity of the generators | 107,071.6 MW | 107,071.6 MW | none |
+| Nameplate capacity of the generators | 108,671.5 MW | 108,671.5 MW | none |
 | Energy of the storages | 623,644.4 MWh | 623,644.4 MWh | none |
 | Discharge rating of the storages | 18,109.9 MW | 19,800.4 MW | 9.34% more, by the rule below |
 | Demand of each of the 720 hours | the series | the demand profile | the largest difference of one hour is 0.000000 MW |
@@ -655,18 +658,18 @@ The run gives exit code 0, so every written file answers a canonical parameter, 
 warning.
 
 The annotation table of this read holds one row for each region and each technology of the
-model, which is 6 x 901 = 5,406 pairs. A parameter of the model names 901 of them, one for each
-technology in its own region, and each of those takes a kind. The report holds those 901 pairs,
-and the other 4,505 reach no event.
+model, which is 6 x 923 = 5,538 pairs. A parameter of the model names 923 of them, one for each
+technology in its own region, and each of those takes a kind. The report holds those 923 pairs,
+and the other 4,615 reach no event.
 
 ### What the written model holds
 
 | Part of the written model | Count |
 | --- | --- |
-| Sets with a file | 7 |
-| Parameters with a file | 14 |
-| Parameter rows | 164,775 |
-| CSV files | 21 |
+| Sets with a file | 11 |
+| Parameters with a file | 20 |
+| Parameter rows | 183,581 |
+| CSV files | 95 |
 
 These are the members of each set:
 
@@ -676,9 +679,12 @@ These are the members of each set:
 | `FUEL` | 1 | `electricity` |
 | `YEAR` | 1 | 2026 |
 | `TIMESLICE` | 720 | One timeslice for each hour of September 2026 |
-| `TECHNOLOGY` | 901 | The components below |
+| `TECHNOLOGY` | 923 | The components below |
 | `STORAGE` | 245 | The 245 `EnergyReservoirStorage` components |
 | `MODE_OF_OPERATION` | 1 | The one mode that each technology runs |
+| `SEASON` | 30 | One season for each day that the invented calendar holds |
+| `DAYTYPE` | 1 | The one day type of that calendar |
+| `DAILYTIMEBRACKET` | 24 | One bracket for each hour of the day |
 
 A bus name of this model holds no `/`, so the leg reads each bus as one region that balances
 electricity. The six regions are `CIPB`, `CIPV`, `CISC`, `CISD`, `External` and `LFD`, and the
@@ -688,14 +694,14 @@ The invented calendar divides the year equally among the steps of the series. Th
 one month, so each `YearSplit` row states 1 / 720 and each timeslice stands for 12.1667 hours
 of the year. The written model therefore states September as the whole year.
 
-The 901 technologies are the components of the Sienna system, one technology for each:
+The 923 technologies are the components of the Sienna system, one technology for each:
 
-- 411 are the Sienna generators, which are 267 `ThermalStandard` and 144 `RenewableDispatch`;
+- 433 are the Sienna generators, which are 289 `ThermalStandard` and 144 `RenewableDispatch`;
 - 490 are the charging technology and the discharging technology of each of the 245 storages.
 
 Five of the six regions hold a demand, and `External` holds none. `CapacityFactor` holds
-157,680 rows, which is 219 technologies over the 720 timeslices. `VariableCost` holds a cost
-for 232 technologies.
+172,800 rows, which is 240 technologies over the 720 timeslices. `VariableCost` holds a cost
+for 247 technologies.
 
 ### What reaches no row
 
@@ -704,30 +710,34 @@ for 232 technologies.
 | `TwoTerminalGenericHVDCLine` | 9, 71,628 MW of rating in all | Each bus is its own region, so each line joins two regions. OSeMOSYS keys a technology by one region, and the trade group reads a route from a `conversion` record alone. The six regions therefore trade nothing. |
 | A `constraint` record of the sidecar | 169 | The type of the record names no emission limit, no renewable target and no reserve margin |
 | A `reserve` record of the sidecar | 7 | OSeMOSYS holds no reserve of an hour. The three `OnlineReserve` components reach no row for the same reason. |
-| A `bus` record of the sidecar | 6 | The region and the fuel come from the name of the bus |
+| A contribution to a reserve | 670 | OSeMOSYS holds a reserve as a policy over a region and not as a service that a component contributes to |
 | A `load` record of the sidecar | 5 | Each field of the record is a PyPSA field of the round trip |
-| A field of a `generator` record | 2,231 | No mapping maps it and none relays it |
+| A field of a `bus` record | 6 | The region and the fuel come from the name of the bus |
+| A field of a `generator` record | 2,329 | No mapping maps it and none relays it |
 | A field of a `storage` record | 976 | The same cause |
 | A field of a `controllable_line` record | 18 | The same cause |
-| The `base_power` of a generator | 411 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
+| The `base_power` of a generator | 433 | No Sienna field states the output_activity_ratio that one unit of the activity of the technology puts out, so the leg writes that ratio as 1 |
 | The build cost of a storage | 245 | The `storage` record states no `energy_overnight_cost`, so `CapitalCostStorage` gets no row |
 | The life of a storage | 245 | The `storage` record states no `lifetime_years`, so `OperationalLifeStorage` gets no row |
 | The emission of a technology | every technology | A `generator` record of a PLEXOS run states no emission rate, so the written model holds no `EMISSION` member and no `EmissionActivityRatio` row |
-| The season, the day type and the daily time bracket | the whole calendar | The sidecar states no `representative_period` record, so the leg invents one timeslice for each snapshot. `DaySplit`, `DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` get no row. |
+
+The sidecar states no `representative_period` record, so the leg writes the day structure of its
+own series: 30 seasons, one day type and 24 daily time brackets, with `DaySplit`,
+`DaysInDayType`, `Conversionls`, `Conversionld` and `Conversionlh` beside them.
 
 `decisions.md` groups every event of the run:
 
 | Group | Events |
 | --- | --- |
-| Values derived | 3,327 |
-| Translator defaults applied | 431 |
-| Components skipped | 178 |
-| Fields not mapped | 4,144 |
+| Values derived | 4,133 |
+| Translator defaults applied | 1,290 |
+| Components skipped | 181 |
+| Fields not mapped | 4,934 |
 
-The 178 `COMPONENT_SKIPPED` events are the 169 constraint records and the 9 lines. The 4,144
-`NOT_MAPPED` events are the 3,225 dropped record fields, the 411 generator ratings, the 490
-storage build and life values, and one event for each of the 18 whole records that reach no
-mapping.
+The 181 `COMPONENT_SKIPPED` events are the 169 constraint records, the 9 lines and the 3
+reserves. The 4,934 `NOT_MAPPED` events are the 3,329 dropped record fields, the 670 reserve
+contributions, the 433 generator ratings, the 490 storage build and life values, and one event
+for each of the 12 whole records that reach no mapping.
 
 ## Compare against the published stack model
 
@@ -842,8 +852,10 @@ contain both technologies, and the model has no data that divides them.
 You cannot compare the imports. The CAISO value for imports is a transfer limit, not the
 capacity of a generator.
 
-The demand response is absent. No demand response carrier goes into the translated
-network. Thus there is nothing to compare against the 822 MW that CAISO gives.
+The demand response now reaches the network. The `DR - High` and `DR - Mid` carriers hold 15
+generators and 970.5 MW of `p_nom` in the September model, against the 822 MW that CAISO gives.
+The 2026-08-18 run below measured a network that held none of them, so the row of that
+comparison is older than this figure.
 
 We measured these values on 2026-08-18, on branch `caiso-compare-dataset-v2`, at interop
 version 0.1.0. The software that measured them is not in this repository, so these exact

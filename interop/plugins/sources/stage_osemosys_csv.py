@@ -7,6 +7,7 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 from interop.core.pipeline import StagedSource
+from interop.plugins.shared.csv_input import repair_csv_bytes
 from interop.plugins.shared.osemosys_canonical.canonical_source import OsemosysCanonicalSource
 from interop.plugins.shared.osemosys_canonical.csv_tables import CsvFiles, build_csv_raw_tables
 from interop.plugins.shared.osemosys_canonical.otoole_config import (
@@ -75,8 +76,18 @@ class StageOsemosysCsv(OsemosysCanonicalSource[StageOsemosysCsvParams], StagedSo
         for stem in stems:
             csv_path = csv_dir / f"{stem}{CSV_SUFFIX}"
             if self._fs.can_read(csv_path):
-                return self._fs.read_bytes(csv_path)
+                return self._read_repaired_csv(csv_path)
         return None
+
+    def _read_repaired_csv(self, csv_path: Path) -> bytes:
+        """One file, with each fault in its bytes corrected and recorded.
+
+        Polars refuses the whole file over one byte that no UTF-8 reader accepts, and over
+        one quote that the rules of the format forbid, and either would cost a parameter of
+        the model.
+        """
+        faults = self._faults.build_faults(str(csv_path))
+        return repair_csv_bytes(self._fs.read_bytes(csv_path), faults)
 
 
 def _reject_empty_csv_dir(csv_dir: Path, files: CsvFiles) -> None:

@@ -31,19 +31,27 @@ vocabulary in ``plexos_units``.
 from __future__ import annotations
 
 import logging
-import shutil
-import xml.etree.ElementTree as ET
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
-from typing import Any, ClassVar, NamedTuple
+from pathlib import Path, PureWindowsPath
+from typing import IO, Any, ClassVar, NamedTuple
 
 import polars as pl
 from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.csv_input import (
+    has_readable_row,
+    scan_csv_tolerantly,
+    write_repaired_csv,
+)
+from interop.plugins.shared.parse_faults import FaultKind, ParseFault, ParseFaultLog
 from interop.plugins.shared.plexos_constants import (
+    DATED_PROPERTY_COLUMNS,
+    MEMBERSHIP_COLUMNS,
+    PROPERTY_COLUMNS,
     PlexosMembershipCol,
     PlexosObjectCol,
     PlexosPropertyCol,
@@ -51,18 +59,24 @@ from interop.plugins.shared.plexos_constants import (
 )
 from interop.plugins.shared.plexos_dates import UNDATED, DateBand
 from interop.plugins.shared.plexos_units import (
+    UNIT_ID,
+    UNIT_TABLE,
     StatedValue,
     UnitConversions,
     is_percent,
     stated_units,
 )
 from interop.plugins.shared.warning_text import name_a_few
+from interop.plugins.shared.xml_records import XmlRecord, read_xml_records, repair_xml_bytes
 from interop.plugins.sources.plexos_csv_layouts import (
     LayoutContext,
     SampleScope,
+    build_unreadable_value_count,
     drop_undated_rows,
+    drop_unreadable_values,
     is_supported_layout,
     normalise_header,
+    report_unreadable_values,
     reshape_for_file,
     warn_no_series,
     warn_undated_rows,
@@ -85,6 +99,7 @@ from interop.plugins.sources.plexos_profiles import (
     build_profile_refs,
     build_row_name,
     build_scaling,
+    build_stated_name,
 )
 from interop.plugins.sources.plexos_repeated_rows import (
     NO_REPEATED_ROWS,
@@ -95,6 +110,7 @@ from interop.plugins.sources.plexos_scenarios import (
     Priority,
     ScenarioOverlay,
     build_scenario_overlay,
+    report_unread_read_orders,
 )
 from interop.plugins.sources.plexos_tables import (
     CLASS_ID,
@@ -103,10 +119,13 @@ from interop.plugins.sources.plexos_tables import (
     DATA_TABLE,
     MEMBERSHIP_ID,
     MEMBERSHIP_TABLE,
+    NAME,
     OBJECT_ID,
     OBJECT_TABLE,
     PROPERTY_ID,
     PROPERTY_TABLE,
+    TAG_TABLE,
+    TEXT_TABLE,
     VALUE,
     DroppedRecords,
     Lookup,
@@ -120,7 +139,33 @@ from interop.ports.outbound.filesystem import FilesystemPort, Location
 
 log = logging.getLogger(__name__)
 
+_INCOMPLETE_RECORD_WARNING = (
+    "plexos: %d record(s) of the export state too few fields for a later step to resolve "
+    "them, so each one is dropped: %s"
+)
+_DANGLING_TAG_WARNING = (
+    "plexos: %d tag(s) name an object that the export does not hold, so each value that "
+    "carries one is dropped rather than read as a value of the base model: %s"
+)
+_UNTAGGED_VALUE_WARNING = (
+    "plexos: %d value(s) carry a tag that names neither a Scenario nor a Data File, so each "
+    "one is dropped rather than read as a value of the base model: %s"
+)
+
 _TOPOLOGY_SUBDIR = "topology"
+
+# What one record of a PLEXOS XML is, where the reader does not yet know its t_ table.
+_XML_RECORD = "record"
+
+# The columns each resolved table keeps even where the model staged no row of it.
+_RESOLVED_COLUMNS: dict[str, tuple[str, ...]] = {
+    PlexosResolvedTable.MEMBERSHIPS: MEMBERSHIP_COLUMNS,
+    PlexosResolvedTable.PROPERTIES: PROPERTY_COLUMNS,
+    PlexosResolvedTable.DATED_PROPERTIES: DATED_PROPERTY_COLUMNS,
+}
+# The columns of the resolved properties table that hold a number and not a name.
+_NUMERIC_PROPERTY_COLUMNS = (PlexosPropertyCol.VALUE, PlexosPropertyCol.SCALING)
+
 _CATEGORY_TABLE = "t_category"
 _COLLECTION_TABLE = "t_collection"
 _CATEGORY_ID = "category_id"
@@ -141,6 +186,47 @@ _CHILD_OBJECT_ID = "child_object_id"
 
 _BAND_TABLE = "t_band"
 _BAND_ID = "band_id"
+
+_ATTRIBUTE_TABLE = "t_attribute"
+_ATTRIBUTE_DATA_TABLE = "t_attribute_data"
+_ATTRIBUTE_ID = "attribute_id"
+_DATE_FROM_TABLE = "t_date_from"
+_DATE_TO_TABLE = "t_date_to"
+
+# The fields each consumed ``t_`` record must state before anything resolves it. A record
+# of a filtered or hand-edited export can state a subset of them, and a reader that indexes
+# a field the record does not hold would stop the run.
+# A field whose element must state text, because a reader of it reads a number from it.
+_VALUED_FIELDS: dict[str, tuple[str, ...]] = {DATA_TABLE: (VALUE,)}
+
+_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    CLASS_TABLE: (CLASS_ID, NAME),
+    _COLLECTION_TABLE: (_COLLECTION_ID, NAME),
+    _CATEGORY_TABLE: (_CATEGORY_ID, NAME),
+    OBJECT_TABLE: (OBJECT_ID, CLASS_ID, NAME),
+    MEMBERSHIP_TABLE: (
+        MEMBERSHIP_ID,
+        _PARENT_CLASS_ID,
+        _PARENT_OBJECT_ID,
+        _COLLECTION_ID,
+        _CHILD_CLASS_ID,
+        _CHILD_OBJECT_ID,
+    ),
+    PROPERTY_TABLE: (PROPERTY_ID, NAME),
+    DATA_TABLE: (DATA_ID, MEMBERSHIP_ID, PROPERTY_ID, VALUE),
+    _BAND_TABLE: (DATA_ID, _BAND_ID),
+    TEXT_TABLE: (DATA_ID, VALUE),
+    TAG_TABLE: (DATA_ID, OBJECT_ID),
+    _ATTRIBUTE_TABLE: (_ATTRIBUTE_ID, NAME),
+    _ATTRIBUTE_DATA_TABLE: (_ATTRIBUTE_ID, OBJECT_ID, VALUE),
+    _DATE_FROM_TABLE: (DATA_ID,),
+    _DATE_TO_TABLE: (DATA_ID,),
+    UNIT_TABLE: (UNIT_ID,),
+}
+
+# What the source found where it looked for a Data File, as the validation report words it.
+_READ_NO_FILE = "read no file there"
+_READ_NO_ROW = "read the file there and it states no row"
 
 _TIME_SERIES_SUBDIR = "time_series"
 _STEPPED_SUBDIR = "stepped"
@@ -210,18 +296,25 @@ class StagePlexosXml(StagedSource):
     def load_into_state(self, params: BaseModel | None, staging_dir: Path) -> State:
         plexos_params = self._require_params(params)
         dropped = DroppedRecords(StagePlexosXml.name)
-        tables = self._parse_tables(plexos_params.path)
+        faults = ParseFaultLog(type(self).name)
+        tables = self._parse_tables(plexos_params.path, faults, dropped)
         chronology = Chronology.of(tables, plexos_params.model, plexos_params.horizon_year)
         overlay = build_scenario_overlay(tables, plexos_params.model)
-        spool = _Spool(self._fs, plexos_params.path, staging_dir / _CSV_SUBDIR)
+        spool = _Spool(self._fs, plexos_params.path, staging_dir / _CSV_SUBDIR, faults)
         selection = _Selection(overlay, chronology.window)
         resolved = _resolve_dataset(tables, selection, dropped, DatedFiles(spool.find_scan))
         package = _Package(tables, overlay, spool)
         return State(
             staging_dir=staging_dir,
             source_topology=self._stage_topology(resolved, staging_dir),
-            source_time_series=self._stage_all_series(resolved, package, staging_dir, chronology),
-            validation_errors=dropped.errors,
+            source_time_series=self._stage_all_series(
+                resolved, package, staging_dir, chronology, dropped
+            ),
+            validation_errors=(
+                faults.errors
+                + dropped.errors
+                + report_unread_read_orders(overlay, StagePlexosXml.name)
+            ),
         )
 
     def _stage_all_series(
@@ -230,6 +323,7 @@ class StagePlexosXml(StagedSource):
         package: _Package,
         staging_dir: Path,
         chronology: Chronology,
+        dropped: DroppedRecords,
     ) -> dict[tuple[str, str], pl.LazyFrame]:
         """Both kinds of series a model states: read from a Data File, and dated in the XML."""
         context = LayoutContext(
@@ -237,7 +331,9 @@ class StagePlexosXml(StagedSource):
             self.sample_scope,
             _build_pattern_calendar(resolved.properties, package, chronology),
         )
-        series = self._stage_time_series(resolved, package.spool, staging_dir, context, chronology)
+        series = self._stage_time_series(
+            resolved, package.spool, staging_dir, context, chronology, dropped
+        )
         for key, steps in build_stepped_series(resolved.stepped_properties).items():
             series[key] = self._stage_steps(
                 key, steps, series.get(key), staging_dir, chronology.index
@@ -254,13 +350,26 @@ class StagePlexosXml(StagedSource):
             )
         return params
 
-    def _parse_tables(self, path: Location) -> RowsByTable:
+    def _parse_tables(
+        self, path: Location, faults_log: ParseFaultLog, dropped: DroppedRecords
+    ) -> RowsByTable:
+        """Every record of the XML, by table, with each fault repaired or left out.
+
+        A fault in the bytes of an export never stops the staging run, so the document is
+        repaired first and a record that is still not well formed is left out on its own.
+        A record that states no field at all carries nothing a later step can resolve.
+        """
+        faults = faults_log.build_faults(str(path))
         with self._fs.open_read(path) as xml_file:
-            root = ET.parse(xml_file).getroot()
+            data = xml_file.read()
         tables: RowsByTable = {}
-        for element in root:
-            tables.setdefault(_local_name(element.tag), []).append(_element_record(element))
-        return tables
+        for record in read_xml_records(repair_xml_bytes(data, faults, _XML_RECORD), faults):
+            if not record.fields:
+                faults.record(_build_empty_record_fault(record))
+                continue
+            tables.setdefault(record.name, []).append(dict(record.fields))
+        faults.warn()
+        return _drop_incomplete_records(tables, dropped)
 
     def _stage_topology(
         self, resolved: _ResolvedDataset, staging_dir: Path
@@ -285,7 +394,8 @@ class StagePlexosXml(StagedSource):
         out.parent.mkdir(parents=True, exist_ok=True)
         # PLEXOS exports omit optional elements; without scanning every row, a
         # key first appearing after the inference window is silently dropped.
-        pl.DataFrame(rows, infer_schema_length=None).write_parquet(out)
+        table = pl.DataFrame(rows, infer_schema_length=None) if rows else _build_empty_table(name)
+        table.write_parquet(out)
         return pl.scan_parquet(out)
 
     def _stage_time_series(
@@ -295,6 +405,7 @@ class StagePlexosXml(StagedSource):
         staging_dir: Path,
         context: LayoutContext,
         chronology: Chronology,
+        dropped: DroppedRecords,
     ) -> dict[tuple[str, str], pl.LazyFrame]:
         """Read the CSV behind each file-backed property once, reshaping it for every object.
 
@@ -312,26 +423,47 @@ class StagePlexosXml(StagedSource):
         """
         rows_by_file = _group_by_data_file(resolved.properties)
         parts: dict[tuple[str, str], list[pl.LazyFrame]] = {}
-        missing: list[str] = []
+        reported: set[tuple[str, tuple[str, str]]] = set()
+        missing: list[_MissingFile] = []
         for relative, rows in rows_by_file.items():
             if relative in resolved.dated_file_paths:
                 _warn_objects_without_a_row(relative, rows)
                 continue
+            if relative in resolved.files_without_a_filename:
+                missing.append(_MissingFile(relative, None, rows, has_no_filename=True))
+                continue
             scan = spool.find_scan(relative)
             if scan is None:
-                missing.append(relative)
+                missing.append(
+                    _MissingFile(
+                        relative,
+                        spool.find_attempt(relative),
+                        rows,
+                        spool.has_no_readable_row(relative),
+                    )
+                )
+                continue
+            if not _has_readable_row(scan):
+                _report_file_without_a_row(relative, rows, dropped)
+                reported |= {(relative, key) for key in _group_by_series_key(rows)}
                 continue
             if not is_supported_layout(scan, context):
                 warn_unstageable_layout(scan, relative, context)
                 continue
-            for key, frame in _reshape_by_series_key(scan, relative, rows, context).items():
+            reshaped_file = _reshape_by_series_key(scan, relative, rows, context, dropped)
+            for key, frame in reshaped_file.frames.items():
                 parts.setdefault(key, []).append(frame)
-        _warn_missing_data_files(missing)
+            reported |= {(relative, key) for key in reshaped_file.empty_keys}
+        missing += _list_missing_timeslice_files(
+            resolved.properties, spool, resolved.files_without_a_filename
+        )
+        _report_missing_data_files(missing, dropped)
+        _warn_about_names_read_beside_the_xml(spool.list_names_read_beside_the_xml())
         staged = {
             key: self._sink_series(key, frames, staging_dir / _TIME_SERIES_SUBDIR, chronology.index)
             for key, frames in parts.items()
         }
-        return _drop_empty_series(staged, rows_by_file)
+        return _drop_empty_series(staged, rows_by_file, dropped, reported)
 
     def _stage_steps(
         self,
@@ -381,46 +513,240 @@ class StagePlexosXmlEnsemble(StagePlexosXml):
     sample_scope: ClassVar[SampleScope] = SampleScope.ALL
 
 
+class _FileAttempt(NamedTuple):
+    """Where the source looked for one Data File, and under which reading of its name."""
+
+    relative: str
+    location: Location
+    by_file_name: bool
+
+
+def _is_absolute_filename(relative: str) -> bool:
+    """Whether the name states a path of its own machine rather than one beside the XML."""
+    return PureWindowsPath(relative).is_absolute() or relative.startswith(("/", "\\"))
+
+
 class _Spool:
     """Each data file beside the XML, copied to local scratch once and scanned from there.
 
     A published model routinely ships its traces as separate downloads, so a Data File the
     export names but the package omits leaves out that one profile rather than stopping the
     translation.
+
+    A fault in the bytes of a data file, and a row of it that states more fields than its
+    header, are both repaired and named here, because Polars would otherwise refuse the
+    whole file from inside a later step.
     """
 
-    def __init__(self, fs: FilesystemPort, xml_path: Location, scratch_dir: Path) -> None:
+    def __init__(
+        self, fs: FilesystemPort, xml_path: Location, scratch_dir: Path, faults: ParseFaultLog
+    ) -> None:
         self._fs = fs
         self._xml_path = xml_path
         self._scratch_dir = scratch_dir
+        self._faults = faults
         self._scans: dict[str, pl.LazyFrame | None] = {}
+        self._attempts: dict[str, _FileAttempt] = {}
+        self._without_a_row: set[str] = set()
 
     def find_scan(self, relative: str) -> pl.LazyFrame | None:
-        """The scanned data file, or None where the package omits it. The first call copies it."""
+        """The scanned data file, or None where the package omits it. The first call stages it."""
         if relative not in self._scans:
-            target = self._scratch_dir / f"{len(self._scans)}.csv"
-            try:
-                self._copy_csv(relative, target)
-            except OSError:
-                self._scans[relative] = None
-            else:
-                self._scans[relative] = _scan_csv(target)
+            self._scans[relative] = self._find_staged_scan(relative)
         return self._scans[relative]
 
-    def _copy_csv(self, relative: str, target: Path) -> None:
-        """Copy the data file to scratch in blocks. Raises ``OSError`` where it is absent."""
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with (
-            self._fs.open_read(self._fs.resolve(self._xml_path, relative)) as source,
-            open(target, "wb") as scratch,
-        ):
-            shutil.copyfileobj(source, scratch)
+    def has_no_readable_row(self, relative: str) -> bool:
+        """Whether the source read this Data File and it states no row that a scan reads."""
+        return relative in self._without_a_row
+
+    def find_attempt(self, relative: str) -> _FileAttempt | None:
+        """Where the source last looked for one Data File, so a report names that path."""
+        return self._attempts.get(relative)
+
+    def list_names_read_beside_the_xml(self) -> list[str]:
+        """Each Data File the source read by its file name, because the model states a path."""
+        return sorted(
+            relative
+            for relative, attempt in self._attempts.items()
+            if attempt.by_file_name and self._scans.get(relative) is not None
+        )
+
+    def _find_staged_scan(self, relative: str) -> pl.LazyFrame | None:
+        """Read the file under each name this reference can take, in order."""
+        target = self._scratch_dir / f"{len(self._scans)}.csv"
+        for attempt in self._list_attempts(relative):
+            self._attempts[relative] = attempt
+            with ExitStack() as open_file:
+                try:
+                    source = open_file.enter_context(self._fs.open_read(attempt.location))
+                except OSError:
+                    continue
+                self._stage_csv(source, attempt.relative, target)
+            scan = _find_scan(target)
+            if scan is None:
+                self._without_a_row.add(relative)
+            return scan
+        return None
+
+    def _list_attempts(self, relative: str) -> list[_FileAttempt]:
+        """Each name the source reads one Data File reference by, in the order it tries them.
+
+        A model exported on one machine states a path that the reader's machine does not
+        hold, so the last element of such a name is read beside the XML as well.
+        """
+        beside = _FileAttempt(relative, self._fs.resolve(self._xml_path, relative), False)
+        attempts = [beside]
+        if _is_absolute_filename(relative):
+            file_name = PureWindowsPath(relative).name
+            location = self._fs.resolve(self._xml_path, file_name)
+            attempts.append(_FileAttempt(relative, location, True))
+        return attempts
+
+    def _stage_csv(self, source: IO[bytes], relative: str, target: Path) -> None:
+        """Stage the open data file to scratch, repaired.
+
+        The caller opens the file, so an absent file raises there and a failure of the
+        scratch write raises here, where no reader reads it as an absent file.
+        """
+        write_repaired_csv(source, target, self._faults.build_faults(relative))
 
 
-def _scan_csv(path: Path) -> pl.LazyFrame:
-    # Infer from the whole file: a profile column often looks integer for its first
-    # rows and turns fractional later, which a bounded inference window mistypes.
-    return normalise_header(pl.scan_csv(path, infer_schema_length=None))
+def _find_scan(path: Path) -> pl.LazyFrame | None:
+    """The scanned data file, or None where it states no row that a scan can read.
+
+    Polars refuses a file of no row, and it refuses it from inside the step that collects
+    the scan rather than here.
+    """
+    if not has_readable_row(path):
+        return None
+    return normalise_header(scan_csv_tolerantly(path))
+
+
+def _build_empty_table(name: str) -> pl.DataFrame:
+    """A table of no rows, holding the columns of the resolved table of that name.
+
+    Each column takes the type the same column takes in a table that holds rows, so a
+    step reading a table that staged no row finds the column it expects: a key column
+    joins against a column of names, and a value column compares against a number.
+    """
+    columns = _RESOLVED_COLUMNS.get(name, ())
+    return pl.DataFrame(schema={column: _build_column_type(name, column) for column in columns})
+
+
+def _build_column_type(table: str, column: str) -> pl.DataType:
+    is_numeric = table == PlexosResolvedTable.PROPERTIES and column in _NUMERIC_PROPERTY_COLUMNS
+    return pl.Float64() if is_numeric else pl.String()
+
+
+def _drop_incomplete_records(tables: RowsByTable, dropped: DroppedRecords) -> RowsByTable:
+    """Every record of every consumed table that states each field a reader of it indexes.
+
+    A record that states fewer fields is left out on its own and recorded, because the rest
+    of the model still resolves without it. A value whose own tag is such a record goes with
+    it: the tag names the Scenario or the Data File that the value belongs to, so a value
+    that keeps it would read as a value of the base model and win over the base value.
+    """
+    incomplete_tags: set[Any] = set()
+    incomplete: list[str] = []
+    for table, required in _REQUIRED_FIELDS.items():
+        rows = tables.get(table)
+        if rows is None:
+            continue
+        kept = []
+        for row in rows:
+            missing = _list_missing_fields(table, row, required)
+            if not missing:
+                kept.append(row)
+                continue
+            incomplete.append(_record_incomplete_record(table, row, required, dropped))
+            if table == TAG_TABLE and DATA_ID in row:
+                incomplete_tags.add(row[DATA_ID])
+        tables[table] = kept
+    _warn_dropped_records(_INCOMPLETE_RECORD_WARNING, incomplete)
+    untagged = _drop_dangling_tags(tables, dropped)
+    return _drop_untagged_values(tables, incomplete_tags | untagged, dropped)
+
+
+def _drop_dangling_tags(tables: RowsByTable, dropped: DroppedRecords) -> set[Any]:
+    """Each ``t_data`` id whose own tag names an object that the export does not hold.
+
+    Such a tag names no Scenario and no Data File that a reader can find, so the value that
+    carries it would read as a value of the base model and win over the base value.
+    """
+    rows = tables.get(TAG_TABLE)
+    if rows is None:
+        return set()
+    objects = Lookup(OBJECT_TABLE, {row[OBJECT_ID]: row for row in tables.get(OBJECT_TABLE, [])})
+    dangling = [row for row in rows if row[OBJECT_ID] not in objects.by_id]
+    for row in dangling:
+        dropped.resolve(objects, Reference(TAG_TABLE, row[DATA_ID], OBJECT_ID, row[OBJECT_ID]))
+    _warn_dropped_records(_DANGLING_TAG_WARNING, [str(row[OBJECT_ID]) for row in dangling])
+    tables[TAG_TABLE] = [row for row in rows if row[OBJECT_ID] in objects.by_id]
+    return {row[DATA_ID] for row in dangling}
+
+
+def _warn_dropped_records(template: str, names: list[str]) -> None:
+    """One warning for the records of the export that one rule drops, naming a few of them."""
+    if names:
+        log.warning(template, len(names), name_a_few(sorted(names)))
+
+
+def _drop_untagged_values(
+    tables: RowsByTable, incomplete_tags: set[Any], dropped: DroppedRecords
+) -> RowsByTable:
+    """Every ``t_data`` row but the ones whose own tag states too few fields to resolve."""
+    rows = tables.get(DATA_TABLE)
+    if not incomplete_tags or rows is None:
+        return tables
+    untagged = [str(row[DATA_ID]) for row in rows if row[DATA_ID] in incomplete_tags]
+    for name in untagged:
+        dropped.record_untagged_value(name)
+    _warn_dropped_records(_UNTAGGED_VALUE_WARNING, untagged)
+    tables[DATA_TABLE] = [row for row in rows if row[DATA_ID] not in incomplete_tags]
+    return tables
+
+
+def _list_missing_fields(table: str, row: dict[str, Any], required: tuple[str, ...]) -> list[str]:
+    """Each field that a reader of the table indexes and that this record does not state.
+
+    An element that states no text states no value either, so a field of ``_VALUED_FIELDS``
+    counts as a field the record leaves out. A ``t_data`` row of no number would otherwise
+    reach a staged series as a null, and the share of one snapshot would state nothing.
+    """
+    valued = _VALUED_FIELDS.get(table, ())
+    return [
+        field
+        for field in required
+        if field not in row or (field in valued and not str(row[field]).strip())
+    ]
+
+
+def _record_incomplete_record(
+    table: str, row: dict[str, Any], required: tuple[str, ...], dropped: DroppedRecords
+) -> str:
+    """Record one record that leaves out a field a reader indexes, and name it for the warning."""
+    name = _find_record_id(row, required)
+    dropped.record_incomplete_record(table, name, _list_missing_fields(table, row, required))
+    return f"{table} {name}"
+
+
+def _find_record_id(row: dict[str, Any], required: tuple[str, ...]) -> str:
+    """How a report names one record, which is the first id field the record does state."""
+    for field in required:
+        if field in row:
+            return str(row[field])
+    return _XML_RECORD
+
+
+def _build_empty_record_fault(record: XmlRecord) -> ParseFault:
+    return ParseFault(
+        place=record.place or "the record itself",
+        character=f"<{record.name}/>",
+        reason="the record states no field",
+        outcome="the record is left out, because no later step can resolve it",
+        kind=FaultKind.SKIPPED,
+        unit=record.name,
+    )
 
 
 def _build_pattern_calendar(
@@ -443,6 +769,8 @@ class _ResolvedDataset:
     ``dated_properties`` holds every row of a property the model dates, with the dates it
     applies between, narrowed to no window at all. ``dated_file_paths`` names each data
     file that the source read as dated values by object, which stages no series.
+    ``files_without_a_filename`` names each Data File that states no file name, which the
+    source reads nowhere on disk.
     """
 
     objects_by_class: _RowsByClass
@@ -451,6 +779,7 @@ class _ResolvedDataset:
     stepped_properties: _Rows
     dated_properties: _Rows
     dated_file_paths: set[str]
+    files_without_a_filename: set[str]
 
 
 class _Package(NamedTuple):
@@ -473,8 +802,10 @@ def _resolve_dataset(
 ) -> _ResolvedDataset:
     memberships = _resolve_memberships(tables, dropped)
     units = UnitConversions(stated_units(tables))
-    resolved = _resolve_properties(tables, memberships, selection.overlay, dropped, units)
-    from_files = build_rows_from_dated_files(resolved, dated_files, units)
+    properties = _resolve_properties(tables, memberships, selection.overlay, dropped, units)
+    from_files = build_rows_from_dated_files(
+        properties.rows, dated_files, units, properties.files_without_a_filename
+    )
     units.warn()
     in_force, stepped = apply_window(from_files.rows, selection.window)
     return _ResolvedDataset(
@@ -484,6 +815,7 @@ def _resolve_dataset(
         stepped_properties=stepped,
         dated_properties=read_dated_rows(from_files.rows),
         dated_file_paths=from_files.dated_file_paths,
+        files_without_a_filename=properties.files_without_a_filename,
     )
 
 
@@ -533,6 +865,13 @@ def _membership_row(
     return resolved
 
 
+class _ResolvedProperties(NamedTuple):
+    """Each property row of the model, and each Data File name that states no file name."""
+
+    rows: list[DatedRow]
+    files_without_a_filename: set[str]
+
+
 @dataclass(frozen=True)
 class _PropertyLookups:
     """The three tables a ``t_data`` row is resolved against."""
@@ -548,7 +887,7 @@ def _resolve_properties(
     overlay: ScenarioOverlay,
     dropped: DroppedRecords,
     units: UnitConversions,
-) -> list[DatedRow]:
+) -> _ResolvedProperties:
     """Resolve each property to its winning ``t_data`` value under the model's Scenario overlays.
 
     Among the rows for one (membership, property, band, date) the winner is the highest
@@ -557,19 +896,21 @@ def _resolve_properties(
     The function reads only the tables, and no data file.
     """
     property_names = build_name_lookup(tables, PROPERTY_TABLE, PROPERTY_ID)
+    refs = build_profile_refs(tables, property_names, overlay, dropped)
     lookups = _PropertyLookups(
         memberships=Lookup(
             MEMBERSHIP_TABLE,
             {row[PlexosMembershipCol.MEMBERSHIP_ID]: row for row in memberships},
         ),
         property_names=property_names,
-        profiles=build_profile_refs(tables, property_names, overlay, dropped),
+        profiles=refs.by_data_id,
     )
-    return [
+    rows = [
         row
         for winner in _winning_data_rows(tables, overlay)
         for row in _build_property_rows(winner, lookups, dropped, units)
     ]
+    return _ResolvedProperties(rows, refs.files_without_a_filename)
 
 
 def _winning_data_rows(tables: RowsByTable, overlay: ScenarioOverlay) -> list[_WinningRow]:
@@ -644,6 +985,16 @@ def _build_value_columns(
     }
 
 
+def _group_by_timeslice_file(properties: _Rows) -> dict[str, _Rows]:
+    """The property rows that read each data file through a Timeslice Include."""
+    rows_by_file: dict[str, _Rows] = {}
+    for row in properties:
+        relative = row[PlexosPropertyCol.DATA_FILE]
+        if relative is not None and is_timeslice_include(row):
+            rows_by_file.setdefault(relative, []).append(row)
+    return rows_by_file
+
+
 def _group_by_data_file(properties: _Rows) -> dict[str, _Rows]:
     """The property rows that read each data file, other than a Timeslice's Include."""
     rows_by_file: dict[str, _Rows] = {}
@@ -654,28 +1005,78 @@ def _group_by_data_file(properties: _Rows) -> dict[str, _Rows]:
     return rows_by_file
 
 
+def _has_readable_row(scan: pl.LazyFrame) -> bool:
+    """Whether a staged Data File states one row under its header.
+
+    A file of a header alone states each of its columns as text, and a reshape that reads a
+    date out of such a column would end the translation over a file that holds no value.
+    Reading one row is a column-scale check.
+    """
+    return bool(scan.limit(1).collect().height)
+
+
+def _report_file_without_a_row(relative: str, rows: _Rows, dropped: DroppedRecords) -> None:
+    """Record one Data File that states no row, once for each series that reads it."""
+    for owners in _group_by_series_key(rows).values():
+        dropped.record_series_without_a_row(relative, _list_readers(owners))
+        warn_no_series(relative, owners)
+
+
+class _ReshapedFile(NamedTuple):
+    """What one Data File gave each series, and the series it gave no row at all."""
+
+    frames: dict[tuple[str, str], pl.LazyFrame]
+    empty_keys: set[tuple[str, str]]
+
+
 def _reshape_by_series_key(
-    scan: pl.LazyFrame, relative: str, rows: _Rows, context: LayoutContext
-) -> dict[tuple[str, str], pl.LazyFrame]:
+    scan: pl.LazyFrame,
+    relative: str,
+    rows: _Rows,
+    context: LayoutContext,
+    dropped: DroppedRecords,
+) -> _ReshapedFile:
     """The dated series that one Data File gives each (owner class, property) that reads it.
 
     Each key reshapes the file again, so the warnings about the file come once, after them.
     """
     frames: dict[tuple[str, str], pl.LazyFrame] = {}
     repeated = NO_REPEATED_ROWS
-    for key, owners in _group_by_series_key(rows).items():
+    unreadable = 0
+    owners_by_key = _group_by_series_key(rows)
+    for key, owners in owners_by_key.items():
         reshaped = reshape_for_file(scan, relative, owners, context)
         if reshaped is None:
             warn_no_series(relative, owners)
             continue
         warn_undated_rows(reshaped.frame, relative)
-        frames[key] = drop_undated_rows(reshaped.frame)
+        unreadable = max(unreadable, build_unreadable_value_count(reshaped.frame))
+        frames[key] = drop_unreadable_values(drop_undated_rows(reshaped.frame))
         repeated = RepeatedRows(
             repeated.names | reshaped.repeated.names,
             max(repeated.date_count, reshaped.repeated.date_count),
         )
+    report_unreadable_values(relative, unreadable, dropped)
     warn_repeated_rows(relative, repeated)
-    return frames
+    return _ReshapedFile(frames, _report_empty_frames(relative, frames, owners_by_key, dropped))
+
+
+def _report_empty_frames(
+    relative: str,
+    frames: dict[tuple[str, str], pl.LazyFrame],
+    owners_by_key: dict[tuple[str, str], _Rows],
+    dropped: DroppedRecords,
+) -> set[tuple[str, str]]:
+    """Record each series that this one file gave no row, and name the file in the warning.
+
+    Another Data File can give the same series its rows, so a check after the files are
+    combined would report none of this. Reading one row is a column-scale check.
+    """
+    empty = {key for key, frame in frames.items() if not frame.limit(1).collect().height}
+    for key in empty:
+        dropped.record_series_without_a_row(relative, _list_readers(owners_by_key[key]))
+        warn_no_series(relative, owners_by_key[key])
+    return empty
 
 
 def _group_by_series_key(rows: _Rows) -> dict[tuple[str, str], _Rows]:
@@ -689,7 +1090,10 @@ def _group_by_series_key(rows: _Rows) -> dict[tuple[str, str], _Rows]:
 
 
 def _drop_empty_series(
-    staged: dict[tuple[str, str], pl.LazyFrame], rows_by_file: dict[str, _Rows]
+    staged: dict[tuple[str, str], pl.LazyFrame],
+    rows_by_file: dict[str, _Rows],
+    dropped: DroppedRecords,
+    reported: set[tuple[str, tuple[str, str]]],
 ) -> dict[tuple[str, str], pl.LazyFrame]:
     """The staged series that hold a row. A series of no rows is no series, and is named.
 
@@ -700,14 +1104,24 @@ def _drop_empty_series(
         if table.limit(1).collect().height:
             kept[key] = table
         else:
-            _warn_empty_series(key, rows_by_file)
+            _report_empty_series(key, rows_by_file, dropped, reported)
     return kept
 
 
-def _warn_empty_series(key: tuple[str, str], rows_by_file: dict[str, _Rows]) -> None:
+def _report_empty_series(
+    key: tuple[str, str],
+    rows_by_file: dict[str, _Rows],
+    dropped: DroppedRecords,
+    reported: set[tuple[str, tuple[str, str]]],
+) -> None:
+    """Record each Data File that reached no row of this series, and warn once for each.
+
+    A file that already reported this series as empty keeps its one report.
+    """
     for relative, rows in rows_by_file.items():
         owners = [row for row in rows if _build_group_key(row) == key]
-        if owners:
+        if owners and (relative, key) not in reported:
+            dropped.record_series_without_a_row(relative, _list_readers(owners))
             warn_no_series(relative, owners)
 
 
@@ -726,15 +1140,118 @@ def _warn_objects_without_a_row(relative: str, rows: _Rows) -> None:
     )
 
 
-def _warn_missing_data_files(missing: list[str]) -> None:
+class _MissingFile(NamedTuple):
+    """One Data File the source read no row from, and the property rows that read it."""
+
+    relative: str
+    attempt: _FileAttempt | None
+    rows: _Rows
+    has_no_readable_row: bool = False
+    has_no_filename: bool = False
+
+
+def _report_missing_data_files(missing: list[_MissingFile], dropped: DroppedRecords) -> None:
+    """Record each Data File the source read no row from, and warn about all of them once."""
+    merged = _build_merged_files(missing)
+    for file in merged:
+        _record_missing_file(file, dropped)
+    _warn_missing_data_files(merged)
+
+
+def _record_missing_file(file: _MissingFile, dropped: DroppedRecords) -> None:
+    """Record one Data File the source read no row from, as the fault of that file words it."""
+    readers = _list_readers(file.rows)
+    if file.has_no_filename:
+        dropped.record_data_file_without_a_filename(build_stated_name(file.relative), readers)
+        return
+    looked_in = file.relative if file.attempt is None else str(file.attempt.location)
+    dropped.record_unread_data_file(file.relative, looked_in, readers, _build_reading(file))
+
+
+def _build_merged_files(missing: list[_MissingFile]) -> list[_MissingFile]:
+    """One entry for each Data File, holding every property row that reads it, by file name.
+
+    A Timeslice Include and a property of another class read one file between them, and the
+    report names such a file once.
+    """
+    merged: dict[str, _MissingFile] = {}
+    for file in missing:
+        held = merged.get(file.relative)
+        if held is None:
+            merged[file.relative] = file
+            continue
+        merged[file.relative] = held._replace(rows=[*held.rows, *file.rows])
+    return [merged[relative] for relative in sorted(merged)]
+
+
+def _build_reading(file: _MissingFile) -> str:
+    """What the source found at the place it looked, as the report words it."""
+    if file.has_no_readable_row:
+        return _READ_NO_ROW
+    return _READ_NO_FILE
+
+
+def _list_missing_timeslice_files(
+    properties: _Rows, spool: _Spool, without_a_filename: set[str]
+) -> list[_MissingFile]:
+    """Each Data File that a Timeslice Include names and the source read no row from.
+
+    The calendar reads such a file itself, so it reaches no series and the loop over the
+    series files names it nowhere. A Data File that states no file name reads no file at
+    all, so the stand-in path of it is no file the source looked for.
+    """
+    return [
+        _MissingFile(
+            relative, spool.find_attempt(relative), rows, spool.has_no_readable_row(relative)
+        )
+        for relative, rows in _group_by_timeslice_file(properties).items()
+        if relative not in without_a_filename and spool.find_scan(relative) is None
+    ]
+
+
+def _list_readers(rows: _Rows) -> list[str]:
+    """Each object and property that reads one Data File, as the report names them."""
+    return sorted(
+        {
+            f"{row[PlexosPropertyCol.CHILD_CLASS]} {row[PlexosPropertyCol.CHILD_OBJECT]} "
+            f"{row[PlexosPropertyCol.PROPERTY]}"
+            for row in rows
+        }
+    )
+
+
+def _warn_about_names_read_beside_the_xml(names: list[str]) -> None:
+    """Name each Data File the source read by its file name rather than by its stated path."""
+    if not names:
+        return
+    log.warning(
+        "plexos: %d Data File(s) state a path of the machine the model was exported on, so "
+        "each one is read by its file name beside the XML: %s",
+        len(names),
+        name_a_few(names),
+    )
+
+
+def _warn_missing_data_files(missing: list[_MissingFile]) -> None:
+    """One warning for every Data File the source read no row from, merged by file name."""
     if not missing:
         return
     log.warning(
-        "plexos: %d Data File(s) named by the model are not in the package, "
+        "plexos: %d Data File(s) named by the model gave the source no row, "
         "so their profiles are left out: %s",
         len(missing),
-        name_a_few(sorted(missing)),
+        name_a_few([_build_missing_description(file) for file in missing]),
     )
+
+
+def _build_missing_description(file: _MissingFile) -> str:
+    """One Data File of no row, as the model names it and as the source looked for it."""
+    if file.attempt is None:
+        return build_stated_name(file.relative)
+    if file.has_no_readable_row:
+        return f"{file.relative} (the source read {file.attempt.location} and it states no row)"
+    reading = " by its file name" if file.attempt.by_file_name else ""
+    return f"{file.relative} (the source looked{reading} in {file.attempt.location})"
 
 
 def _to_float(value: str) -> float | None:
@@ -765,12 +1282,3 @@ def _resolve_object_classes(tables: RowsByTable, dropped: DroppedRecords) -> _Ro
             }
             objects_by_class.setdefault(class_name, []).append(resolved)
     return objects_by_class
-
-
-def _element_record(element: ET.Element) -> dict[str, Any]:
-    return {_local_name(child.tag): (child.text or "") for child in element}
-
-
-def _local_name(tag: str) -> str:
-    """Strip the ``{namespace}`` prefix ElementTree prepends to namespaced tags."""
-    return tag.rsplit("}", 1)[-1]

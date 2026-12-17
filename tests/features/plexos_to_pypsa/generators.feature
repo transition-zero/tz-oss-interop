@@ -223,6 +223,42 @@ Feature: Translate PLEXOS generators into a PyPSA network
     Then the PyPSA generator "DeratedPlant" in "outputs/network.nc" has "p_nom" equal to 100
     And the PyPSA network "outputs/network.nc" generator "DeratedPlant" has no p_max_pu time series
 
+  Scenario: a month of a monthly data file that states no number costs that one month
+    A monthly file states one row for each object, so a cell of text makes Polars read the
+    whole column as text and the scaling of the owner then multiplies that text.
+    Given a Plexos model
+    And the model contains monthly data file "SolarMonthly" at "profiles/solar_monthly.csv" for "Solar1" with monthly values "50, 60, 70, 80, 90, 100, 100, 90, 80, 70, 60, 50"
+    And the model contains generator "Solar1" with "node=Grid_Node, category=Solar, Max Capacity=100, Rating=file:SolarMonthly"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/monthly.xml"
+    And a file "inputs/profiles/solar_monthly.csv" containing the lines:
+      | line |
+      | Name,M01,M02,M03,M04,M05,M06,M07,M08,M09,M10,M11,M12 |
+      | Solar1,50,n/a,70,80,90,100,100,90,80,70,60,50 |
+    When I run translate against "inputs/monthly.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA generator "Solar1" in "outputs/network.nc" has "p_nom" equal to 100
+    And the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 1 equal to 0.5
+    And the log contains "cell(s) that state no number"
+
+  Scenario: a window that reaches the month of no number keeps the months around it
+    The cell of the month states no number, so that one month is left out and each month the
+    file states a number for still reaches the profile.
+    Given a Plexos model
+    And the model contains monthly data file "SolarMonthly" at "profiles/solar_monthly.csv" for "Solar1" with monthly values "50, 60, 70, 80, 90, 100, 100, 90, 80, 70, 60, 50"
+    And the model contains generator "Solar1" with "node=Grid_Node, category=Solar, Max Capacity=100, Rating=file:SolarMonthly"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-31" spanning 32 days at 1 periods per day
+    And the model is saved as "inputs/monthly.xml"
+    And a file "inputs/profiles/solar_monthly.csv" containing the lines:
+      | line |
+      | Name,M01,M02,M03,M04,M05,M06,M07,M08,M09,M10,M11,M12 |
+      | Solar1,50,n/a,70,80,90,100,100,90,80,70,60,50 |
+    When I run translate against "inputs/monthly.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 1 equal to 0.5
+    And the PyPSA generator "Solar1" in "outputs/network.nc" has p_max_pu at hour 32 equal to 0.7
+    And the log contains "cell(s) that state no number"
+
   Scenario: a generator whose availability profile could not be read keeps its static availability
     This file names months but no year, and neither a Horizon nor the horizon_year
     parameter says which year they belong to, so the warning names what would let it be
@@ -299,27 +335,29 @@ Feature: Translate PLEXOS generators into a PyPSA network
     # A generator with a flat Heat Rate is attributed to that property, not Heat Rate Incr.
     And the file "decisions.md" contains "`plexos.Generator.OneWayPlant.Heat Rate` = 9.0 GJ/MWh"
 
-  Scenario: a generator whose capacity comes from a data file is skipped
+  Scenario: a generator whose capacity names a data file that staged no series is skipped
+    The file states the capacity, so a generator whose file the package omits has no rating
+    at all and PyPSA has no number to size it with.
     Given a Plexos model
-    And the model contains data file "Capacity" at "profiles/capacity.csv" with hourly values "100, 100, 100"
+    And the model names data file "Capacity" at "profiles/capacity.csv" but the package omits it
     And the model contains generator "Gas1" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model is saved as "inputs/gas.xml"
     When I run translate against "inputs/gas.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" has no generator "Gas1"
-    And the file "decisions.md" contains "Max Capacity comes from a data file"
+    And the file "decisions.md" contains "Max Capacity names a data file that staged no series"
 
   Scenario: one warning names a few of the generators a reading leaves out
     A real model leaves hundreds of units out for one reason. The warning names three and
     counts the rest, and the report still holds one row for each generator.
     Given a Plexos model
-    And the model contains data file "Capacity" at "profiles/capacity.csv" with hourly values "100, 100, 100"
+    And the model names data file "Capacity" at "profiles/capacity.csv" but the package omits it
     And the model contains generator "Gas1" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model contains generator "Gas2" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model contains generator "Gas3" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model contains generator "Gas4" with "node=Grid_Node, fuel=Natural Gas, Heat Rate=9, Max Capacity=file:Capacity"
     And the model is saved as "inputs/gas.xml"
     When I run translate against "inputs/gas.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
-    Then the log contains "4 Generator(s) read Max Capacity from a data file, so each is left out. Each one: Gas1, Gas2, Gas3 and 1 more"
+    Then the log contains "4 Generator(s) read Max Capacity from a data file that staged no series, so each is left out. Each one: Gas1, Gas2, Gas3 and 1 more"
     And the log does not contain "Gas4"
     And the file "decisions.md" contains "`plexos.Generator.Gas4.Max Capacity`"
 

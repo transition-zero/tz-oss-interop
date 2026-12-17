@@ -118,6 +118,40 @@ class PlexosDatedPropertyCol(PlexosPropertyCol):
     DATE_TO = "date_to"
 
 
+# The columns of each resolved table, so a table that staged no row still states them. A step
+# that reads a column must find it, rather than fail on a table of no columns.
+MEMBERSHIP_COLUMNS: tuple[str, ...] = (
+    PlexosMembershipCol.MEMBERSHIP_ID,
+    PlexosMembershipCol.PARENT_CLASS,
+    PlexosMembershipCol.PARENT_OBJECT,
+    PlexosMembershipCol.COLLECTION,
+    PlexosMembershipCol.CHILD_CLASS,
+    PlexosMembershipCol.CHILD_OBJECT,
+)
+
+PROPERTY_COLUMNS: tuple[str, ...] = (
+    PlexosPropertyCol.PARENT_CLASS,
+    PlexosPropertyCol.PARENT_OBJECT,
+    PlexosPropertyCol.COLLECTION,
+    PlexosPropertyCol.CHILD_CLASS,
+    PlexosPropertyCol.CHILD_OBJECT,
+    PlexosPropertyCol.PROPERTY,
+    PlexosPropertyCol.BAND,
+    PlexosPropertyCol.VALUE,
+    PlexosPropertyCol.UNIT,
+    PlexosPropertyCol.DATA_FILE,
+    PlexosPropertyCol.SCALING,
+    PlexosPropertyCol.ROW_NAME,
+    PlexosPropertyCol.ESCALATOR,
+)
+
+DATED_PROPERTY_COLUMNS: tuple[str, ...] = (
+    *PROPERTY_COLUMNS,
+    PlexosDatedPropertyCol.DATE_FROM,
+    PlexosDatedPropertyCol.DATE_TO,
+)
+
+
 class PlexosCsvCol:
     """Headers of a PLEXOS data file, in the spelling that the source reads them in.
 
@@ -237,6 +271,7 @@ class PlexosProperty(StrEnum):
     MAX_FLOW = "Max Flow"
     MIN_FLOW = "Min Flow"
     MAX_RATING = "Max Rating"
+    ENFORCE_LIMITS = "Enforce Limits"
     RESISTANCE = "Resistance"
     REACTANCE = "Reactance"
     SUSCEPTANCE = "Susceptance"
@@ -267,6 +302,14 @@ class PlexosProperty(StrEnum):
     PROFILE = "Profile"
     EFFICIENCY_INCR = "Efficiency Incr"
     INCLUDE_IN_LT_PLAN = "Include in LT Plan"
+
+
+# The heat rates that drive marginal cost, in the order the translation reads them. A
+# generator that states the first of them prices on that one, whatever the next one says.
+HEAT_RATE_PROPERTIES: tuple[str, ...] = (
+    PlexosProperty.HEAT_RATE_INCR,
+    PlexosProperty.HEAT_RATE,
+)
 
 
 def is_plexos_true(value: float) -> bool:

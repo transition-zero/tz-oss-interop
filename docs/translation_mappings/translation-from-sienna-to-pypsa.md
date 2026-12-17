@@ -388,6 +388,19 @@ carrier would put the generator in the wrong cost and emission group.
 gets `hydro`. `EnergyReservoirStorage` gets the carrier of its `storage` record, else `battery`
 for the prime mover `BA`, and `PHS` for every other prime mover.
 
+## The carriers table
+
+PyPSA reads `n.carriers.co2_emissions` to build a limit on the CO2 of a whole run, so the
+translator writes one `Carrier` for each carrier that a bus, a generator or a storage unit
+names. Sienna holds no carrier object, so the emission rate comes from the `carrier` records
+of the sidecar, in tonnes of CO2 for each MWh of the fuel. A carrier that no record states a
+rate for takes `co2_emissions` of 0, and `decisions.md` says so.
+
+| PyPSA field | Unit | From | Mapping |
+| --- | --- | --- | --- |
+| `name` | | The carrier that a component names | `direct` |
+| `co2_emissions` | t/MWh | The `co2_emissions` of the `carrier` record | `direct` |
+
 ## `Line` and `MonitoredLine` → `Line`
 
 Both Sienna types become a PyPSA line. Sienna states the rating and the impedance as
@@ -413,17 +426,29 @@ run.
 | `num_parallel` | | `extensions.num_parallel` of the `line` record. If absent, `1.0`. | `sidecar` or `default` |
 | `s_nom_extendable` | | `extensions.s_nom_extendable` of the `line` record | `sidecar` |
 | `s_nom_min` | MVA | `rating` × `base_power`, for an extendable line only. | `derived` |
+| `s_max_pu` | | `extensions.s_max_pu` of the `line` record, which is the static limit, or the `s_max_pu` column of `lines.parquet`, which states the limit of each snapshot. The reader opens `lines.parquet` and no other file, and `extensions.rating_series` states that the line reads a series of it. If absent, PyPSA's default of 1.0. | `sidecar` or `default` |
 
 Sienna splits the shunt susceptance and the shunt conductance between the two ends of the
 line. PyPSA holds one total for each. The translator adds the two ends together.
 
 A line with no `angle_limits` keeps PyPSA's unbounded default.
 
+PyPSA builds the admittance of a line from one over its reactance, so a line of zero ohms is
+a short that no power flow solves. A line that states a reactance above zero which the base
+impedance of its from-bus leaves at zero ohms is left out of the network, and `decisions.md`
+names it with one warning. A line that states no reactance at all keeps the zero the
+document states.
+
 The translator takes the `v_nom` of the `bus0` end only. A line whose two ends are at
 different voltages therefore gets a wrong impedance. Such a branch is a transformer, which
 [the section below](#twowindingtransformer-and-transformercircuit--transformer) covers.
 
-Four fields come from the sidecar. A line that reaches the translator without a sidecar
+A PyPSA column holds one first snapshot, one step and one length, so a companion series
+whose snapshots skip a step reaches no component: each component that the column names keeps
+its static value, and one warning names the column. A line that names a companion series
+which holds no row of that line keeps its static rating too, and `decisions.md` names it.
+
+Five fields come from the sidecar. A line that reaches the translator without a sidecar
 record gets `length = 0.0` and `num_parallel = 1.0`, and the report says nothing about
 either. Check the length of each line if you plan to use it.
 
@@ -807,12 +832,13 @@ also states a `discount_rate` and a `lifetime_years`:
 | `generator`, for both | `e_sum_min` and `e_sum_max` apply as [Annual energy bounds](#annual-energy-bounds) gives, and also travel on |
 | `load` | `carrier`, `type`, `sign`; `bus`, `p_set` and `p_set_series` too, for a load of a fuel |
 | `generator`, for a generator of a fuel | `bus`, `carrier`, `p_nom`, `p_nom_extendable`, `p_nom_max`, `marginal_cost`, `p_max_pu` |
-| `line` | `carrier`, `length`, `num_parallel`, `s_nom_extendable` |
+| `line` | `carrier`, `length`, `num_parallel`, `s_nom_extendable`, `s_max_pu`, `rating_series` |
 | `controllable_line` | `carrier`, `marginal_cost`, `p_nom_extendable`, `p_max_pu`, `p_min_pu`, `p_max_pu_series` |
 | `storage`, for an `EnergyReservoirStorage` | `carrier`, `p_nom_extendable`, `p_nom_min`, `p_nom_max`, `overnight_cost_per_mw`, `discount_rate`, `lifetime_years`, `build_year`, `inflow_mw`, `inflow_series`, `rating_series`, `cyclic_state_of_charge_per_period` |
 | `storage`, for a `HydroDispatch` | `max_hours`, `state_of_charge_initial`, `inflow_mw`, `inflow_series`, `rating_series` |
 | `conversion` | `bus0`, `bus1`, `bus2`, `efficiency2`, `bus3`, `efficiency3`, `carrier`, `p_nom`, `p_nom_extendable`, `p_nom_max`, `efficiency`, `marginal_cost`, `p_max_pu`, for a record that becomes a link. Refer to [Conversion records → `Link`](#conversion-records--link). |
 | `representative_period` | `weight`, `first_timestamp` and `hours` give the [snapshot weightings](#snapshot-weightings), and the whole record also travels on |
+| `carrier` | `co2_emissions`. Refer to [The carriers table](#the-carriers-table). |
 
 ### Overnight cost
 

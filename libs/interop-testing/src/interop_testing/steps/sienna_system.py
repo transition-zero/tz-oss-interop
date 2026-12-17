@@ -946,6 +946,27 @@ def given_component_has_ext_series(
     )
 
 
+@given(
+    parsers.parse(
+        'the {sienna_type} "{name}" has an ext "{field}" series {series} at hours "{hours}"'
+    )
+)
+def given_component_has_ext_series_at_hours(
+    sienna_system_builder: SiennaSystemBuilder,
+    sienna_type: str,
+    name: str,
+    field: str,
+    series: str,
+    hours: str,
+) -> None:
+    """A companion series that holds one value at each named hour and none between."""
+    values = [float(value) for value in series.split()]
+    at = [int(hour.strip()) for hour in hours.split(",")]
+    sienna_system_builder.add_companion_series_at_hours(
+        sienna_type, name, field, dict(zip(at, values, strict=True))
+    )
+
+
 @given(parsers.parse('the HVDC line "{name}" has an ext p_max_pu series {series}'))
 def given_hvdc_line_has_ext_p_max_pu_series(
     sienna_system_builder: SiennaSystemBuilder, name: str, series: str

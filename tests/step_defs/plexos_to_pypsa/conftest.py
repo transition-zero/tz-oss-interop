@@ -20,7 +20,7 @@ import yaml
 from interop_testing import write_pipeline, write_project_plugin
 from pytest_bdd import given, parsers, then, when
 
-from tests.step_defs.conftest import PLEXOS_MAPPINGS_PATH, invoke_translate
+from tests.step_defs.conftest import PLEXOS_MAPPINGS_PATH, invoke_translate, invoke_validate
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -267,6 +267,20 @@ def run_translate_plexos_to_pypsa(
     )
 
 
+@when(parsers.re(r'I run validate against "(?P<xml_path>[^"]+)" pipeline "(?P<pipeline>[^"]+)"$'))
+def run_validate_plexos_to_pypsa(
+    monkeypatch: pytest.MonkeyPatch, xml_path: str, pipeline: str
+) -> None:
+    invoke_validate(
+        monkeypatch,
+        "plexos",
+        "pypsa",
+        pipeline,
+        user_mappings_path=PLEXOS_MAPPINGS_PATH,
+        source_path=str(Path(xml_path)),
+    )
+
+
 @when(
     parsers.re(
         r'I run translate against "(?P<xml_path>[^"]+)" pipeline "(?P<pipeline>[^"]+)" '
@@ -478,6 +492,18 @@ sinks:
 @given(parsers.parse('a project-local pipeline "{name}" that maps PLEXOS straight to PyPSA'))
 def given_direct_plexos_to_pypsa_pipeline(name: str) -> None:
     write_pipeline(name, _DIRECT_PIPELINE_YAML)
+
+
+@given(
+    parsers.parse(
+        'a project-local pipeline "{name}" that maps every sample of PLEXOS straight to PyPSA'
+    )
+)
+def given_direct_ensemble_plexos_to_pypsa_pipeline(name: str) -> None:
+    write_pipeline(
+        name,
+        _DIRECT_PIPELINE_YAML.replace("name: stage_plexos_xml", "name: stage_plexos_xml_ensemble"),
+    )
 
 
 @given('a step plugin "dump_table" that writes a source_topology table to JSON')
@@ -821,6 +847,16 @@ def assert_property_dump_value(path: str, obj: str, property_name: str, value: f
     )
 
 
+@then(parsers.parse('the property dump "{path}" has no "{obj}" "{property_name}"'))
+def assert_property_dump_has_no_property(path: str, obj: str, property_name: str) -> None:
+    match = [
+        row
+        for row in _dump_rows(path)
+        if row.get("child_object") == obj and row.get("property") == property_name
+    ]
+    assert not match, f"expected no {property_name!r} on {obj!r} in {path}; got {match!r}"
+
+
 @then(
     parsers.parse(
         'the property dump "{path}" has "{obj}" "{property_name}" = {value:g} in band {band:d}'
@@ -848,6 +884,22 @@ def assert_property_dump_without_data_file(path: str, obj: str, property_name: s
     ]
     assert data_files and not any(data_files), (
         f"expected {obj!r} {property_name!r} in {path} to carry no data file; got {data_files!r}"
+    )
+
+
+@then(
+    parsers.parse(
+        'the property dump "{path}" has data file "{data_file}" for "{obj}" "{property_name}"'
+    )
+)
+def assert_property_dump_data_file(path: str, data_file: str, obj: str, property_name: str) -> None:
+    data_files = [
+        row["data_file"]
+        for row in _dump_rows(path)
+        if row.get("child_object") == obj and row.get("property") == property_name
+    ]
+    assert data_file in data_files, (
+        f"expected {obj!r} {property_name!r} in {path} to read {data_file!r}; got {data_files!r}"
     )
 
 

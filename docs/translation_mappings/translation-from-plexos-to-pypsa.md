@@ -13,8 +13,18 @@ It gives the source of each field.
 > Refer to
 > [The carrier mappings file](translation-from-plexos-to-sienna.md#the-carrier-mappings-file).
 > A generator whose `Fuel` or category has no row in that file does not reach the network,
-> and `decisions.md` names it. The two Monte Carlo pipelines translate straight into PyPSA
-> and read no mappings file.
+> and `decisions.md` names it. The archived `plexos-to-pypsa-direct` pipeline writes the
+> network with no Sienna hop in between. It reads no carrier mappings, and every field of
+> a line in this document reaches it by the same field of PyPSA. The two routes read an
+> outage differently: the direct route writes the derate of a partial outage as an
+> `s_max_pu` series, and the route through Sienna keeps the line available and names the
+> lost outage, because no Sienna field carries that shape. A dated flow limit reads the
+> same way on a branch that no power flow solves: the direct route writes the shape as the
+> bounds of a link, and the route through Sienna keeps one number for the window and names
+> the lost shape. An electrical line keeps the shape of its rating on both routes, because
+> the route through Sienna carries the share of each snapshot in the companion beside the
+> sidecar and the back leg reads it as `s_max_pu`. A transformer keeps one number on both
+> routes. Each statement below about an outage series is the behaviour of the direct route.
 
 ---
 
@@ -31,8 +41,8 @@ It gives the source of each field.
 | [`Generator`](#hydro--storageunit-or-generator), run-of-river | `Generator` with the carrier its `Fuel` or category names |
 | [`Generator` and two `Storage`](#pumped-storage--storageunit), pumped storage | One `StorageUnit` with the carrier `PHS` |
 | [`Battery`](#battery--storageunit) | `StorageUnit` with the carrier `battery` |
-| [`Fuel`](#fuel) | No component. It sets the generator `carrier` and part of the `marginal_cost`. |
-| [`Emission`](#emission) | No component. It adds a carbon term to the `marginal_cost`. |
+| [`Fuel`](#fuel) | A `Carrier`. It also sets the generator `carrier` and part of the `marginal_cost`. |
+| [`Emission`](#emission) | No component. Its `Production Rate` becomes `Carrier.co2_emissions`, and it adds a carbon term to the `marginal_cost`. |
 | [`Market`](#market--generator) | An import `Generator` |
 | [`Reserve`](#reserve--extensions-sidecar) | No component. The translator carries it to the reserves sidecar, but nothing applies it. |
 | Region `VoLL` | No component. `decisions.md` names it as dropped. |
@@ -58,7 +68,16 @@ It gives the source of each field.
   Model.
 - **Profiles go into the network.** A property that reads from a Data File CSV becomes a
   PyPSA time series. This applies to the demand, the generator availability and the hydro
-  inflow. The translator extracts the modelled horizon only.
+  inflow. The translator extracts the modelled horizon only. A `Filename` that states an
+  absolute path can never sit beside the XML, so the source reads such a file by its last
+  element in the directory of the XML. A Data File the source read no row from reaches the
+  validation report, with the path the source looked in, what it found there, and the
+  properties that lose their values. The report names a file that is absent, a file that
+  states no row, and a file that a `Timeslice` `Include` alone reads. A Data File that
+  states no `Filename` names its own object name as the file, so each value that reads it
+  is left out rather than reaching the network as the placeholder the XML states beside the
+  reference. A cell of a Data File that states no number is left out on its own, and one
+  warning counts the cells of each file.
 - **One replication becomes the network.** A Data File CSV can have numbered columns. Each
   column is one replication of a Monte Carlo study. The `plexos-to-pypsa` pipeline reads
   the lowest column and no other.
@@ -111,14 +130,30 @@ shedding resource to price.
 
 ## Region `Load` → `Load`
 
-The translator writes one `Load` for each region that has a demand. It puts that `Load` on
-the bus of the region.
+The translator writes one `Load` for each node of a region that has a demand. A region of
+one node gives one `Load` named `<Region>_load`. A region of more nodes gives one `Load`
+for each node, named `<Region>_load_<Node>`, and each one carries an equal share of the
+demand of the region.
 
 | PyPSA field | Unit | From | Mapping |
 | --- | --- | --- | --- |
-| `name` | | `<Region>_load` | `derived` |
-| `bus` | | The node of the region | `derived` |
-| `p_set` | MW | `Region.Load` | `direct` |
+| `name` | | `<Region>_load`, or `<Region>_load_<Node>` for a region of more nodes | `derived` |
+| `bus` | | One node of the region | `derived` |
+| `p_set` | MW | `Region.Load`, divided by the count of nodes | `derived` |
+
+### The share of the demand that each node carries
+
+PLEXOS states no share of a regional demand for each node, so the equal share is the
+choice of the translator. A region of 7 nodes gives 7 loads, and each load has one seventh
+of the demand. A file-backed region profile goes to each of those loads at the same share.
+
+Each load that the translator writes this way carries one `TRANSLATOR_DEFAULT_APPLIED`
+event. The event names the region, the count of nodes and the share, so a reader of
+`decisions.md` sees that tz-oss-interop placed the demand and the model did not. The event
+is per load, not per region.
+
+The share is exact for the total demand of the region and it is not exact for one node. A
+node with a large demand and a node with a small demand get the same megawatts.
 
 `Region.Load` has two possible meanings. If it is a demand in MW, the translator uses it
 directly. If it is a participation fraction, the demand of the region is the system profile
@@ -131,11 +166,14 @@ more than 1. Second, the total of those values is 1.0. For such a model the tran
 stops. If it did not stop, it would read the shares as megawatts. The network would then
 have a demand of one megawatt.
 
-A PyPSA load is on one bus. Thus version 1 translates a region only if that region contains
-one node. If a region has a `Load` and contains more than one node, the translation stops.
-A region can contain no node, or its node can be a node that the translator did not write
-as a bus. In both of these conditions, the translator does not write the load. It records
-this result.
+A region can contain no node, or no node of the region can be a node that the translator
+wrote as a bus. In both of these conditions, the translator does not write the load. It
+records this result. A region whose nodes are in part buses gives one load for each node
+that is a bus, and the shares divide over those nodes.
+
+A demand that names a Data File which staged no series writes no `Load`. The XML
+holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
+demand the model states. `decisions.md` names the file, and the run writes one warning.
 
 The reactive demand is `dropped`.
 
@@ -146,7 +184,9 @@ The properties of the line control which component it becomes:
 | Your line | Becomes |
 | --- | --- |
 | It has flow limits and no impedance | `Link` |
-| It has a `Resistance` value or a `Reactance` value | `Line` |
+| It states zero for every impedance it names | `Link` |
+| It states a `Resistance` and a `Reactance` of zero, or no `Reactance` at all | `Link` |
+| It has a `Reactance` value that is not zero | `Line` |
 | It has an HVDC mark | `Link`. Also, the buses at its two ends become `DC`. |
 
 This rule is the rule of PLEXOS. The PLEXOS documentation says: "Modelling DC lines in
@@ -172,16 +212,47 @@ have both, it connects nothing. The translator does not write it, and it records
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `p_nom` | MW | `Max Flow` | `direct` |
-| `p_min_pu` | | `Min Flow / Max Flow` | `derived` |
-| `p_max_pu` | | `1.0` | `default` |
+| `p_nom` | MW | `Max Flow`, else the `Max Rating`, at its peak of the window | `derived` |
+| `p_min_pu` | | `Min Flow / Max Flow`, or `-1.0` where the bound holds either way. `-1e6` where `Enforce Limits` is Never. | `derived` |
+| `p_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `efficiency` | | `1.0`. The link has no losses. | `default` |
 | `marginal_cost` | $/MWh | `Wheeling Charge`. If there is none, `0.0`. | `direct` |
-| `active` | | `True` | `default` |
+| `active` | | `Units` less `Units Out`. If the line states neither, `True`. | `derived` |
 | `carrier` | | `AC` | `default` |
 
-A line that operates in two directions has a negative `Min Flow`. Such a line gets
-`p_min_pu = -1`. A line that operates in one direction gets `0`.
+A line that states a `Min Flow` takes it as a fraction of its `p_nom`, so a `Min Flow` of
+-200 MW on a `p_nom` of 400 MW gives `p_min_pu` -0.5. A line that states no `Min Flow` moves
+power one way, unless the limit that bounds it holds either way.
+
+A line that names no `Max Flow` takes the `Max Rating` it does name as its `p_nom`. A
+`Max Rating` is a thermal limit, and a line that states zero impedance was an electrical line
+whose rating holds either way, so a line that either one bounds gets `p_min_pu = -1`. A
+stated zero is a limit the model states, so a line of `Max Flow` 0 moves no power whatever
+its `Max Rating` says. A line that names neither moves no power either.
+
+### A line that states zero impedance
+
+A busbar tie states a `Resistance` of 0 and a `Reactance` of 0. A PyPSA `Line` of zero
+reactance is a short, and PyPSA builds its admittance from one over that reactance, so a
+power flow over it has no solution. Such a line becomes a `Link` and moves power on its
+rating alone. `decisions.md` records each stated zero as `NOT_MAPPED` against the link, and
+one warning counts the lines that moved.
+
+An impedance that the model dates keeps the value of the window that sits furthest from
+zero, because PyPSA holds no impedance series on a line, and `decisions.md` names the line.
+The shunt `Susceptance` reads the same way on the direct route, and the route through
+Sienna writes 0.0 for it. The branch the line becomes reads that same number, so a line
+that the window makes electrical never writes the zero reactance that would send it down
+the transport path.
+
+A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
+says, because PyPSA builds the admittance of a line from one over the reactance. So a line
+of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A reactance of a millionth of
+an ohm is not zero, so a near-zero coupler stays a `Line` too, and a model that states a
+negative reactance for a line that compensates its own impedance keeps a `Line` as well. A
+line whose impedance the model dates reads the value furthest from zero, so a tie that
+steps from 0 to 0.02 is a `Line` for the whole window.
 
 `Wheeling Charge` becomes the `marginal_cost` of the link. Thus one MWh of flow across the
 link costs the value that PLEXOS gives. A line that has impedance becomes a PyPSA `Line`. A
@@ -193,14 +264,15 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `bus0` / `bus1` | | `Node From` / `Node To` | `direct` |
-| `r` | Ω | `Resistance` | `direct` |
-| `x` | Ω | `Reactance` | `direct` |
-| `b` | S | `Susceptance` | `direct` |
+| `r` | Ω | `Resistance` x the from-bus voltage squared, over the stated base | `derived` |
+| `x` | Ω | `Reactance` x the from-bus voltage squared, over the stated base | `derived` |
+| `b` | S | `Susceptance` x the stated base, over the from-bus voltage squared, on the direct route alone. The route through Sienna writes 0.0, because a Sienna `Line` takes no `Susceptance` of the model. | `derived` or `default` |
 | `g` | S | `0.0` | `default` |
-| `s_nom` | MVA | `Max Rating`. If there is none, `Max Flow`. | `direct` |
+| `s_nom` | MVA | `Max Rating`, else `Max Flow`, at its peak of the window | `derived` |
+| `s_max_pu` | | `1e6` where `Enforce Limits` is Never, else `1.0` | `derived` |
 | `num_parallel` | | `Circuits` | `direct` |
 | `length` | km | `Length` | `direct` |
-| `active` | | `True` | `default` |
+| `active` | | `Units` less `Units Out`. If the line states neither, `True`. | `derived` |
 | `carrier` | | `AC` | `default` |
 | `s_nom_extendable` | | `False`. The translator writes no expandable line. | `default` |
 | `v_ang_min` / `v_ang_max` | | PLEXOS states no voltage-angle limit. | `not mapped` |
@@ -208,6 +280,109 @@ PyPSA `Line` has no cost for its flow. Thus for such a line the charge is `not m
 `s_nom` is one rating for the two directions. Thus if the forward limit and the reverse
 limit of a line are different, the translator keeps the forward limit only. A
 [`Rating`](#availability-and-outages) on a line decreases its capacity across time.
+
+### The impedance unit, the service and the dated limit of a line
+
+PLEXOS states `Resistance`, `Reactance` and `Susceptance` in per unit by its own
+convention, on the `MVA Base` of the `Transmission` class, which defaults to 100. A PyPSA
+line states an impedance in ohms, so each value converts against the voltage of the bus
+the line runs from. A model that holds ohms instead says so in the `network` section of
+the mappings file, and its values then pass through. Refer to
+[The network section](translation-from-plexos-to-sienna.md#the-network-section-of-the-mappings-file).
+
+A line whose `Units` less `Units Out` leaves no circuit at any snapshot of the window
+arrives inactive, because an active line with no rating still joins the voltage law loops
+and adds a limit the PLEXOS model does not have. A line that loses every circuit for part
+of the window stays active, and the share of its rating that each snapshot leaves rides in
+its `s_max_pu` series.
+
+A snapshot that leaves no circuit in service empties both bounds of a link, so a `Min Flow`
+above the flow limit of such a snapshot contradicts nothing. `decisions.md` names a conflict
+of the two bounds only where a circuit of the line stays in service.
+
+A derate rides on a staged series, so a `Units Out` that the model states for the whole run
+reaches no column. Such a line carries the flow of all its circuits, and `decisions.md`
+names the count that is out.
+
+PyPSA builds the admittance of a line from one over its reactance, so a line of no
+reactance is a short that no power flow can solve. A line that states a `Resistance` and a
+`Reactance` of zero, or no `Reactance` at all, becomes a `Link` and moves power on its
+rating alone. The `Resistance` it states reaches no field, and `decisions.md` names it. A
+`Reactance` in a data file that did not stage is unknown, so such a line stays a `Line` and
+keeps the translator default, as every unstaged value does.
+
+`Enforce Limits` of 0 is Never, and 2 is Always. PyPSA reads `s_max_pu` as a multiple of
+the rating and states no upper bound on it, so a limit the model never enforces takes a
+multiple of a million, which no flow of a real network reaches. A `Link` lifts the same
+multiple off its reverse flow, because PyPSA reads both bounds of a link as a multiple of
+its rating. The rating itself travels
+unchanged, so a report still shows the number the model states. Such a line carries no
+rating series, because a series would put the limit back. It carries its outage derate,
+which the multiple of a million rides in, so the line keeps a lifted limit at every
+snapshot that leaves it a circuit and a limit of zero where no circuit of it is in service.
+A limit that the model dates reaches no column of such a line, in either direction, so
+`decisions.md` names each dated limit and each dated reverse limit that the lifted limit
+fills, and one warning counts each.
+
+A flow limit that changes inside the window arrives as the peak of the window, with the
+share of that peak each snapshot holds in the `s_max_pu` series of the line. The value in
+force at the first snapshot would not serve, because the share of a rating of 0.0 is still
+0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so that snapshot
+clamps at zero and the line carries no flow there. A link states its reverse bound against
+its rating and not against the series, so that snapshot clamps the forward flow of a link
+alone and the link still carries the reverse flow that its `Min Flow` states. A link that
+states no `Min Flow` carries its own limit against its forward direction, so such a
+snapshot leaves it no flow either way, and `decisions.md` says so. A limit that the model dates past the largest number a computer holds bounds nothing, so
+the branch keeps the limit that the line states for the whole run, and `decisions.md` names
+it. A dated limit of several bands carries
+no series, because a staged series names no band and the tightest band governs. `decisions.md` names each line that loses the shape of
+its limit this way, and one warning counts them.
+
+PyPSA holds one topology for the whole run, so a line that loses every circuit at one
+snapshot stays in the network with a limit of zero there. A line that solves a power flow
+keeps its voltage law at that snapshot, and a flow of zero on it then bounds every path
+parallel to it too. Only the user can choose what to run in its place, so `decisions.md`
+names each line it happens to and one warning counts them.
+
+A derate divides the circuits out of a line by the circuits it runs, and a PyPSA column
+holds one circuit count for the whole run. So a line that loses more circuits than it runs
+carries no derate at all, and `decisions.md` names each one.
+
+A model that dates its `Units` and takes no circuit of the line out states how many
+circuits stand at each snapshot. The derate of such a line is its `Units` over the highest
+count of the window, so a snapshot that leaves it no circuit holds a limit of zero. A model
+that dates its `Units` and its `Units Out` together states two counts the one column cannot
+divide, so that line carries no derate, and `decisions.md` names it.
+
+A `Link` that moves power either way carries its derate on both bounds, so a snapshot that
+takes every circuit out stops the flow in both directions. A dated rating narrows the
+reverse bound only where the rating is the bound, because PyPSA reads `p_min_pu` as a
+multiple of `p_nom` and a `Min Flow` that the model states holds its own megawatts at every
+snapshot. A `Min Flow` that changes inside the window keeps the deepest
+reverse flow of the window, and a `Min Flow` of several bands keeps the band that governs,
+as a banded rating does. `decisions.md` names each line that loses that shape. The route
+through Sienna states both bounds of a link in megawatts, so for a link it keeps the peak
+of the limit and the deepest reverse flow of the window and writes no series for either.
+
+The `network` section refuses an `impedance_base_mva` that is not a finite number above
+zero, because every per unit impedance divides by it. A per unit impedance converts against
+the base impedance of the from-bus voltage. A voltage that squares to zero, or past the
+largest number a computer holds, states no base impedance, so the value reaches no field.
+PyPSA solves no power flow over an AC line of zero reactance, so such a branch becomes a
+`Link` and moves power on its rating alone, as a line that states no reactance at all does,
+and `decisions.md` names the line.
+
+A dated flow limit that states no number at some snapshot holds no peak either, so the
+line carries no share series and keeps the limit that it states for the whole run.
+
+A `Min Flow` above the flow limit that one snapshot of the window leaves holds a lower
+bound above an upper bound, so `decisions.md` names the line and both values travel as the
+model states them.
+
+A flow limit that the model states below zero for the whole run is no limit a line can
+hold, so it clamps at zero and the line carries no flow. A rating of zero that
+`Enforce Limits` never applies also carries no flow, because PyPSA states a limit as a
+multiple of the rating. `decisions.md` names each line in both cases.
 
 ## `Generator` → `Generator`
 
@@ -264,7 +439,7 @@ is `committable` when it is thermal, or when its `p_min_pu` is more than `0`.
 | `p_nom` | MW | `Max Capacity × Units`, or the static `Rating` where that is higher, or the peak of the profile that supplies the capacity. Where the generator runs no units yet, `Max Capacity × Max Units Built` | `derived` |
 | `p_min_pu` | | [Minimum generation](#minimum-generation) | `derived` |
 | `p_max_pu` | | `1.0`, or the [`Rating` and the outage derates](#availability-and-outages) | `derived` |
-| `marginal_cost` | $/MWh | `fuel price × Heat Rate Incr + VO&M`, and the carbon term if there is one. Where the fuel is [priced by date](#a-fuel-priced-by-date), the fuel price here is the mean of its own series | `derived` |
+| `marginal_cost` | $/MWh | `fuel price × heat rate + VO&M`, and the carbon term if there is one. The heat rate comes from [the heat rate the translator reads](#the-heat-rate-the-translator-reads). Where the fuel is [priced by date](#a-fuel-priced-by-date), the fuel price here is the mean of its own series | `derived` |
 | `efficiency` | | From the [heat rate](#unit-conversions) | `derived` |
 | `committable` | | `True` for a thermal generator, and for one whose `p_min_pu` is more than `0`. If not, `False`. | `derived` |
 | `min_up_time` / `min_down_time` | snapshots | `Min Up Time` / `Min Down Time` | `derived` |
@@ -288,7 +463,7 @@ component:
 | --- | --- |
 | The generator has no `Node` | There is no bus to connect the generator to. |
 | The generator has no [`Units`](#which-entry-applies-when) at any time in the horizon, and no `Max Units Built` | The unit is retired. |
-| `Max Capacity` comes from a data file | There is no single `p_nom`. Thus the translator cannot set the size of the generator, and it cannot calculate the availability per unit. |
+| `Max Capacity` reads a data file that staged no series | There is no `p_nom`. Thus the translator cannot set the size of the generator, and it cannot calculate the availability per unit. A file the source read rates the generator at the peak of its series. |
 | `p_nom` is 0 | The generator can never dispatch. |
 | The generator has no units yet and gives no `Build Cost`, or gives one of zero | Nothing prices building it, so an expansion would take it for free. |
 | The generator has no units yet and gives no `WACC` | PyPSA annuitises a build cost with a discount rate, and refuses a network that states one without the other. A `WACC` of zero is a rate, so it prices a build. |
@@ -487,6 +662,30 @@ carbon price ($/tonne) × production rate (kg/GJ) × heat rate (GJ/MWh) ÷ 1000
 ```
 
 Thus the carbon changes the merit order. The translator drops the emission caps.
+
+The `Production Rate` also becomes the emission rate of the carrier of the fuel:
+
+```
+production rate (kg/GJ) × 3.6 (GJ/MWh) ÷ 1000 (kg/tonne)
+```
+
+Thus a CO2 limit that you add to the written network counts the output of each component of
+that carrier. Refer to [`Carrier`](#carrier).
+
+## `Carrier`
+
+The translator writes one PyPSA `Carrier` for each carrier that a bus, a generator or a
+storage unit names. A carrier that a `Fuel` names takes the emission rate above. Every other
+carrier, such as one that a generator category names, takes `co2_emissions` of 0, because no
+`Fuel` of the model sits behind it. `decisions.md` records each rate and each default.
+
+| PyPSA field | Unit | From | Mapping |
+| --- | --- | --- | --- |
+| `name` | | The carrier that a component names | `direct` |
+| `co2_emissions` | t/MWh | The `Production Rate` of the `Fuel` | `derived` |
+
+The composite route to PyPSA goes through Sienna, which holds no carrier object, so the rate
+travels as a `carrier` record of the extensions sidecar and the hop into PyPSA reads it back.
 
 ## `Market` → `Generator`
 
@@ -828,8 +1027,16 @@ outage at any time has no minimum.
 
 The generator does not record its technology. The technology comes from the fuel that the
 generator has. A generator that has more than one fuel exports a list of fuels. The
-translator removes the duplicates and uses the first remaining fuel as the primary fuel. It
-records the other fuels as discarded.
+translator removes the duplicates and uses the first remaining fuel as the primary fuel.
+
+**The translator blends no fuels.** PyPSA holds one marginal cost for each generator, and a
+blend needs the share of each fuel in the fuel input. PLEXOS states that share on nothing the
+translation reads: `Offtake at Start` is a start fuel offtake in GJ for each start, and a
+heat rate for each fuel sits on the membership, which the properties collapse to one value.
+Thus the fuel term, the carbon term and the carrier all come from the first fuel.
+
+Each fuel after the first reaches no cost. `decisions.md` records it as not mapped, naming
+the generator and the fuel, and the run writes one warning that names a few of them.
 
 ### Generators on several nodes
 
@@ -932,10 +1139,35 @@ Then the translator converts these PLEXOS values. It does not copy them:
 | `Min Stable Factor`, `Rating Factor`, `Outage Factor` | The percentage ÷ 100 |
 | `Min Stable Level`, `Min Pump Load`, `Rating` | MW ÷ `p_nom`, that is, ÷ (`Max Capacity × Units`), or ÷ (`Max Capacity × Max Units Built`) where the object runs no units |
 | Efficiency | `(capacity ÷ fuel) × 3.6`, where `fuel = Heat Rate Base + Heat Rate Incr × capacity` |
-| Marginal cost | `fuel price × Heat Rate Incr + VO&M Charge` |
+| Marginal cost | `fuel price × heat rate + VO&M Charge` |
 
 A generator that has no fuel takes the VO&M charge only. Wind, solar, hydro and storage
 units have no fuel.
+
+### The heat rate the translator reads
+
+The translator reads the first of these three that the generator states:
+
+1. `Heat Rate Incr`, in GJ/MWh.
+2. `Heat Rate`, in GJ/MWh.
+3. `Heat Rate Base` ÷ `Max Capacity`, in GJ/MWh.
+
+The third reading is for a generator that states a base alone. PLEXOS states the base in GJ
+for each hour that the unit runs, whatever its output, so the generator burns fuel at a rate
+that does not vary with output. PyPSA holds no such term: `marginal_cost` is for each MWh,
+and `stand_by_cost` reaches the committable generators alone. Thus the translator spreads one
+hour of the base over the rated capacity.
+
+**The third reading is exact at full output and too low below it.** A unit at half output
+pays half the base, and PLEXOS charges it the whole base. The fuel term and the carbon term
+both read this rate, and `decisions.md` records the rate as an event of its own.
+
+A generator that states a base and no `Max Capacity` reads no rate at all. It prices at its
+VO&M charge, and `decisions.md` names the base that nothing spread. The validator
+`plexos_fuel_costs` names the generator too.
+
+The efficiency reads the same rate. A heat rate spread from the base already holds the base,
+so the efficiency does not add the base again.
 
 ### Storage
 
@@ -989,11 +1221,12 @@ reservoir, but has a tail reservoir or states a `Pump Load`.
 | `Constraint` | Nothing applies the custom constraints. This includes the energy budgets, the running hour limits, the RPS targets and the emission targets. The translator reports every one, and carries each one it can read to the extensions sidecar. Refer to [`Constraint`](#constraint--extensions-sidecar). |
 | `Waterway` | The cascade route between reservoirs is lost. Each reservoir is independent. |
 | `Decision Variable` | The translator does not carry it. |
-| Emission caps | Nothing applies them. Only the carbon price goes into the cost. |
+| Emission caps | Nothing applies them. The carbon price goes into the cost, and `Carrier.co2_emissions` states the rate that a CO2 limit of your own counts. |
 | Market exports | Refer to [Market](#market--generator). |
 | More than one scenario | The translator uses the values of the selected model only. |
 | Ancillary service and demand response pseudo-generators | The translator skips nothing. Refer to [`Generator`](#generator--generator). |
 | Gas, heat and water networks | The translator accepts electricity only. |
+| A per-node share of a regional demand | The translator does not read such a property, so it divides the demand of the region equally over the nodes of the region. Refer to [Region `Load`](#region-load--load). |
 
 ## `Constraint` → extensions sidecar
 
@@ -1056,6 +1289,6 @@ convention, the translator will give wrong values.
 
 | Value | Assumed as |
 | --- | --- |
-| `Resistance`, `Reactance`, `Susceptance` | Physical units, that is, ohms and siemens |
+| `Resistance`, `Reactance`, `Susceptance` | Per unit on a base of 100 MVA, unless the `network` section of the mappings file says otherwise |
 | `Node.Voltage` | kV |
 | `Region.Load` | MW. But if the values of the regions have the total 1.0, the translator reads them as fractions. |

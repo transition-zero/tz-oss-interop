@@ -262,6 +262,7 @@ Individual checks, when you want to run just one:
 | `uv run lint-imports` | The hexagonal import contracts in `[tool.importlinter]` |
 | `uv run interop-lint-plugin-inheritance …` | A class declaring `name = "…"` inherits its Protocol |
 | `uv run interop-lint-plugin-filesystem …` | Plugins reach the filesystem only through `FilesystemPort` |
+| `uv run interop-lint-plugin-parsing …` | A source parses its input through the tolerant readers |
 | `uv run python scripts/lint_bdd_only.py` | Every test binds through pytest-bdd |
 | `uv run python scripts/lint_test_decoupling.py` | Step files do not import `interop.*` |
 | `uv run python scripts/lint_feature_tags.py` | Feature files carry the mutation-budget tags |

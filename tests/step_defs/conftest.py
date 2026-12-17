@@ -18,7 +18,7 @@ from pytest_bdd import given, parsers, then, when
 
 from interop.adapters.inbound.interactive_cli.app import Command, _dispatch, run
 from interop.di.container import make_container
-from interop.lints import plugin_filesystem, plugin_inheritance
+from interop.lints import plugin_filesystem, plugin_inheritance, plugin_parsing
 from interop.main import app as run_main
 from interop.plugins.shared.plexos_sienna_user_mappings import PlexosSiennaCarrierMappings
 from interop.ports.inbound.init_project import InitProjectUseCase
@@ -269,7 +269,7 @@ def path_rejections() -> Iterator[list[tuple[str, str]]]:
 
 
 def _stub_questionary_path_by_prompt(
-    monkeypatch: pytest.MonkeyPatch, answers_by_prompt: Mapping[str, str | list[str]]
+    monkeypatch: pytest.MonkeyPatch, answers_by_prompt: Mapping[str, str | None | list[str]]
 ) -> None:
     """Stub questionary.path: record each prompt and return its named answer.
 
@@ -278,7 +278,8 @@ def _stub_questionary_path_by_prompt(
     answer the prompt's default is returned, mirroring the real widget where
     pressing Enter submits the prefilled text. Like the real widget, a
     validator rejection re-asks: a list of answers is consumed in order until
-    one passes, and each rejection is recorded with its message.
+    one passes, and each rejection is recorded with its message. An answer of
+    None is the Ctrl-C of the real widget, which runs no validator.
     """
 
     class _StubPrompt:
@@ -295,11 +296,11 @@ def _stub_questionary_path_by_prompt(
             self._validate = validate
             _recorded_prompt_defaults.append((message, default))
 
-        def ask(self) -> str:
+        def ask(self) -> str | None:
             _recorded_path_prompts.append(self._message)
             for key, answers in answers_by_prompt.items():
                 if _prompt_matches(self._message, key):
-                    return self._first_valid_answer(answers)
+                    return None if answers is None else self._first_valid_answer(answers)
             return self._first_valid_answer(self._default)
 
         def _first_valid_answer(self, answers: str | list[str]) -> str:
@@ -407,6 +408,16 @@ def invoke_translate(
         else field_answers
     )
     _stub_questionary_path_by_prompt(monkeypatch, path_answers)
+    _dispatch(Command.TRANSLATE, make_container())
+
+
+def invoke_translate_cancelling_mappings_prompt(
+    monkeypatch: pytest.MonkeyPatch, src: str, dst: str, pipeline: str
+) -> None:
+    """Dispatch translate and cancel at the user-mappings prompt, as Ctrl-C does."""
+    stub_questionary_attr(monkeypatch, "select", iter([src, dst, pipeline]))
+    _stub_questionary_text_by_prompt(monkeypatch, {})
+    _stub_questionary_path_by_prompt(monkeypatch, {"User mappings file?": None})
     _dispatch(Command.TRANSLATE, make_container())
 
 
@@ -754,6 +765,12 @@ def run_plugin_filesystem_lint(capsys: pytest.CaptureFixture[str]) -> LintResult
     return LintResult(exit_code, capsys.readouterr().err)
 
 
+@when("I run the plugin-parsing lint", target_fixture="lint_result")
+def run_plugin_parsing_lint(capsys: pytest.CaptureFixture[str]) -> LintResult:
+    exit_code = plugin_parsing.main([])
+    return LintResult(exit_code, capsys.readouterr().err)
+
+
 @then(parsers.parse("the lint exit code is {code:d}"))
 def assert_lint_exit_code(lint_result: LintResult, code: int) -> None:
     assert lint_result.exit_code == code, f"lint output was: {lint_result.output!r}"
@@ -792,6 +809,44 @@ def given_plexos_mappings_file(datatable: list[list[str]]) -> Path:
     path = Path(PLEXOS_MAPPINGS_PATH)
     path.write_text(yaml.dump({"carriers": carriers}, sort_keys=False), encoding="utf-8")
     return path
+
+
+@given(
+    parsers.parse('the PLEXOS mappings file states impedance in "{unit}" on a base of {base:g} MVA')
+)
+def given_plexos_impedance_convention(unit: str, base: float) -> None:
+    """Add the `network` section, writing the mappings file when it holds nothing yet."""
+    path = Path(PLEXOS_MAPPINGS_PATH)
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None
+    document = document or {}
+    document["network"] = {"impedance_unit": unit, "impedance_base_mva": base}
+    path.write_text(yaml.dump(document, sort_keys=False), encoding="utf-8")
+
+
+@given(
+    parsers.parse(
+        'the PLEXOS mappings file states impedance in "{unit}" on a base written as "{base}"'
+    )
+)
+def given_plexos_impedance_base_text(unit: str, base: str) -> None:
+    """The `network` section with the base spelled as the file spells it, valid or not."""
+    path = Path(PLEXOS_MAPPINGS_PATH)
+    held = path.read_text(encoding="utf-8") if path.exists() else ""
+    section = f"network:\n  impedance_unit: {unit}\n  impedance_base_mva: {base}\n"
+    path.write_text(f"{held}{section}", encoding="utf-8")
+
+
+@when(parsers.parse('I derive the carrier mappings into "{output}"'))
+def when_derive_carrier_mappings_into(monkeypatch: pytest.MonkeyPatch, output: str) -> None:
+    """Run the leg that reads the mappings file and writes the carriers it derives."""
+    invoke_translate(
+        monkeypatch,
+        "plexos",
+        "sienna",
+        "derive-plexos-sienna-mappings",
+        user_mappings_path=PLEXOS_MAPPINGS_PATH,
+        sink_0_output_path=output,
+    )
 
 
 @when(
@@ -834,6 +889,18 @@ def load_script(name: str, path: Path) -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@when(parsers.parse('I run validate against the Plexos model "{xml_path}"'))
+def run_validate_plexos(monkeypatch: pytest.MonkeyPatch, xml_path: str) -> None:
+    invoke_validate(
+        monkeypatch,
+        "plexos",
+        "sienna",
+        "plexos-to-sienna",
+        user_mappings_path=PLEXOS_MAPPINGS_PATH,
+        source_path=str(Path(xml_path)),
+    )
 
 
 @when(

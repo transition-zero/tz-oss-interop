@@ -124,3 +124,66 @@ Feature: Sienna to PyPSA Pipeline translates Sienna Line to PyPSA Line
     And the PyPSA network "outputs/network.nc" has no line "line_1"
     And the PyPSA network "outputs/network.nc" line "line_2" has bus0 "node_a"
     And the log contains "1 lines state a power basis this reader does not convert, so each is left out"
+
+  Scenario: a line that names a rating series the companion answers nowhere says so
+    The sidecar names a companion series for a line, and the companion holds a row of
+    another line alone, so the line keeps its static rating at every snapshot.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system contains a bus "node_b"
+    And the system contains a Line "line_1" from "node_a" to "node_b" with rating 5.0
+    And the system contains a Line "line_2" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_2" has an ext "rating_series" series 1.0 0.9 0.8
+    And the Line "line_1" has ext "rating_series" set to "line.parquet"
+    And the system is saved as "inputs/line_named_series.json"
+    When I run translate against "inputs/line_named_series.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "line_2" has a s_max_pu time series 1.0 0.9 0.8
+    And the PyPSA network "outputs/network.nc" line "line_1" has no s_max_pu time series
+    And the log contains "name a companion series that holds no value they can read"
+
+  Scenario: a companion row of a line the hop left out keeps the series of the line it wrote
+    The snapshots of a companion column state the window of every series in it, so a row of a
+    line that reaches no network column must not change that window.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system contains a bus "node_b"
+    And the system contains a Line "line_1" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_1" has an ext "rating_series" series 1.0 0.9 0.8
+    And the system contains a Line "line_2" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_2" has an ext "rating_series" series 0.5 at hours "9"
+    And the Line "line_2" states power_units NATURAL_UNITS
+    And the system is saved as "inputs/line_left_out_rows.json"
+    When I run translate against "inputs/line_left_out_rows.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "line_1" has a s_max_pu time series 1.0 0.9 0.8
+    And the PyPSA network "outputs/network.nc" has no line "line_2"
+
+  Scenario: one line whose own snapshots skip a step leaves the other line its series
+    The components of one companion column name snapshots of their own, so a column whose
+    snapshots are evenly spaced together can still hold a line whose own snapshots skip a
+    step. That line keeps its static rating, and the other line keeps its series.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system contains a bus "node_b"
+    And the system contains a Line "line_1" from "node_a" to "node_b" with rating 5.0
+    And the system contains a Line "line_2" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_1" has an ext "rating_series" series 1.0 0.9 0.8 at hours "0, 1, 3"
+    And the Line "line_2" has an ext "rating_series" series 1.0 0.95 0.9 at hours "0, 1, 2"
+    And the system is saved as "inputs/line_mixed_series.json"
+    When I run translate against "inputs/line_mixed_series.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "line_2" has a s_max_pu time series 1.0 0.95 0.9
+    And the PyPSA network "outputs/network.nc" line "line_1" has no s_max_pu time series
+    And the log contains "skips a snapshot"
+
+  Scenario: a rating series that skips a snapshot leaves the line at its static rating
+    A PyPSA column holds one step for the whole run, so a companion whose snapshots skip a
+    step would reach the network on the wrong dates.
+    Given a Sienna system
+    And the system contains a bus "node_a"
+    And the system contains a bus "node_b"
+    And the system contains a Line "line_1" from "node_a" to "node_b" with rating 5.0
+    And the Line "line_1" has an ext "rating_series" series 1.0 0.9 0.8 at hours "0, 1, 3"
+    And the system is saved as "inputs/line_uneven_series.json"
+    When I run translate against "inputs/line_uneven_series.json" pipeline "sienna-to-pypsa" writing PyPSA to "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "line_1" has no s_max_pu time series
+    And the log contains "skips a snapshot"
+    And the log contains "name a companion series that holds no value they can read"

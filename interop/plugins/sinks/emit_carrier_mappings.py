@@ -2,10 +2,15 @@
 
 `writes_user_mappings` is what routes the file: nothing names it in a manifest, and the run
 matches this sink's schema against the schemas its legs declare.
+
+The file the run writes stands where the user's own mappings file stands, so every section
+of that file other than the carriers travels into the new one. A `network` section states
+the conventions of the model, and losing it would change the impedance of every line.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any, ClassVar
 
 import yaml
@@ -19,6 +24,13 @@ from interop.plugins.shared.pypsa_sienna_user_mappings import (
     CarrierMappings,
 )
 from interop.ports.outbound.filesystem import FilesystemPort, Location
+
+log = logging.getLogger(__name__)
+
+_UNREADABLE_SECTIONS = (
+    "the mappings file at %s states no section this run can read, so the carriers it derives "
+    "stand there alone"
+)
 
 
 class EmitCarrierMappingsParams(BaseModel):
@@ -45,8 +57,23 @@ class EmitCarrierMappings(Sink):
             )
         derived = state.destination_tables[CARRIER_MAPPINGS_TABLE]
         rows = [_without_nulls(row) for row in derived.to_dicts()]
-        document = yaml.safe_dump({CARRIERS_KEY: rows}, sort_keys=False)
+        kept = self._read_other_sections(params.output_path)
+        document = yaml.safe_dump({CARRIERS_KEY: rows, **kept}, sort_keys=False)
         self._fs.write_bytes(params.output_path, document.encode("utf-8"))
+
+    def _read_other_sections(self, output_path: Location) -> dict[str, Any]:
+        """Every section of the file that stands here already, other than the carriers.
+
+        A file that states no mapping at all states no section to keep, and one warning says
+        so, because the run writes over it.
+        """
+        if not self._fs.can_read(output_path):
+            return {}
+        document = yaml.safe_load(self._fs.read_bytes(output_path).decode("utf-8"))
+        if not isinstance(document, dict):
+            log.warning(_UNREADABLE_SECTIONS, output_path)
+            return {}
+        return {key: value for key, value in document.items() if key != CARRIERS_KEY}
 
 
 def _without_nulls(row: dict[str, Any]) -> dict[str, Any]:

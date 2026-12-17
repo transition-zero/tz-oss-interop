@@ -109,6 +109,11 @@ def given_model_states_property_unit(
     plexos_model_builder.state_property_unit(property_name, unit)
 
 
+@given("the export omits the unit id of each unit record")
+def given_export_omits_unit_ids(plexos_model_builder: PlexosModelBuilder) -> None:
+    plexos_model_builder.omit_unit_ids()
+
+
 @given(parsers.parse('the model measures in "{units_setting}"'))
 def given_model_measures_in(plexos_model_builder: PlexosModelBuilder, units_setting: str) -> None:
     plexos_model_builder.measure_in(units_setting)
@@ -222,6 +227,27 @@ def given_model_names_missing_data_file(
     plexos_model_builder.add_missing_data_file(name, path)
 
 
+@given(parsers.parse('the export states data file "{name}" at the absolute path "{absolute}"'))
+def given_export_states_absolute_filename(
+    plexos_model_builder: PlexosModelBuilder, name: str, absolute: str
+) -> None:
+    plexos_model_builder.set_absolute_filename(name, absolute)
+
+
+@given(parsers.parse('the export omits the object of each tag of scenario "{scenario}"'))
+def given_export_omits_the_object_of_each_tag(
+    plexos_model_builder: PlexosModelBuilder, scenario: str
+) -> None:
+    plexos_model_builder.omit_the_object_of_each_tag_of_scenario(scenario)
+
+
+@given("the export states a membership of its id alone")
+def given_export_states_an_incomplete_membership(
+    plexos_model_builder: PlexosModelBuilder,
+) -> None:
+    plexos_model_builder.add_membership_with_its_id_alone()
+
+
 @given(parsers.parse('the export omits the filename text of data file "{name}"'))
 def given_export_omits_data_file_text(plexos_model_builder: PlexosModelBuilder, name: str) -> None:
     plexos_model_builder.omit_data_file_text(name)
@@ -299,6 +325,23 @@ def given_model_contains_fuel(
     plexos_model_builder: PlexosModelBuilder, name: str, price: float
 ) -> None:
     plexos_model_builder.add_fuel(name, price)
+
+
+@given(parsers.parse('the model contains fuel "{name}" that states no price'))
+def given_model_contains_unpriced_fuel(plexos_model_builder: PlexosModelBuilder, name: str) -> None:
+    plexos_model_builder.add_unpriced_fuel(name)
+
+
+@given(
+    parsers.parse(
+        'the model contains emission "{name}" with price {price:g} '
+        'on fuel "{fuel}" that states no production rate'
+    )
+)
+def given_model_contains_emission_without_a_production_rate(
+    plexos_model_builder: PlexosModelBuilder, name: str, price: float, fuel: str
+) -> None:
+    plexos_model_builder.add_emission_without_a_production_rate(name=name, price=price, fuel=fuel)
 
 
 @given(
@@ -431,6 +474,13 @@ def given_model_contains_scenario_with_read_order(
     plexos_model_builder: PlexosModelBuilder, name: str, read_order: int
 ) -> None:
     plexos_model_builder.add_scenario(name, read_order=read_order)
+
+
+@given(parsers.parse('the model contains scenario "{name}" with a blank read order'))
+def given_model_contains_scenario_with_a_blank_read_order(
+    plexos_model_builder: PlexosModelBuilder, name: str
+) -> None:
+    plexos_model_builder.add_scenario(name, read_order="")
 
 
 @given(parsers.parse('the model contains model "{name}"'))

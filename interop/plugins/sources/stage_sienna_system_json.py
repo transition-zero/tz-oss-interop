@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import IO, Any, ClassVar, NamedTuple
 
@@ -14,8 +15,10 @@ from numpy.typing import NDArray
 from pydantic import BaseModel
 
 from interop.core.pipeline import StagedSource, State
+from interop.plugins.shared.binary_input import INFRASTORE_COMPANION, read_binary_container
 from interop.plugins.shared.constants import StagedTimeSeriesCol
 from interop.plugins.shared.extensions_sidecar import StagesExtensionsSidecar
+from interop.plugins.shared.parse_faults import ParseFaultLog
 from interop.plugins.shared.sienna_constants import (
     SIENNA_ID_COLUMN,
     SIENNA_NAME_COLUMN,
@@ -45,7 +48,12 @@ from interop.plugins.shared.sienna_document import read_system_document
 from interop.plugins.shared.sienna_time_series import build_capacity_by_owner, has_series_capacity
 from interop.plugins.shared.warning_text import name_a_few
 from interop.ports.errors import MissingInputError
-from interop.ports.outbound.filesystem import FilesystemPort, InputFile
+from interop.ports.outbound.filesystem import (
+    FilesystemPort,
+    InputFile,
+    Location,
+    location_name,
+)
 
 log = logging.getLogger(__name__)
 
@@ -134,11 +142,10 @@ class StageSiennaSystemJson(StagesExtensionsSidecar, StagedSource):
             raise MissingInputError(self.name, "system JSON", f"{params.system_json_path}")
         if not self._fs.can_read(params.time_series_h5_path):
             raise MissingInputError(self.name, "HDF5 companion", f"{params.time_series_h5_path}")
-        with self._fs.open_read(params.system_json_path) as system_file:
-            system = read_system_document(system_file)
-        with self._fs.open_read(params.time_series_h5_path) as h5_file:
-            staged = stage_system(system, h5_file, staging_dir)
-        extensions = self._stage_extensions_sidecar(params.extensions_json_path)
+        faults = ParseFaultLog(self.name)
+        system = self._read_system(params.system_json_path, faults)
+        staged = self._stage_system(system, params.time_series_h5_path, staging_dir)
+        extensions = self._stage_extensions_sidecar(params.extensions_json_path, faults)
         return State(
             staging_dir=staging_dir,
             source_topology=staged.topology,
@@ -147,7 +154,18 @@ class StageSiennaSystemJson(StagesExtensionsSidecar, StagedSource):
             source_extension_series=self._stage_extension_companions(
                 params.extensions_json_path, extensions
             ),
+            validation_errors=faults.errors,
         )
+
+    def _read_system(self, system_path: Location, faults: ParseFaultLog) -> dict[str, Any]:
+        with self._fs.open_read(system_path) as system_file:
+            return read_system_document(system_file, faults.build_faults(str(system_path)))
+
+    def _stage_system(
+        self, system: dict[str, Any], h5_path: Location, staging_dir: Path
+    ) -> StagedSystem:
+        with self._fs.open_read(h5_path) as h5_file:
+            return stage_system(system, h5_file, staging_dir, location_name(h5_path))
 
 
 class StagedSystem(NamedTuple):
@@ -157,17 +175,22 @@ class StagedSystem(NamedTuple):
     time_series: dict[tuple[str, str], pl.LazyFrame]
 
 
-def stage_system(system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path) -> StagedSystem:
+def stage_system(
+    system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path, h5_name: str
+) -> StagedSystem:
     """Stage one system JSON and its HDF5 companion into lazy scans under ``staging_dir``.
 
     Every frame it returns scans a path under ``staging_dir``, so two systems staged into
     one directory would each read whichever wrote last. An ensemble gives each replication
     a directory of its own.
+
+    ``h5_name`` names the companion in the fault of a read that stopped. Only the reads of
+    the companion carry that name, so a write that fails under ``staging_dir`` keeps its own
+    type and names the scratch file that it could not write.
     """
-    return StagedSystem(
-        topology=stage_topology(system, staging_dir),
-        time_series=_stage_time_series(system, h5_file, staging_dir),
-    )
+    topology = stage_topology(system, staging_dir)
+    time_series = _stage_time_series(system, h5_file, staging_dir, h5_name)
+    return StagedSystem(topology=topology, time_series=time_series)
 
 
 def stage_topology(system: dict[str, Any], staging_dir: Path) -> dict[str, pl.LazyFrame]:
@@ -486,7 +509,7 @@ def _stage_table(
 
 
 def _stage_time_series(
-    system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path
+    system: dict[str, Any], h5_file: IO[bytes], staging_dir: Path, h5_name: str
 ) -> dict[tuple[str, str], pl.LazyFrame]:
     """Read the JSON TimeSeriesAssociation records plus the InfraStore sidecar and stage one
     parquet per (owner type, series name).
@@ -505,8 +528,11 @@ def _stage_time_series(
     associations = _drop_unnamed_owners(_drop_unconvertible(associations), name_by_owner)
     capacity_by_owner = _capacity_by_owner(system, associations)
     key_dirs: dict[tuple[str, str], Path] = {}
-    with load_series_store(
-        h5_file, associations, staging_dir / InfraStoreSidecar.STAGING_DIRECTORY
+    scratch_path = write_series_scratch(h5_file, staging_dir / InfraStoreSidecar.STAGING_DIRECTORY)
+    with read_binary_container(
+        lambda: load_series_store(scratch_path, associations),
+        h5_name,
+        INFRASTORE_COMPANION,
     ) as store:
         for association in associations:
             length = association[TimeSeriesAssociationCol.LENGTH]
@@ -528,6 +554,7 @@ def _stage_time_series(
                 capacity=capacity_by_owner.get(owner),
                 component=name_by_owner[owner],
                 key_dir=key_dir,
+                h5_name=h5_name,
             )
             key_dirs[key] = key_dir
 
@@ -621,18 +648,24 @@ def _capacity_by_owner(
     return build_capacity_by_owner(owners, system.get(SiennaSchemasSystem.COMPONENTS, {}))
 
 
-def load_series_store(
-    h5_file: IO[bytes], associations: list[dict[str, Any]], store_dir: Path
-) -> Store:
-    """Open the sidecar as a store that holds the rows of the document.
+def write_series_scratch(h5_file: IO[bytes], store_dir: Path) -> Path:
+    """Copy the sidecar stream to a file of ``store_dir``, and give back its path.
 
-    The file arrives as a stream and the store needs a path, so the bytes go to ``store_dir``
-    first. The sidecar holds arrays only, and its catalog is the document's rows.
+    The file arrives as a stream and the store needs a path. The copy stays outside
+    ``read_binary_container``, because a disk that is full is no fault of the input.
     """
     store_dir.mkdir(parents=True, exist_ok=True)
     path = store_dir / InfraStoreSidecar.SCRATCH_FILENAME
     with path.open("wb") as scratch:
         shutil.copyfileobj(h5_file, scratch)
+    return path
+
+
+def load_series_store(path: Path, associations: list[dict[str, Any]]) -> Store:
+    """Open the file at ``path`` as a store that holds the rows of the document.
+
+    The sidecar holds arrays only, and its catalog is the document's rows.
+    """
     store = Store.open_without_catalog(str(path))
     store.import_time_series_associations_openapi(json.dumps(associations))
     return store
@@ -645,11 +678,13 @@ def _stream_series_to_parquet(
     capacity: float | None,
     component: str,
     key_dir: Path,
+    h5_name: str,
 ) -> None:
     """Write one series to parquet a block at a time, one file per block.
 
     Only ``_TIME_SERIES_CHUNK_ROWS`` rows are read and converted at once. Each block becomes
     its own parquet file in the per-key directory, which is scanned back as one lazy frame.
+    Each read of the companion names it, and each write keeps the fault of the write.
     """
     series_id = association[TimeSeriesAssociationCol.ASSOCIATION_ID]
     length = association[TimeSeriesAssociationCol.LENGTH]
@@ -660,11 +695,13 @@ def _stream_series_to_parquet(
     for offset in range(0, length, _TIME_SERIES_CHUNK_ROWS):
         block_start = initial_time + step * offset
         block = _convert_to_per_unit(
-            store.read_by_id(
-                series_id,
-                start_time=block_start.to_pydatetime(),
-                len=min(_TIME_SERIES_CHUNK_ROWS, length - offset),
-            ).data,
+            _read_block(
+                store,
+                series_id=series_id,
+                start=block_start.to_pydatetime(),
+                count=min(_TIME_SERIES_CHUNK_ROWS, length - offset),
+                h5_name=h5_name,
+            ),
             capacity,
         )
         snapshots = pd.date_range(start=block_start, periods=len(block), freq=step)
@@ -676,6 +713,15 @@ def _stream_series_to_parquet(
         ).with_columns(pl.lit(component).alias(StagedTimeSeriesCol.COMPONENT)).write_parquet(
             key_dir / f"{series_id}_{offset}.parquet"
         )
+
+
+def _read_block(store: Store, *, series_id: Any, start: datetime, count: int, h5_name: str) -> Any:
+    """One block of one series of the companion, or a fault that names the companion."""
+    return read_binary_container(
+        lambda: store.read_by_id(series_id, start_time=start, len=count).data,
+        h5_name,
+        INFRASTORE_COMPANION,
+    )
 
 
 def _name_by_owner(system: dict[str, Any]) -> dict[tuple[str, int], str]:

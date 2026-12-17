@@ -8,7 +8,6 @@ model where no component had a record. The source opens the file through its own
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import IO, ClassVar
 
@@ -26,13 +25,15 @@ from interop.core.extensions import (
     stage_extensions,
 )
 from interop.core.pipeline import State
+from interop.plugins.shared.json_input import read_json_object
+from interop.plugins.shared.parse_faults import ParseFaultLog, ParseFaults
 from interop.ports.errors import MissingInputError
 from interop.ports.outbound.filesystem import FilesystemPort, Location
 
 
-def read_extensions_sidecar(sidecar: IO[bytes]) -> StagedExtensions:
+def read_extensions_sidecar(sidecar: IO[bytes], faults: ParseFaults) -> StagedExtensions:
     """The records the sidecar states, keyed by kind."""
-    return stage_extensions(parse_extensions(json.load(sidecar)))
+    return stage_extensions(parse_extensions(read_json_object(sidecar, faults)))
 
 
 @dataclass(frozen=True)
@@ -73,13 +74,15 @@ class StagesExtensionsSidecar:
     _fs: FilesystemPort
     name: ClassVar[str]
 
-    def _stage_extensions_sidecar(self, sidecar_path: Location | None) -> StagedExtensions:
+    def _stage_extensions_sidecar(
+        self, sidecar_path: Location | None, faults: ParseFaultLog
+    ) -> StagedExtensions:
         if sidecar_path is None:
             return {}
         if not self._fs.can_read(sidecar_path):
             raise MissingInputError(self.name, "extensions sidecar", f"{sidecar_path}")
         with self._fs.open_read(sidecar_path) as sidecar:
-            return read_extensions_sidecar(sidecar)
+            return read_extensions_sidecar(sidecar, faults.build_faults(str(sidecar_path)))
 
     def _stage_extension_companions(
         self, sidecar_path: Location | None, staged: StagedExtensions

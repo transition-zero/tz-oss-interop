@@ -38,10 +38,16 @@ _CHECKS: tuple[ColumnBoundCheck, ...] = (
         "x must be non-negative",
     ),
     ColumnBoundCheck(
+        PyPSALineCol.X,
+        pl.col(PyPSALineCol.X) == 0,
+        ValidationSeverity.WARNING,
+        "x of zero makes the line a short that no power flow solves",
+    ),
+    ColumnBoundCheck(
         PyPSALineCol.S_MAX_PU,
-        (pl.col(PyPSALineCol.S_MAX_PU) < 0) | (pl.col(PyPSALineCol.S_MAX_PU) > 1),
+        pl.col(PyPSALineCol.S_MAX_PU) < 0,
         ValidationSeverity.CRITICAL,
-        "s_max_pu must be within [0, 1]",
+        "s_max_pu must be non-negative",
     ),
 )
 
@@ -50,8 +56,11 @@ class PypsaLines(Validator):
     """Flag PyPSA lines whose electrical parameters fall outside physical bounds.
 
     Checks rated apparent power (s_nom), the series resistance and reactance (r, x), and the
-    per-unit thermal limit (s_max_pu). A negative impedance or rating, or a per-unit limit
-    outside [0, 1], is unphysical and breaks the downstream solve, so each is CRITICAL.
+    flow limit (s_max_pu). A negative impedance, rating or limit is unphysical and breaks the
+    downstream solve, so each is CRITICAL. PyPSA reads s_max_pu as a multiple of the rating,
+    and a source that never applies its own limit states a multiple above 1. PyPSA builds the
+    admittance of a line from one over its reactance, so a reactance of zero is a WARNING: a
+    source states such a line, and a reader of this project keeps what the source states.
     """
 
     name: ClassVar[str] = "pypsa_lines"

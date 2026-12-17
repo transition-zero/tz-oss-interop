@@ -126,6 +126,44 @@ type, or the run stops and names the word.
 
 ---
 
+## The `network` section of the mappings file
+
+The same file holds a `network` section, which states the conventions of your model that
+the translator cannot read. Every field has a default, so a file with no `network` section
+is correct for a model that follows the PLEXOS convention. The section describes the PLEXOS
+model alone, so every PLEXOS route reads it.
+
+```yaml
+network:
+  impedance_unit: per_unit   # per_unit or ohm
+  impedance_base_mva: 100
+```
+
+| Field | Default | What it states |
+| --- | --- | --- |
+| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line`. This route reads the `Line` objects of the model and no `Transformer` object, and a `Line` that joins two buses of different voltages becomes a Sienna transformer. This route reads no `Susceptance`, so the setting does not reach `b` here. The direct PLEXOS to PyPSA route converts a `Susceptance` against the same base. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
+| `impedance_base_mva` | `100` | The MVA base of a per unit value, which PLEXOS holds as the `MVA Base` attribute of the `Transmission` class. |
+
+The translator reads the `MVA Base` attribute nowhere. A model holds one `Transmission`
+object for each study, and only the chosen `Model` says which one applies, so reading one
+of them would be a guess.
+
+A per unit value rebases to the Sienna 100 MVA system base, which is the value times 100
+divided by `impedance_base_mva`. An ohm value divides by the base impedance of the
+`Node From` voltage, which is that voltage squared divided by 100. A voltage that squares
+to zero, or past the largest number a computer holds, states no base impedance, so the
+impedance takes 0.0, `decisions.md` names the line, and the console counts it. A line
+whose `Reactance` no base impedance converts becomes a `TwoTerminalGenericHVDCLine`
+instead, because Sienna solves no power flow over a `Line` of zero reactance, and the
+other impedance fields of such a branch take 0.0.
+
+A dated rating that states no number at some snapshot holds no peak, so the line keeps the
+rating that it states for the whole horizon and carries no share series. The audit trail
+names each count of circuits that the model states nowhere with no value, because the
+translator default of one circuit stands in for it.
+
+---
+
 ## `Node` → `ACBus`
 
 | Sienna field | Unit | From | Mapping |
@@ -177,15 +215,17 @@ A Zone that no node names gives no `LoadZone`.
 
 ## Region `Load` → `PowerLoad`
 
-The translator writes one `PowerLoad` for each region that has a demand, on the bus of that
-region.
+The translator writes one `PowerLoad` for each node of a region that has a demand. A region
+of one node gives one `PowerLoad` named `<Region>_load`. A region of more nodes gives one
+`PowerLoad` for each node, named `<Region>_load_<Node>`, and each one carries an equal
+share of the demand of the region.
 
 | Sienna field | Unit | From | Mapping |
 | --- | --- | --- | --- |
-| `name` | | `<Region>_load` | `derived` |
-| `bus` | | The node of the region | `derived` |
-| `max_active_power` | MW | `Region.Load`, or the peak of its profile | `derived` |
-| `active_power` | MW | `Region.Load` at the first snapshot | `derived` |
+| `name` | | `<Region>_load`, or `<Region>_load_<Node>` for a region of more nodes | `derived` |
+| `bus` | | One node of the region | `derived` |
+| `max_active_power` | MW | `Region.Load`, or the peak of its profile, divided by the count of nodes | `derived` |
+| `active_power` | MW | `Region.Load` at the first snapshot, divided by the count of nodes | `derived` |
 | `base_power` | MVA | The peak demand | `derived` |
 | `reactive_power` | MVAR | `0.0` | `default` |
 | `max_reactive_power` | MVAR | `0.0` | `default` |
@@ -200,8 +240,23 @@ scale it back. The translation leaves that profile out, records the gap and writ
 A region `Load` stated as a participation share, not as megawatts, stops the translation
 rather than reading a share as a quantity of power.
 
-A region that contains more than one node is not translated, because a Sienna `PowerLoad`
-sits on one bus.
+### The share of the demand that each node carries
+
+PLEXOS states no share of a regional demand for each node, so the equal share is the choice
+of the translator. A region of 7 nodes gives 7 loads, and each load has one seventh of the
+demand. A file-backed region profile goes to each of those loads at the same share: the
+association row holds the peak of the whole profile as its `scaling_factor`, and
+`max_active_power` holds that peak at the share, so the sink writes the profile at the
+share.
+
+Each load that the translator writes this way carries one `TRANSLATOR_DEFAULT_APPLIED`
+event. The event names the region, the count of nodes and the share, so a reader of
+`decisions.md` sees that tz-oss-interop placed the demand and the model did not. The event
+is per load, not per region.
+
+A region that contains no node is not translated, and a region whose nodes are in part
+buses gives one load for each node that is a bus. The translator does not read a per-node
+share of a regional demand, so it divides the demand equally instead.
 
 ## `Load` object → `PowerLoad`
 
@@ -224,6 +279,14 @@ bus of that node.
 A `Load` that reads a data file becomes a `TimeSeriesAssociation` on `max_active_power`, in
 the same way as a region `Load`.
 
+A `t_` record that states fewer fields than the readers of its table index is left out on
+its own, and the validation report names the record and the fields it leaves out. A
+filtered or hand-edited export holds such a record, and the rest of the model still stages.
+
+A demand that names a data file which staged no series writes no `PowerLoad`. The
+XML holds a placeholder beside the file reference, often `0`, and a load of 0 MW is not the
+demand the model states. `decisions.md` names the file, and the run writes one warning.
+
 The translator leaves out a `Load` object in two cases. `decisions.md` names each one, and
 the run writes one warning for each case:
 
@@ -238,12 +301,23 @@ The properties of the line control which component it becomes:
 | Your line | Becomes |
 | --- | --- |
 | It has flow limits and no impedance | `TwoTerminalGenericHVDCLine` |
-| It has a `Resistance` value or a `Reactance` value | `Line` |
+| It states zero for every impedance it names | `TwoTerminalGenericHVDCLine` |
+| It states a `Resistance` and a `Reactance` of zero, or no `Reactance` at all | `TwoTerminalGenericHVDCLine` |
+| It has a `Reactance` value that is not zero | `Line` |
 | It has impedance, and its two Nodes state different voltages | A `TwoWindingTransformer` and a `TransformerCircuit` |
 | It has an HVDC mark | `TwoTerminalGenericHVDCLine` |
 
 A line must have a `Node From` membership and a `Node To` membership. A line without both
 connects nothing, so the translator leaves it out and records it.
+
+A `Min Flow` of several bands keeps the band that governs, as a banded rating does, because
+a staged series names no band.
+
+A power flow builds the admittance of a line from one over its reactance, so a line of no
+reactance is a short that no power flow can solve. A line that states a `Resistance` and a
+`Reactance` of zero, or no `Reactance` at all, moves power on its rating alone. The
+`Resistance` it states reaches no field, and `decisions.md` names it. A `Reactance` in a
+data file that did not stage is unknown, so such a line stays a `Line`.
 
 ### Lines with impedance → `Line`
 
@@ -251,13 +325,79 @@ connects nothing, so the translator leaves it out and records it.
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `r` | pu | `Resistance` ÷ the base impedance of the bus voltage | `derived` |
-| `x` | pu | `Reactance` ÷ the base impedance of the bus voltage | `derived` |
-| `b` | pu | `Susceptance` × the base impedance, split evenly across the two ends | `derived` |
-| `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
+| `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `b` | pu | `0.0` at both ends. This route reads no `Susceptance`, as the `network` section above states. | `default` |
+| `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA. A rating that the model dates takes the peak of the horizon. | `derived` |
 | `angle_limits` | rad | `(-1.5708, 1.5708)`, because PLEXOS states no voltage-angle limit | `default` |
-| `available` | | `True` | `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
 | `Wheeling Charge` | | A Sienna `Line` prices no flow. | `dropped` |
+
+The `Length` and the `Circuits` of the line travel as a `line` record in `extensions.json`,
+because a Sienna `Line` holds neither.
+
+`Enforce Limits` states when the flow limit of the line applies. 0 is Never and 2 is
+Always. SiennaSchemas states a `rating` and no flag that turns it off, so a line whose
+limit the model never enforces keeps its rating and states `s_max_pu` of 1e6 on its
+`extensions.json` record. PyPSA reads `s_max_pu` as a multiple of the rating, so no flow of
+a real network reaches the limit. A line whose rating is 0.0 keeps a limit of 0.0, because
+the multiple of a rating of 0.0 is still 0.0, and `decisions.md` names each such line.
+
+A model dates a `Max Rating` or a `Max Flow`, so one line carries a different limit in each
+period of the horizon. A Sienna `Line` states one rating and names no series against it, so
+the rating holds the peak of the horizon and the share of it that the line carries at each
+snapshot rides `lines.parquet` beside the sidecar, in the `s_max_pu` column. The `line`
+record names the file in `rating_series`. A line whose limit the model never enforces names
+no series, because a series would put the limit back. Each line reads the peak of the one
+property that limits it, so a line that states no `Max Rating` reads its own dated
+`Max Flow`. A transformer takes no series, so a `Transformer` whose rating the model dates
+keeps the peak for the whole horizon.
+
+A `Line` that states no impedance becomes a `TwoTerminalGenericHVDCLine`. The
+`controllable_line` record of such a branch holds `p_max_pu`, so a limit the model never
+enforces states 1e6 there and the flow limit of the branch states the rating times that
+multiple. The reader of the
+sidecar divides the limit by `p_max_pu`, so the capacity of the branch is the rating the
+model states and no flow of a real network reaches the limit. The record states `p_min_pu`
+as the same multiple against the reverse flow, because the ratings of a branch that states
+no reverse flow carry none to lift, and the reader of the sidecar prefers that field to the
+ratings. The record also states `has_stand_in_limit`, because the limit is then a stand-in
+and not the capacity.
+
+A `Line` that steps voltage becomes a `TransformerCircuit`, and no sidecar record of a
+transformer holds a multiple of its rating. Such a branch keeps its rating as its limit,
+and `decisions.md` names each one with its `Enforce Limits`.
+
+A rating that the model dates takes the peak of the window even where that peak is 0.0, so a
+data file of zeros holds the line at no rating rather than at the value the XML states. A
+rating below 0.0 is no rating a line can hold, so the peak takes 0.0 and the share of it
+takes 0.0 at that snapshot, and `decisions.md` names the line.
+
+`Enforce Limits` that the model dates keeps the value the window opens on, because
+SiennaSchemas holds no series against a rating, and `decisions.md` names the line. A branch
+that is no Sienna `Line` carries no rating series either, so a dated rating on one keeps the
+peak for the whole window and `decisions.md` names it.
+
+`Units Out` takes a line out of service. The two counts meet on the snapshot, so a line is
+unavailable where every snapshot of the window takes its last circuit out. A line that leaves
+service for part of the window stays available, because a Sienna branch holds no availability
+series, and `decisions.md` names the count of the snapshot that takes the last circuit out.
+
+A line that loses some of its circuits and keeps one in service keeps the rating of all of
+them, because a Sienna branch states one rating that no availability series derates. This
+holds whether the model dates `Units Out` or states it for the whole run, and
+`decisions.md` names the count that is out.
+
+A flow limit that the model states below zero for the whole window is no limit a line can
+hold, so it clamps at zero, the line carries no flow, and `decisions.md` names it. A dated
+limit that falls below zero clamps that one snapshot, and `decisions.md` names it where the
+line carries the share series. A line that keeps its whole rating, because `Enforce Limits`
+lifts the limit or a staged series names no band, clamps no snapshot, so `decisions.md`
+states no such loss against it.
+
+A `Resistance` or a `Reactance` that the model dates keeps the value of the window that sits
+furthest from zero, because no Sienna field holds an impedance series, and `decisions.md`
+names the line.
 
 ### Lines that step voltage → `TwoWindingTransformer` and `TransformerCircuit`
 
@@ -278,13 +418,13 @@ tolerance.
 | `name` | | `Line.name`, on the `TwoWindingTransformer` | `direct` |
 | `circuit` | | The id of the `TransformerCircuit` | `derived` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `r` | pu | `Resistance` × 100 ÷ the `Node From` voltage squared | `derived` |
-| `x` | pu | `Reactance` × 100 ÷ the `Node From` voltage squared | `derived` |
+| `r` | pu | `Resistance`, rebased to the Sienna 100 MVA system base | `derived` |
+| `x` | pu | `Reactance`, rebased to the Sienna 100 MVA system base | `derived` |
 | `rating` | pu | `Max Rating`, or `Max Flow` where the model states no rating, in per unit on 100 MVA | `derived` |
 | `base_voltage_primary` | kV | The `Voltage` of `Node From` | `derived` |
 | `base_voltage_secondary` | kV | The `Voltage` of `Node To` | `derived` |
 | `tap` | | `1.0`, because PLEXOS states no tap position | `default` |
-| `available` | | `True` | `default` |
+| `available` | | `Units` less `Units Out`, snapshot by snapshot, which is `True` where the line keeps a circuit at some snapshot of the window and `False` where no snapshot keeps one. A line that states neither count is `True`. | `derived` or `default` |
 | `power_units` | | `COMPONENT_BASE` | `default` |
 | `base_power` | MVA | `100.0`, the system base | `default` |
 | `Wheeling Charge` | | A Sienna transformer prices no flow. | `dropped` |
@@ -308,9 +448,10 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | --- | --- | --- | --- |
 | `name` | | `Line.name` | `direct` |
 | `arc` | | The `Arc` of `Node From` and `Node To` | `derived` |
-| `operational_flow_limit.from_to_max` | MW | `Max Flow` | `derived` |
-| `operational_flow_limit.to_from_max` | MW | `-Min Flow` where `Min Flow` is negative, else `0.0` | `derived` |
-| `operational_flow_limit.from_to_min` / `.to_from_min` | MW | `0.0` | `default` |
+| `operational_flow_limit.from_to_max` | MW | `Max Flow`, else `Max Rating`, at its dated peak | `derived` |
+| `operational_flow_limit.to_from_max` | MW | `0.0` where `from_to_max` is 0.0, whatever the `Min Flow`, because no flow passes a forward limit of zero. Otherwise `-Min Flow` where `Min Flow` is negative, else `from_to_max` where the bound holds either way or where an `Enforce Limits` of Never lifts the limit, else `0.0`. | `derived` |
+| `operational_flow_limit.from_to_min` | MW | `Min Flow` where it is positive and at or below `from_to_max`, else `0.0` | `derived` |
+| `operational_flow_limit.to_from_min` | MW | `0.0` | `default` |
 | `rating` | MW | The larger of `from_to_max` and `to_from_max` | `derived` |
 | `rating_from` / `rating_to` | | not written, because PLEXOS states no converter rating | `dropped` |
 | `reactive_power_limits_from` / `_to` | MVAR | `(0.0, 0.0)` | `default` |
@@ -319,7 +460,62 @@ The Sienna to PyPSA leg reads the transformer back as a PyPSA `Transformer`; see
 | `Wheeling Charge` | | The HVDC type prices no flow. | `dropped` |
 
 A line that flows in two directions has a negative `Min Flow`, so its lower limit is
-negative. A line that flows one way has a lower limit of zero.
+negative. A line that flows one way has a lower limit of zero. Where the window dates the
+`Min Flow`, the deepest reverse flow of the window applies, and `decisions.md` records that
+the shape of the reverse limit did not travel.
+
+`Max Flow` is the limit of a line that moves power between its limits, so it answers first.
+A line that names no `Max Flow` is bounded by the `Max Rating` it does name. A stated zero is
+a limit the model states, and never a limit it left out, so a line of `Max Flow` 0 moves no
+power whatever its `Max Rating` says. A line that names neither moves no power either. Where
+the window dates the limit, the peak of the window applies, and `decisions.md` records that
+the shape of the limit did not travel.
+
+Two bounds hold either way. A `Max Rating` is a thermal limit, and a line that states zero
+impedance was an electrical line whose rating holds in both directions. A line that either
+one bounds keeps that symmetry where it names no `Min Flow`. Every other transport line moves
+power one way unless a negative `Min Flow` opens the other. The `plexos-to-pypsa` leg reads
+the same rule into `p_min_pu`.
+
+An `Enforce Limits` of Never binds the line in neither direction, so the reverse flow of
+such a line stands at the lifted capacity and not at zero. The sidecar states the same
+reverse bound to the `plexos-to-pypsa` leg, so both readers of the system agree.
+
+A positive `Min Flow` is a lower bound on the forward flow, which the branch states as
+`operational_flow_limit.from_to_min` in megawatts. The share of the capacity that the line
+must carry travels in the sidecar as `p_min_pu` too, and the `plexos-to-pypsa` leg reads
+that share back. A `Min Flow` above the forward limit contradicts that limit, and a Sienna
+branch of such a pair solves nowhere, so `from_to_min` stays 0.0 and the sidecar carries the
+number alone.
+
+### A line that states zero impedance
+
+A busbar tie states a `Resistance` of 0 and a `Reactance` of 0. A Sienna `Line` of zero
+reactance is a short, and a power flow over it has no solution, so such a line becomes a
+`TwoTerminalGenericHVDCLine` and moves power on its rating alone. `decisions.md` records
+each stated zero as `NOT_MAPPED` against the HVDC line, and one warning counts the lines
+that moved.
+
+A line that names a `Reactance` that is not zero stays a `Line`, whatever its `Resistance`
+says, because a power flow builds the admittance of a line from one over the reactance. So
+a line of `Resistance` 0 and `Reactance` 0.02 is a `Line` with an `r` of 0, and a line of
+`Resistance` 0.02 and `Reactance` 0 takes the transport path. A model that states a
+negative reactance for a line that compensates its own impedance keeps a `Line` as well. A
+line whose impedance the model dates reads the value furthest from zero, so a tie that
+steps from 0 to 0.02 is a `Line` for the whole window.
+
+### A dated rating of several bands
+
+The tightest band governs a banded rating, and a staged series names no band, so the series
+cannot say which band it carries. Such a line keeps its tightest band for the whole window,
+and `decisions.md` records that the shape of the rating did not travel.
+
+### How Enforce Limits is read
+
+A data file states the value of a property for each snapshot, and the XML then holds a
+placeholder alone. So the value in force when the window opens comes from the staged series
+wherever the window holds one, and from the XML otherwise. An `Enforce Limits` that changes
+inside the window keeps the value it opens on, which `decisions.md` records.
 
 ### A line value in a data file that did not stage
 
@@ -361,7 +557,7 @@ mappings file gives that fuel the type `ThermalStandard`.
 | `time_at_status` | h | `10000.0`, because PLEXOS states no prior on-time | `default` |
 | `must_run` | | not written | `dropped` |
 | `status` | | `ONLINE` | `default` |
-| `operation_cost.variable_operation_cost` | $/MWh | `fuel price × Heat Rate + VO&M Charge`, and the carbon term if there is one | `derived` |
+| `operation_cost.variable_operation_cost` | $/MWh | `fuel price × heat rate + VO&M Charge`, and the carbon term if there is one. The heat rate is the first that the generator states, else `Heat Rate Base` ÷ `Max Capacity` | `derived` |
 | `operation_cost.start_up` | $ | `Start Cost`, the cold start band | `direct` |
 | `operation_cost.shut_down` | $ | `0.0`, because PLEXOS prices only starts | `default` |
 | `operation_cost.fixed` | $ | `0.0` | `default` |
@@ -380,7 +576,7 @@ component:
 | The generator has no `Node` | There is no bus to connect it to. |
 | The generator has no `Units` at any time in the horizon | The unit is retired. |
 | The generator states `Max Units Built` and runs no units yet | It is a build to decide, not capacity to dispatch. |
-| `Max Capacity` comes from a data file | There is no single capacity to divide the per-unit fields by. |
+| `Max Capacity` reads a data file that staged no series | There is no capacity to divide the per-unit fields by. A file the source read rates the generator at the peak of its series. |
 | The capacity is 0 | The generator can never dispatch. |
 
 `committable` is not a Sienna field. Whether a thermal generator is unit-committed is a
@@ -586,8 +782,42 @@ The translator carries your fuel names as your model spells them, so two fuels t
 chemistry at two regional prices need two rows in your mappings file. Give both the same
 Sienna type.
 
-A generator that burns more than one fuel keeps its first fuel. The rest are `dropped`, and
-`decisions.md` names each one.
+A generator that burns more than one fuel keeps its first fuel. Sienna holds one cost curve
+for each generator, and a blend needs the share of each fuel in the fuel input, which PLEXOS
+states on nothing the translation reads. So each fuel after the first reaches no cost.
+`decisions.md` records it as not mapped, naming the generator and the fuel, and the run
+writes one warning that names a few of them.
+
+Three readings of a model take a cost term off a generator, and each one looks the same in
+the cost. Only the first reading leaves the generator at its `VO&M Charge` alone. The
+validator `plexos_fuel_costs` names the three apart:
+
+- The generator names a fuel and the heat rate that the translation reads is 0, or the
+  generator states no heat rate at all, so the fuel term and the carbon term both drop out.
+- The fuel states no `Price`, as a value and as a series, so the fuel term drops out. A
+  carbon term of its own still stands.
+- A priced fuel names an `Emission` and states no `Production Rate`, or states one of 0, so
+  the carbon term drops out.
+
+The translation reads the first heat rate that the generator states, and `Heat Rate Incr`
+comes before `Heat Rate`. So a generator of a `Heat Rate Incr` of 0 and a `Heat Rate` of 8
+takes the first finding, because the translation reads the 0.
+
+A generator that states neither reads `Heat Rate Base` ÷ `Max Capacity`, in GJ/MWh. PLEXOS
+states the base in GJ for each hour that the unit runs, whatever its output, and Sienna holds
+no such term, so the translation spreads one hour of the base over the rated capacity. The
+value is exact at full output and too low below it. `decisions.md` records the rate as an
+event of its own, and the fuel term and the carbon term both cite it. A generator that states
+a base and no `Max Capacity` reads no rate at all, so it takes the first finding.
+
+A heat rate below zero and a production rate below zero each take a finding of their own,
+which names the value that the model states. So a value below zero is apart from a value
+the model leaves out.
+
+The validator reads the fuel that the translation burns, which is the first fuel the
+generator names and only where it states a heat rate. So a generator that states no heat
+rate takes the first finding alone, and a second fuel that the generator names reaches no
+finding.
 
 ## `Emission`
 
@@ -595,6 +825,12 @@ An `Emission` becomes no component. Its `Price` and the `Production Rate` of the
 carbon term to `operation_cost.variable_operation_cost`, which is `price × production rate × heat rate`.
 
 An emission cap is `dropped`. Only the price reaches the cost.
+
+The `Production Rate` also becomes the `co2_emissions` of a `carrier` record of the extensions
+sidecar, in tonnes of CO2 for each MWh of the fuel, which is
+`production rate × 3.6 ÷ 1000`. Sienna holds no carrier object, so the record is how the rate
+reaches a destination that does, such as the PyPSA leg of `plexos-to-pypsa`. The record names
+the fuel, and a fuel that states no `Production Rate` takes no record.
 
 ## `Reserve` → `OnlineReserve` or `OfflineReserve`
 

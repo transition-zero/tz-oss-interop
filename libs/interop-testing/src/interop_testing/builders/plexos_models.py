@@ -215,6 +215,14 @@ class PlexosModelBuilder(ResourceBuilder):
         self._add_system_object(DATA_FILE_CLASS, name, DATA_FILES_COLLECTION)
         self._add_filename(name, path)
 
+    def omit_unit_ids(self) -> None:
+        """Drop the unit id of every ``t_unit`` row, keeping the unit name.
+
+        A hand-edited export can carry a unit row that names no id for a property to read.
+        """
+        self._check_not_saved("omission of each unit id")
+        self._omits_unit_id = True
+
     def omit_object_row(self, class_name: str, name: str) -> None:
         """Drop an object's ``t_object`` row, leaving every row that references it in place.
 
@@ -223,6 +231,38 @@ class PlexosModelBuilder(ResourceBuilder):
         self._check_not_saved(f"omission of {class_name} {name!r}")
         object_id = self._objects[(class_name, name)]
         self._object_rows = [row for row in self._object_rows if row["object_id"] != object_id]
+
+    def set_absolute_filename(self, name: str, absolute: str) -> None:
+        """State a Data File's Filename as a path of the export machine, keeping its CSV.
+
+        A model exported on one machine carries a path the reading machine does not hold.
+        """
+        self._check_not_saved(f"absolute filename of data file {name!r}")
+        data_id = self._filename_data_ids[name]
+        for row in self._text_rows:
+            if row["data_id"] == data_id:
+                row["value"] = absolute
+
+    def omit_the_object_of_each_tag_of_scenario(self, scenario: str) -> None:
+        """Drop the object id of every tag that names one Scenario, keeping the data id.
+
+        A filtered or hand-edited export carries a tag that states too few fields to name
+        the Scenario its value belongs to.
+        """
+        self._check_not_saved(f"the object of each tag of scenario {scenario!r}")
+        object_id = self._objects[(SCENARIO_CLASS, scenario)]
+        for row in self._tag_rows:
+            if row.get("object_id") == object_id:
+                del row["object_id"]
+
+    def add_membership_with_its_id_alone(self) -> None:
+        """Add a ``t_membership`` record that states its own id and no other field.
+
+        A filtered or hand-edited export can hold a record that states a subset of its
+        fields, which nothing can resolve.
+        """
+        self._check_not_saved("a membership of its id alone")
+        self._membership_rows.append({"membership_id": self._next("membership")})
 
     def omit_data_file_text(self, name: str) -> None:
         """Drop a Data File's ``t_text`` row, leaving its Filename ``t_data`` row in place."""
@@ -233,6 +273,17 @@ class PlexosModelBuilder(ResourceBuilder):
     def add_fuel(self, name: str, price: float) -> None:
         self._check_not_saved(f"fuel {name!r}")
         self._add_system_property(FUEL_CLASS, name, FUELS_COLLECTION, PRICE_PROPERTY, price)
+
+    def add_unpriced_fuel(self, name: str) -> None:
+        """Register a Fuel that states no Price at all, as a published model can."""
+        self._check_not_saved(f"unpriced fuel {name!r}")
+        self._add_system_object(FUEL_CLASS, name, FUELS_COLLECTION)
+
+    def add_emission_without_a_production_rate(self, name: str, price: float, fuel: str) -> None:
+        """Register a priced Emission on a Fuel that states no Production Rate."""
+        self._check_not_saved(f"emission {name!r}")
+        self._add_system_property(EMISSION_CLASS, name, EMISSIONS_COLLECTION, PRICE_PROPERTY, price)
+        self._membership_id(EMISSION_CLASS, name, FUEL_CLASS, fuel, FUELS_COLLECTION)
 
     def add_emission(self, name: str, price: float, fuel: str, production_rate: float) -> None:
         self._check_not_saved(f"emission {name!r}")
@@ -429,13 +480,14 @@ class PlexosModelBuilder(ResourceBuilder):
         for scenario in scenarios or []:
             self._membership_id(MODEL_CLASS, name, SCENARIO_CLASS, scenario, SCENARIOS_COLLECTION)
 
-    def add_scenario(self, name: str, read_order: int | None = None) -> None:
+    def add_scenario(self, name: str, read_order: int | str | None = None) -> None:
+        """One Scenario. A ``read_order`` of text is what a hand-edited export stated."""
         self._check_not_saved(f"scenario {name!r}")
         self._add_system_object(SCENARIO_CLASS, name, SCENARIOS_COLLECTION)
         if read_order is not None:
             self._set_read_order(name, read_order)
 
-    def _set_read_order(self, scenario: str, read_order: int) -> None:
+    def _set_read_order(self, scenario: str, read_order: int | str) -> None:
         self._attribute_data_rows.append(
             {
                 "object_id": self._object_id(SCENARIO_CLASS, scenario),

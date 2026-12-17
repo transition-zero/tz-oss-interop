@@ -128,6 +128,18 @@ Feature: power-systems-investments-to-results writes the annual rows of an expan
       | production | link      |          | 2030-01-01T00:00:00 | 1000  |
     And the file "decisions.md" contains "× the weight of the representative day that holds the hour"
 
+  Scenario: A result file that states no row costs that one technology
+    A solve that stopped early leaves one file empty, and every other result still reaches the
+    parquet.
+    Given the file "expanded/results_wide/variables/ActiveOutPowerVariable__StorageTechnology__EnergyReservoirStorage__CyclicalStorageDispatch.csv" holds no row
+    When I run the pipeline "power-systems-investments-to-results" with overrides "source.results_dir=expanded source.series_json_path=psi/portfolio_series.json"
+    Then the pipeline exit code is 0
+    And the results parquet "outputs/results.parquet" has these "production" rows:
+      | variable   | component | category | timestamp           | value |
+      | production | gas       |          | 2030-01-01T00:00:00 | 8775  |
+      | production | gas       |          | 2035-01-01T00:00:00 | 23375 |
+      | production | link      |          | 2030-01-01T00:00:00 | 1000  |
+
   Scenario: An hour that falls in no representative day is left out of production, and the log names it
     Given the expansion solve wrote the variable "ActivePowerVariable__SupplyTechnology__RenewableDispatch__BasicDispatch" with the rows:
       | DateTime              | name  | value |
@@ -247,3 +259,15 @@ Feature: power-systems-investments-to-results writes the annual rows of an expan
     When I run the pipeline "power-systems-investments-to-results" with overrides "source.results_dir=expanded source.series_json_path=psi/no_periods.json"
     Then the pipeline exit code is 1
     And the log contains "The file at psi/no_periods.json is not a series document"
+
+  Scenario: A results directory whose files hold no row stops no run
+    A solve that gave nothing leaves each of its files empty. Such a directory is no missing
+    directory, so the run writes the results it can and the findings of each empty file.
+    Given an expansion solve output in "empty_results"
+    And the expansion solve wrote the variable "BuildCapacity__SupplyTechnology__ThermalStandard__ContinuousInvestment" with the rows:
+      | time_index | name | value |
+      | 1          | gas  | 300   |
+    And the file "empty_results/results_wide/variables/BuildCapacity__SupplyTechnology__ThermalStandard__ContinuousInvestment.csv" holds no row
+    When I run the pipeline "power-systems-investments-to-results" with overrides "source.results_dir=empty_results source.series_json_path=psi/portfolio_series.json"
+    Then the pipeline exit code is 0
+    And the file "validation-report.md" contains "the file states no row at all"

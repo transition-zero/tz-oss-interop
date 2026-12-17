@@ -37,8 +37,9 @@ from interop.plugins.shared.pypsa_time_series import (
     series_timing,
 )
 
-# One object's property values, keyed by property name. A file-backed property carries
-# no scalar value, so it is absent here and ``read_file_backed_properties`` finds it.
+# One object's property values, keyed by property name. A file-backed property states the
+# placeholder the XML holds beside its data file, and ``read_unstaged_placeholders`` names
+# the ones whose file did not stage.
 ObjectProperties = dict[str, dict[str, float]]
 
 # The unit each of an object's properties is stated in, keyed the same way.
@@ -86,6 +87,37 @@ def _has_membership_columns(memberships: pl.LazyFrame) -> bool:
     return PlexosMembershipCol.PARENT_CLASS in memberships.collect_schema().names()
 
 
+def build_banded_properties(
+    properties: pl.LazyFrame, plexos_class: PlexosClass
+) -> dict[str, frozenset[str]]:
+    """The properties of each object that state more than one band, keyed by object name.
+
+    ``collapse_properties_by_object`` reduces the bands of such a property to one number, so
+    a caller that needs to know a band was there asks here. A dated row repeats the band of
+    the value that it dates, so the bands and never the rows are counted.
+    """
+    bands = _build_bands_by_property(properties, plexos_class)
+    return {
+        name: frozenset(
+            property_name for property_name, seen in by_property.items() if len(seen) > 1
+        )
+        for name, by_property in bands.items()
+    }
+
+
+def _build_bands_by_property(
+    properties: pl.LazyFrame, plexos_class: PlexosClass
+) -> dict[str, dict[str, set[Any]]]:
+    """Every band each property of each object states, which a dated row repeats."""
+    bands: dict[str, dict[str, set[Any]]] = {}
+    for row in read_property_rows(properties, plexos_class).iter_rows(named=True):
+        by_property = bands.setdefault(row[PlexosPropertyCol.CHILD_OBJECT], {})
+        by_property.setdefault(row[PlexosPropertyCol.PROPERTY], set()).add(
+            row[PlexosPropertyCol.BAND]
+        )
+    return bands
+
+
 def collapse_properties_by_object(
     properties: pl.LazyFrame,
     plexos_class: PlexosClass,
@@ -97,9 +129,10 @@ def collapse_properties_by_object(
 
     A line's ``Max Flow`` takes the lowest band, ``Min Flow`` the highest, impedance the
     first, and a start cost the last band rather than the largest number in one. A property
-    absent from ``rules`` uses ``default`` (first in band order). Null (file-backed) values
-    are dropped, so a purely file-backed property is absent from the result and
-    ``read_file_backed_properties`` is what finds it.
+    absent from ``rules`` uses ``default`` (first in band order). A row that states no value
+    reaches no table, because the staging drops it and records it, so every band that the
+    export states a number for takes part. A file-backed band states the placeholder beside
+    its data file, which ``read_unstaged_placeholders`` names where the file did not stage.
     """
     rules = rules or {}
     banded: dict[str, dict[str, list[float]]] = {}
@@ -290,6 +323,26 @@ def read_property_rows(properties: pl.LazyFrame, plexos_class: PlexosClass) -> p
         )
         .collect()
     )
+
+
+def read_property_data_files(
+    properties: pl.LazyFrame, plexos_class: PlexosClass, plexos_property: str
+) -> dict[str, str]:
+    """The data file each object of a class names for one property, by object.
+
+    The path is the one the XML spells, so a report names the file the model asked for.
+    """
+    rows = read_property_rows(properties, plexos_class)
+    if rows.is_empty():
+        return {}
+    named = rows.filter(
+        (pl.col(PlexosPropertyCol.PROPERTY) == plexos_property)
+        & pl.col(PlexosPropertyCol.DATA_FILE).is_not_null()
+    )
+    return {
+        row[PlexosPropertyCol.CHILD_OBJECT]: row[PlexosPropertyCol.DATA_FILE]
+        for row in named.iter_rows(named=True)
+    }
 
 
 def read_file_backed_properties(

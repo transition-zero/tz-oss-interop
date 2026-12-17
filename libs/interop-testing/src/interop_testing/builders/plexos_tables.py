@@ -82,6 +82,7 @@ class PlexosTables:
         self._property_rows: list[dict[str, object]] = []
         self._property_units: dict[str, str] = {}
         self._units: dict[str, int] = {}
+        self._omits_unit_id = False
         self._units_setting: str | None = None
         self._data_rows: list[dict[str, object]] = []
         self._date_from_rows: list[dict[str, object]] = []
@@ -348,7 +349,7 @@ class PlexosTables:
             "t_category": self._category_rows(),
             "t_collection": self._collection_rows(),
             "t_attribute": self._attribute_rows(),
-            "t_unit": [{"unit_id": i, "value": u} for u, i in self._units.items()],
+            "t_unit": self._unit_rows(),
             "t_object": self._object_rows,
             "t_membership": self._membership_rows,
             "t_property": properties,
@@ -360,6 +361,15 @@ class PlexosTables:
             "t_text": self._text_rows,
             "t_attribute_data": self._attribute_data_rows,
         }
+
+    def _unit_rows(self) -> list[dict[str, object]]:
+        rows: list[dict[str, object]] = [
+            {"unit_id": unit_id, "value": unit} for unit, unit_id in self._units.items()
+        ]
+        if self._omits_unit_id:
+            for row in rows:
+                row.pop("unit_id")
+        return rows
 
     def _attribute_rows(self) -> list[dict[str, object]]:
         named = [

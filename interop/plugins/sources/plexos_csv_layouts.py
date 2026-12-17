@@ -27,6 +27,7 @@ from interop.plugins.sources.plexos_repeated_rows import (
     build_repeated_rows,
     drop_repeated_rows,
 )
+from interop.plugins.sources.plexos_tables import DroppedRecords
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +103,47 @@ def warn_undated_rows(frame: pl.LazyFrame, relative: str) -> None:
 def drop_undated_rows(frame: pl.LazyFrame) -> pl.LazyFrame:
     """The rows of a reshaped Data File that carry a snapshot."""
     return frame.filter(pl.col(StagedTimeSeriesCol.SNAPSHOT).is_not_null())
+
+
+def build_unreadable_value_count(frame: pl.LazyFrame) -> int:
+    """How many cells of one reshaped Data File state no number a series can carry."""
+    return int(
+        frame.select((~express_readable_value()).fill_null(True).sum())
+        .collect(engine="streaming")
+        .item()
+    )
+
+
+def report_unreadable_values(relative: str, count: int, dropped: DroppedRecords) -> None:
+    """Record and say that a Data File holds cells that state no number a series can carry.
+
+    One file gives one report, however many series read it, so the caller counts each
+    series first and reports the largest count once.
+    """
+    if not count:
+        return
+    dropped.record_unreadable_values(relative, count)
+    log.warning(
+        "plexos: %s holds %s cell(s) that state no number, so each one is left out of "
+        "the series, and a Horizon then holds the value before it there",
+        relative,
+        count,
+    )
+
+
+def drop_unreadable_values(frame: pl.LazyFrame) -> pl.LazyFrame:
+    """The rows of a reshaped Data File whose value states a number."""
+    return frame.filter(express_readable_value())
+
+
+def express_readable_value() -> pl.Expr:
+    """Whether the value of a row states a number a series can carry.
+
+    A cast reads ``NaN`` and ``inf`` as floats, and neither is a megawatt or a share, so a
+    cell that states one counts with the cells that state no number.
+    """
+    value = pl.col(StagedTimeSeriesCol.VALUE)
+    return value.is_not_null() & value.is_finite()
 
 
 def normalise_header(scan: pl.LazyFrame) -> pl.LazyFrame:
@@ -347,7 +389,7 @@ def _reshape_period_columns(scan: pl.LazyFrame, columns: list[str]) -> pl.LazyFr
     return melted.select(
         (start_of_day + into_day).alias(StagedTimeSeriesCol.SNAPSHOT),
         pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
-        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64),
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
     )
 
 
@@ -400,7 +442,8 @@ def _reshape_monthly_by_name(scan: pl.LazyFrame, horizon_year: int) -> pl.LazyFr
     snapshot = pl.datetime(pl.lit(horizon_year), month, pl.lit(1))
     stamped = melted.with_columns(snapshot.alias(StagedTimeSeriesCol.SNAPSHOT))
     return stamped.rename({PlexosCsvCol.NAME: StagedTimeSeriesCol.COMPONENT}).with_columns(
-        pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE)
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
+        pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
     )
 
 
@@ -546,7 +589,7 @@ def _select_series(
         value_name=StagedTimeSeriesCol.VALUE,
     )
     return melted.with_columns(
-        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64),
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
         pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
     )
 
@@ -568,7 +611,7 @@ def _unpivot_samples(
         return frame.select(
             *(pl.col(name) for name in index),
             pl.lit(None, dtype=pl.Utf8).alias(StagedTimeSeriesCol.SAMPLE),
-            pl.col(columns[None]).cast(pl.Float64).alias(StagedTimeSeriesCol.VALUE),
+            pl.col(columns[None]).cast(pl.Float64, strict=False).alias(StagedTimeSeriesCol.VALUE),
         )
     melted = frame.unpivot(
         index=index,
@@ -579,7 +622,7 @@ def _unpivot_samples(
     return melted.select(
         *(pl.col(name) for name in index),
         pl.col(_SAMPLE_COLUMN_VAR).alias(StagedTimeSeriesCol.SAMPLE),
-        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64),
+        pl.col(StagedTimeSeriesCol.VALUE).cast(pl.Float64, strict=False),
     )
 
 

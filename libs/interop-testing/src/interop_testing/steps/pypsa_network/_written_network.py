@@ -27,6 +27,7 @@ class Component(NamedTuple):
 
 
 BUS = "bus"
+CARRIER = "carrier"
 GENERATOR = "generator"
 LOAD = "load"
 LINE = "line"
@@ -38,6 +39,7 @@ SHUNT_IMPEDANCE = "shunt impedance"
 
 COMPONENTS: dict[str, Component] = {
     BUS: Component("buses", "buses"),
+    CARRIER: Component("carriers", "carriers"),
     GENERATOR: Component("generators", "generators"),
     LOAD: Component("loads", "loads"),
     LINE: Component("lines", "lines"),

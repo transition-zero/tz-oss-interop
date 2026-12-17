@@ -82,18 +82,28 @@ class RowsFromDatedFiles(NamedTuple):
 
 
 def build_rows_from_dated_files(
-    resolved: list[DatedRow], dated_files: DatedFiles, units: UnitConversions
+    resolved: list[DatedRow],
+    dated_files: DatedFiles,
+    units: UnitConversions,
+    without_a_filename: set[str],
 ) -> RowsFromDatedFiles:
     """Each resolved row, with a row for each date where a data file dates the value by object.
 
     A row whose data file is not dated by object stays file-backed, for the staged series to
     read. So does a row whose dated file has no row for it, and the source names it.
+
+    ``without_a_filename`` names each Data File that states no file name, whose stand-in path
+    reads no file at all, so this reads none of them either.
     """
     rows: list[DatedRow] = []
     read: set[str] = set()
     for dated in resolved:
         relative = dated.row[PlexosPropertyCol.DATA_FILE]
-        values_by_name = None if relative is None else dated_files.find_values_by_name(relative)
+        values_by_name = (
+            None
+            if relative is None or relative in without_a_filename
+            else dated_files.find_values_by_name(relative)
+        )
         if values_by_name is not None:
             read.add(relative)
         values = _find_object_values(dated.row, values_by_name)
