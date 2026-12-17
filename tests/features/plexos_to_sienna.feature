@@ -421,6 +421,23 @@ Feature: PLEXOS to Sienna, in one hop
     And the file "decisions.md" contains "reaches no value a power flow can solve"
     And the log contains "reaches no per unit value a power flow can solve"
 
+  Scenario: a per unit reactance on a base near the largest float stays an electrical Line
+    A per unit value moves from the base of the model to the Sienna system base. The value
+    times the system base passes the largest float, while the answer itself is 10.0 per
+    unit, so the conversion divides by the base of the model first.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North_Node" in region "Grid" with voltage 220
+    And the model contains node "South_Node" in region "Grid" with voltage 220
+    And the model contains electrical line "North_South" from "North_Node" to "South_Node" resistance 0.5 reactance 1e307 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a PLEXOS mappings file:
+      | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
+      | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
+    And the PLEXOS mappings file states impedance in "per_unit" on a base of 1e308 MVA
+    When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
+    Then the file "outputs/system.json" parses as JSON with component "Line" named "North_South" having "x" set to 10.0
+
   Scenario: the units basis of each Sienna type is stated
     Given a Plexos model
     And the model contains region "North"

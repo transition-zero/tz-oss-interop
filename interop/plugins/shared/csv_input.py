@@ -127,12 +127,26 @@ def read_csv_tolerantly(content: bytes, faults: ParseFaults) -> pl.DataFrame:
     first rows and turn fractional later. Content that states no row gives a table of no
     column, which the report names, because a file of a model never stops a translation.
     """
-    repaired = repair_lines_of_bytes(repair_text_bytes(content, faults, CSV_RECORD).data, faults)
-    record_ragged_rows_of_bytes(repaired, faults)
-    faults.warn()
+    repaired = repair_csv_bytes(content, faults)
     if not _has_readable_row(repaired):
         return pl.DataFrame()
     return pl.read_csv(io.BytesIO(repaired), infer_schema_length=None, truncate_ragged_lines=True)
+
+
+def repair_csv_bytes(content: bytes, faults: ParseFaults) -> bytes:
+    """The rows of one CSV held in memory, with every fault of its bytes repaired and named.
+
+    This is the entry point of a source that reads the rows itself, such as one whose file
+    states one value for each year of a model. A source that reads a table takes
+    ``read_csv_tolerantly``, which repairs the same faults and gives the table.
+
+    The reader writes the warning itself, once the whole content is read, so no caller of it
+    can leave a fault out of the console.
+    """
+    repaired = repair_lines_of_bytes(repair_text_bytes(content, faults, CSV_RECORD).data, faults)
+    record_ragged_rows_of_bytes(repaired, faults)
+    faults.warn()
+    return repaired
 
 
 def _has_readable_row(content: bytes) -> bool:

@@ -89,6 +89,7 @@ class FileFault(StrEnum):
     LONG_FLOAT_BEFORE_A_LONG_NUMBER = "a float of many digits before a number of as many digits"
     NESTED_FIELD = "an element inside a record whose field end tag names no open element"
     AMPERSAND_BEFORE_A_DOCTYPE = "a comment that states a bare ampersand before a declaration"
+    BLANK_VALUE = "a value element that states nothing"
     BROKEN_RECORD_WITHOUT_AN_END_TAG = (
         "an element deeper than a field in a record that never closes"
     )
@@ -478,6 +479,19 @@ def _write_nested_field(data: bytes, at: int, width: int) -> bytes:
     return broken[:end] + b"<nested><deeper/></nested>" + broken[end:]
 
 
+def _write_blank_value(data: bytes, at: int, width: int) -> bytes:
+    """Empty the value element that holds the named text.
+
+    The element states no number and its name still reaches the row of the table, which an
+    element that the record leaves out does not.
+    """
+    start = data.rfind(b"<value>", 0, at)
+    if start == -1:
+        raise AssertionError("the named text sits in no value element")
+    end = data.index(b"</value>", at) + len(b"</value>")
+    return data[:start] + b"<value />" + data[end:]
+
+
 def _write_broken_record_without_an_end_tag(data: bytes, at: int, width: int) -> bytes:
     """Put an element deeper than a field in the record of the named text, and take its end tag out.
 
@@ -541,6 +555,7 @@ _WRITERS = {
     FileFault.ELEMENT_AFTER_THE_ROOT: _write_element_after_the_root,
     FileFault.DOCTYPE_IN_A_COMMENT: _write_doctype_in_a_comment,
     FileFault.AMPERSAND_BEFORE_A_DOCTYPE: _write_ampersand_before_a_doctype,
+    FileFault.BLANK_VALUE: _write_blank_value,
     FileFault.BROKEN_RECORD_WITHOUT_AN_END_TAG: _write_broken_record_without_an_end_tag,
     FileFault.UNDECLARED_ENTITY: _write_undeclared_entity,
     FileFault.DECLARED_ENTITY: _write_declared_entity,

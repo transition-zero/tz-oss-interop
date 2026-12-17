@@ -315,7 +315,11 @@ force at the first snapshot would not serve, because the share of a rating of 0.
 0.0. A limit that falls below zero at a snapshot is no limit a line can hold, so that snapshot
 clamps at zero and the line carries no flow there. A link states its reverse bound against
 its rating and not against the series, so that snapshot clamps the forward flow of a link
-alone and the link still carries the reverse flow that its `Min Flow` states. A dated limit of several bands carries
+alone and the link still carries the reverse flow that its `Min Flow` states. A link that
+states no `Min Flow` carries its own limit against its forward direction, so such a
+snapshot leaves it no flow either way, and `decisions.md` says so. A limit that the model dates past the largest number a computer holds bounds nothing, so
+the branch keeps the limit that the line states for the whole run, and `decisions.md` names
+it. A dated limit of several bands carries
 no series, because a staged series names no band and the tightest band governs. `decisions.md` names each line that loses the shape of
 its limit this way, and one warning counts them.
 

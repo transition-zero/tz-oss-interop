@@ -275,6 +275,15 @@ _ZERO_RATING_LIMIT = SkipGroup(
     reason="state a rating of 0.0 and an Enforce Limits of Never",
     outcome="so each one carries no flow, because PyPSA states a limit as a multiple of the rating",
 )
+_UNBOUNDED_LIMIT_NOTE = (
+    "the model dates this flow limit past the largest number a computer holds, so no peak "
+    "bounds the branch and the value the line states for the whole run stands instead"
+)
+_UNBOUNDED_LIMIT = SkipGroup(
+    counted="Line(s)",
+    reason="date a flow limit past the largest number a computer holds",
+    outcome="so each one keeps the limit that it states for the whole run",
+)
 _BELOW_ZERO_STATIC_LIMIT_NOTE = (
     "the model states a flow limit below zero for the whole run, which is no limit a line "
     "can hold, so the limit clamps at zero and the line carries no flow"
@@ -398,8 +407,8 @@ _CONDUCTANCE_NOTE = "PLEXOS has no shunt conductance input; g defaults to 0.0"
 _LINE_ACTIVE_NOTE = "Line states neither Units nor Units Out, so it is active"
 _ACTIVE_DERIVATION = "Units less Units Out, which is the circuits left in service"
 _PARTIAL_ACTIVE_DERIVATION = (
-    "Units less the lowest dated Units Out of the window, which is the circuits the line "
-    "keeps for some part of it"
+    "Units less Units Out at the snapshot of the window that keeps the most circuits in "
+    "service, which is the circuits the line keeps for some part of it"
 )
 _LINE_CARRIER_NOTE = "electrical line carrier defaults to AC"
 _LINE_EXTENDABLE_NOTE = "v1 is dispatch-only; s_nom_extendable defaults to False"
@@ -485,19 +494,23 @@ class _ImpedanceBase(NamedTuple):
         return squared / self.network.impedance_base_mva
 
     def is_convertible(self, stated: float) -> bool:
-        """Whether one per unit impedance of this line reaches the destination at all.
+        """Whether one per unit reactance of this line reaches the destination at all.
 
         A stated reactance that the base impedance multiplies down to zero reaches no
         destination value either, because PyPSA solves no power flow over a zero reactance.
+        The ohm conversion is the one the line writes, so it is the one this reads: a
+        division by the same base is the formula of a susceptance and overflows where the
+        ohm value stands.
         """
         if not self.is_per_unit:
             return True
         base = self.ohms_per_unit
         if not base:
             return False
-        if not isfinite(stated * base) or not isfinite(stated / base):
+        converted = stated * base
+        if not isfinite(converted):
             return False
-        return bool(stated * base) or not stated
+        return bool(converted) or not stated
 
     def build_ohms(self, stated: float) -> float:
         """One PLEXOS impedance, in the ohms a PyPSA line states.
@@ -552,10 +565,13 @@ class _LineWindow(NamedTuple):
 
         A staged series names no band, so the peak of a banded property mixes the bands and
         the tightest band, which PLEXOS applies, is not the peak. A limit below zero is no
-        limit a line can hold, so the peak clamps at zero.
+        limit a line can hold, so the peak clamps at zero. A peak that states no number is
+        no bound either, so the value the line states for the whole run stands instead.
         """
         span = self.rating.get(plexos_property)
         if span is None or plexos_property in line.banded:
+            return None
+        if not isfinite(span.highest):
             return None
         return max(span.highest, _UNRATED)
 
@@ -568,8 +584,6 @@ class _LineWindow(NamedTuple):
         """
         span = self.rating.get(plexos_property)
         if self.find_scalar_peak(line, plexos_property) is None or span is None:
-            return None
-        if not isfinite(span.highest):
             return None
         return span.highest
 
@@ -2222,18 +2236,34 @@ def _list_rating_reasons(
     source = _build_line_source(line.name, reading.plexos_property, span.highest, reading.unit)
     if reading.plexos_property in line.banded:
         return [(_BANDED_LIMIT, _BANDED_LIMIT_NOTE, source)]
+    if not isfinite(span.highest):
+        return [(_UNBOUNDED_LIMIT, _UNBOUNDED_LIMIT_NOTE, source)]
     if span.lowest < _UNRATED:
-        return [_build_below_zero_reason(reading, source)]
+        return [_build_below_zero_reason(line, window, reading, source)]
     return []
 
 
 def _build_below_zero_reason(
-    reading: _LimitReading, source: SourceValue
+    line: StagedLine, window: _LineWindow, reading: _LimitReading, source: SourceValue
 ) -> tuple[SkipGroup, str, SourceValue]:
     """What a dated limit below zero costs the branch that reads it."""
-    if reading.is_forward_only:
+    if reading.is_forward_only and not _is_reverse_bound_by_this_limit(line, window, reading):
         return (_BELOW_ZERO_FORWARD_LIMIT, _BELOW_ZERO_FORWARD_LIMIT_NOTE, source)
     return (_BELOW_ZERO_LIMIT, _BELOW_ZERO_LIMIT_NOTE, source)
+
+
+def _is_reverse_bound_by_this_limit(
+    line: StagedLine, window: _LineWindow, reading: _LimitReading
+) -> bool:
+    """Whether the reverse bound of the branch reads the limit that ``reading`` names.
+
+    A link that states no Min Flow carries its own limit against its forward direction, so
+    a limit below zero empties both bounds of it at that snapshot.
+    """
+    if _find_min_flow(line, window) is not None:
+        return False
+    either_way = _choose_either_way_bound(line, window)
+    return either_way is not None and either_way.plexos_property == reading.plexos_property
 
 
 def _list_static_rating_reasons(

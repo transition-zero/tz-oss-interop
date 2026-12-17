@@ -168,18 +168,20 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         operations = self._read_results(
             params.results_dir, OPERATIONS_RESULT_CSVS, _reshape_operations_rows
         )
-        if not investment and not operations:
+        if not investment.has_result_file and not operations.has_result_file:
             raise MissingInputError(self.name, _RESULTS_DIR_DESCRIPTION, f"{params.results_dir}")
         unit_sizes = (
             _build_unit_sizes(self._read_portfolio(params.portfolio_json_path, self._faults))
-            if _has_unit_counts(investment)
+            if _has_unit_counts(investment.frames)
             else []
         )
         directory = staging_dir / _STAGING_SUBDIR
         directory.mkdir(parents=True, exist_ok=True)
         topology = {
             INVESTMENT_RESULTS_KEY: _write(
-                investment, _INVESTMENT_SCHEMA, directory / f"{INVESTMENT_RESULTS_KEY}.parquet"
+                investment.frames,
+                _INVESTMENT_SCHEMA,
+                directory / f"{INVESTMENT_RESULTS_KEY}.parquet",
             ),
             PERIOD_YEARS_KEY: _write(
                 _build_period_years(series), None, directory / f"{PERIOD_YEARS_KEY}.parquet"
@@ -197,7 +199,7 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
             source_topology=topology,
             source_time_series={
                 OPERATIONS_RESULTS_KEY: _write(
-                    operations, _OPERATIONS_SCHEMA, directory / "operations.parquet"
+                    operations.frames, _OPERATIONS_SCHEMA, directory / "operations.parquet"
                 )
             },
             validation_errors=self._faults.errors,
@@ -232,17 +234,23 @@ class StagePowerSystemsInvestmentsResults(StagedSource):
         results_dir: Path,
         csvs: tuple[ResultCsvs, ...],
         read: Callable[[pl.DataFrame, ResultFile], pl.DataFrame],
-    ) -> list[pl.DataFrame]:
-        """Every result file that the solve wrote, each tagged with what its name states."""
+    ) -> _ReadResults:
+        """Every result file that the solve wrote, each tagged with what its name states.
+
+        A file that states no row gives no frame, and the read still states that the file
+        was there, so a directory of empty files is no missing directory.
+        """
         frames: list[pl.DataFrame] = []
+        found = False
         for result_file in _list_result_files(csvs):
             path = results_dir / result_file.path
             if not self._fs.can_read(path):
                 continue
+            found = True
             raw = self._read_csv(path)
             if has_readable_column(raw):
                 frames.append(read(raw, result_file))
-        return frames
+        return _ReadResults(frames, found)
 
     def _read_csv(self, path: Path) -> pl.DataFrame:
         return read_csv_tolerantly(self._fs.read_bytes(path), self._faults.build_faults(str(path)))
@@ -289,6 +297,13 @@ def _reshape_operations_rows(raw: pl.DataFrame, result_file: ResultFile) -> pl.D
         .alias(StagedResultCol.SNAPSHOT),
         pl.col(ResultsCsvCol.VALUE).cast(pl.Float64).alias(StagedResultCol.VALUE),
     )
+
+
+class _ReadResults(NamedTuple):
+    """The frames one group of result files gave, and whether the directory held one at all."""
+
+    frames: list[pl.DataFrame]
+    has_result_file: bool
 
 
 def _has_unit_counts(investment: list[pl.DataFrame]) -> bool:

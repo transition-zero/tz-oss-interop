@@ -7,11 +7,7 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 from interop.core.pipeline import StagedSource
-from interop.plugins.shared.csv_input import (
-    CSV_RECORD,
-    record_ragged_rows_of_bytes,
-    repair_lines_of_bytes,
-)
+from interop.plugins.shared.csv_input import repair_csv_bytes
 from interop.plugins.shared.osemosys_canonical.canonical_source import OsemosysCanonicalSource
 from interop.plugins.shared.osemosys_canonical.csv_tables import CsvFiles, build_csv_raw_tables
 from interop.plugins.shared.osemosys_canonical.otoole_config import (
@@ -21,7 +17,6 @@ from interop.plugins.shared.osemosys_canonical.otoole_config import (
     parse_otoole_config,
 )
 from interop.plugins.shared.osemosys_canonical.raw_stage import RawTables
-from interop.plugins.shared.text_repair import repair_text_bytes
 from interop.ports.errors import MissingInputError, UserInputError
 from interop.ports.outbound.filesystem import InputDirectory, InputFile, location_name
 
@@ -92,11 +87,7 @@ class StageOsemosysCsv(OsemosysCanonicalSource[StageOsemosysCsvParams], StagedSo
         the model.
         """
         faults = self._faults.build_faults(str(csv_path))
-        text = repair_text_bytes(self._fs.read_bytes(csv_path), faults, CSV_RECORD).data
-        repaired = repair_lines_of_bytes(text, faults)
-        record_ragged_rows_of_bytes(repaired, faults)
-        faults.warn()
-        return repaired
+        return repair_csv_bytes(self._fs.read_bytes(csv_path), faults)
 
 
 def _reject_empty_csv_dir(csv_dir: Path, files: CsvFiles) -> None:

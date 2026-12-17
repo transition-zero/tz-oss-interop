@@ -512,10 +512,10 @@ def map_transmission(
     _report_busless(source.lines, inputs, reporters)
     mapped = _list_bus_connected_lines(source.lines, inputs)
     _add_branches(translated, mapped, inputs, reporters, state)
-    _report_unstaged(reporters, inputs.stated_voltage_by_node, mapped)
+    _report_unstaged(reporters, inputs, mapped)
     report_zero_impedance(reporters.link, mapped, network)
     report_no_reactance(reporters.link, mapped, network)
-    _report_dated_impedance(reporters, inputs.stated_voltage_by_node, mapped, network)
+    _report_dated_impedance(reporters, inputs, mapped, network)
     _warn_about_warned_lines(translated.warned_lines)
     return replace(
         translated,
@@ -799,14 +799,14 @@ def _has_solvable_reactance(line: StagedLine, inputs: _BranchInputs) -> bool:
 
 def _report_dated_impedance(
     reporters: _Reporters,
-    stated_voltages: dict[str, float],
+    inputs: _BranchInputs,
     lines: list[StagedLine],
     network: PlexosNetworkConvention,
 ) -> None:
     """Record each impedance the model dates, against the Sienna type the line reached."""
     groups: dict[SiennaComponentReporter, list[StagedLine]] = defaultdict(list)
     for line in lines:
-        groups[_choose_reporter(line, stated_voltages, reporters)].append(line)
+        groups[_choose_reporter(line, inputs, reporters)].append(line)
     dated = [
         line
         for reporter, grouped in groups.items()
@@ -815,26 +815,30 @@ def _report_dated_impedance(
     warn_about_dated_impedance(dated)
 
 
-def _report_unstaged(
-    reporters: _Reporters, stated_voltages: dict[str, float], lines: list[StagedLine]
-) -> None:
+def _report_unstaged(reporters: _Reporters, inputs: _BranchInputs, lines: list[StagedLine]) -> None:
     """Record each line value whose data file did not stage, against the type it reached."""
     groups: dict[SiennaComponentReporter, dict[str, list[str]]] = defaultdict(dict)
     for line in lines:
         if line.unstaged:
-            reporter = _choose_reporter(line, stated_voltages, reporters)
+            reporter = _choose_reporter(line, inputs, reporters)
             groups[reporter][line.name] = list(line.unstaged)
     for reporter in reporters:
         report_unstaged_placeholders(reporter, PlexosClass.LINE, groups.get(reporter, {}))
 
 
 def _choose_reporter(
-    line: StagedLine, stated_voltages: dict[str, float], reporters: _Reporters
+    line: StagedLine, inputs: _BranchInputs, reporters: _Reporters
 ) -> SiennaComponentReporter:
-    """The reporter of the Sienna type that one PLEXOS Line becomes."""
-    if not line.is_electrical:
+    """The reporter of the Sienna type that one PLEXOS Line becomes.
+
+    The rule is the rule of ``_add_branch``, so a report names the branch that the leg
+    wrote: a line whose reactance reaches no per unit value took the transport path.
+    """
+    if not line.is_electrical or not _has_solvable_reactance(line, inputs):
         return reporters.link
-    return reporters.circuit if _is_voltage_step(line, stated_voltages) else reporters.line
+    if _is_voltage_step(line, inputs.stated_voltage_by_node):
+        return reporters.circuit
+    return reporters.line
 
 
 def _build_stated_voltage_by_node(state: State) -> dict[str, float]:
@@ -1763,10 +1767,22 @@ def _find_per_unit_impedance(
     rather than writing an infinity onto the Sienna row.
     """
     if impedance.impedance_unit is PlexosImpedanceUnit.PER_UNIT:
-        return _build_finite(stated * SYSTEM_BASE_MVA / impedance.impedance_base_mva)
+        return _build_rescaled(stated, impedance.impedance_base_mva)
     if not _has_base_impedance(voltage):
         return None
-    return _build_finite(stated * SYSTEM_BASE_MVA / (voltage * voltage))
+    return _build_rescaled(stated, voltage * voltage)
+
+
+def _build_rescaled(stated: float, base: float) -> float | None:
+    """``stated`` times the Sienna system base over ``base``, else None.
+
+    The product of the value and the system base passes the largest float where the answer
+    itself stands, so the division comes first where that product states no number.
+    """
+    product = stated * SYSTEM_BASE_MVA
+    if math.isfinite(product):
+        return _build_finite(product / base)
+    return _build_finite(stated / base * SYSTEM_BASE_MVA)
 
 
 def _build_finite(converted: float) -> float | None:
@@ -2004,7 +2020,13 @@ def _build_bound_sources(
 ) -> list[SourceValue]:
     """The flow limit the line states, beside the Min Flow that bounds its reverse."""
     sources = [
-        SourceValue(PlexosClass.LINE, line.name, bound.plexos_property, bound.megawatts, UNIT_MW)
+        SourceValue(
+            PlexosClass.LINE,
+            line.name,
+            bound.plexos_property,
+            bound.megawatts,
+            _choose_flow_unit(bound.plexos_property),
+        )
     ]
     min_flow = _find_min_flow(line, window)
     if min_flow is not None:

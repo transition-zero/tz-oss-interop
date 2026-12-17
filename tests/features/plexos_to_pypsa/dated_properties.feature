@@ -1000,3 +1000,22 @@ Feature: a PLEXOS property dated to a period is read for the year being translat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" link "North_South" has a p_min_pu time series -1.0 0.0
     And the PyPSA network "outputs/network.nc" link "North_South" has a p_max_pu time series 1.0 0.0
+
+  Scenario: a dated value whose element states nothing leaves the record out
+    Such an element states no number, and its name still reaches the row of the table, so a
+    reader that kept the row would state a share of nothing at that snapshot.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 300
+    And line "North_South" states "Max Rating" of 550 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a value element that states nothing inside "550"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 300
+    And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the file "validation-report.md" contains "| WARNING | t_data |"
+    And the log contains "state too few fields for a later step to resolve them"

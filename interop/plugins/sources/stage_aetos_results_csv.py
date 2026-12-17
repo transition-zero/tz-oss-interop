@@ -14,10 +14,9 @@ from pydantic import BaseModel, Field
 
 from interop.core.pipeline import StagedSource, State
 from interop.plugins.shared.constants import Framework
-from interop.plugins.shared.csv_input import CSV_RECORD
+from interop.plugins.shared.csv_input import repair_csv_bytes
 from interop.plugins.shared.osemosys_sienna_translations._canonical import list_model_years
 from interop.plugins.shared.parse_faults import ParseFaults
-from interop.plugins.shared.text_repair import repair_text_bytes
 from interop.plugins.shared.yearly_results_csv_constants import (
     YEARLY_RESULTS_KEY,
     YEARLY_RESULTS_STAGING_PARQUET,
@@ -67,8 +66,7 @@ class StageAetosResultsCsv(StageOsemosysCsv, StagedSource):
     def _read_results_csv(self, results_csv_path: Path | str, faults: ParseFaults) -> bytes:
         if not self._fs.can_read(results_csv_path):
             raise MissingInputError(self.name, _RESULTS_CSV_DESCRIPTION, f"{results_csv_path}")
-        raw = repair_text_bytes(self._fs.read_bytes(results_csv_path), faults, CSV_RECORD).data
-        faults.warn()
+        raw = repair_csv_bytes(self._fs.read_bytes(results_csv_path), faults)
         if not raw.strip():
             raise UserInputError(
                 f"Source node {self.name!r} read an empty {_RESULTS_CSV_DESCRIPTION}: "

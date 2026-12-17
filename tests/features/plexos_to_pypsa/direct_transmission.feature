@@ -705,3 +705,54 @@ Feature: the direct route reads a line's impedance unit, its service and its dat
     When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
     Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_min_pu" is -1000000
     And the log contains "date a reverse flow limit and state an Enforce Limits of Never"
+
+  Scenario: a reactance that the base impedance holds in ohms keeps the line electrical
+    The ohm value is the one the line writes, so a line whose ohm value stands stays on the
+    lines table. The reciprocal of the same base overflows, and that formula belongs to a
+    susceptance.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 1e-153
+    And the model contains node "South" in region "Grid" with voltage 1e-153
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 2 max rating 900
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has no link "North_South"
+    And the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 900
+
+  Scenario: a dated limit past the largest number keeps the limit the line states
+    A peak that states no number bounds nothing, so the line keeps the limit it states for
+    the whole run instead of an unbounded capacity.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 4 max rating 75
+    And line "North_South" states "Max Rating" of 1e309 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" line "North_South" attribute "s_nom" is 75
+    And the PyPSA network "outputs/network.nc" line "North_South" has no s_max_pu time series
+    And the log contains "date a flow limit past the largest number a computer holds"
+
+  Scenario: a dated limit below zero that bounds both directions says so
+    A link that states no Min Flow carries its own limit against its forward direction, so
+    a limit below zero leaves the link no flow either way at that snapshot.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "North" in region "Grid" with voltage 230
+    And the model contains node "South" in region "Grid" with voltage 230
+    And the model contains electrical line "North_South" from "North" to "South" resistance 0.5 reactance 0 max rating 100
+    And line "North_South" states "Max Rating" of -10 from "2026-01-02"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 1 periods per day
+    And the model is saved as "inputs/model.xml"
+    And a project-local pipeline "plexos-to-pypsa-direct" that maps PLEXOS straight to PyPSA
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa-direct" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" link "North_South" attribute "p_nom" is 100
+    And the log does not contain "so the forward flow of each one clamps at zero there"
+    And the log contains "so each such snapshot clamps at zero and the line carries no flow there"

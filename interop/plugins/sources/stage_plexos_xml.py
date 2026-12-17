@@ -196,6 +196,9 @@ _DATE_TO_TABLE = "t_date_to"
 # The fields each consumed ``t_`` record must state before anything resolves it. A record
 # of a filtered or hand-edited export can state a subset of them, and a reader that indexes
 # a field the record does not hold would stop the run.
+# A field whose element must state text, because a reader of it reads a number from it.
+_VALUED_FIELDS: dict[str, tuple[str, ...]] = {DATA_TABLE: (VALUE,)}
+
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     CLASS_TABLE: (CLASS_ID, NAME),
     _COLLECTION_TABLE: (_COLLECTION_ID, NAME),
@@ -651,7 +654,7 @@ def _drop_incomplete_records(tables: RowsByTable, dropped: DroppedRecords) -> Ro
             continue
         kept = []
         for row in rows:
-            missing = _list_missing_fields(row, required)
+            missing = _list_missing_fields(table, row, required)
             if not missing:
                 kept.append(row)
                 continue
@@ -703,9 +706,19 @@ def _drop_untagged_values(
     return tables
 
 
-def _list_missing_fields(row: dict[str, Any], required: tuple[str, ...]) -> list[str]:
-    """Each field that a reader of the table indexes and that this record does not state."""
-    return [field for field in required if field not in row]
+def _list_missing_fields(table: str, row: dict[str, Any], required: tuple[str, ...]) -> list[str]:
+    """Each field that a reader of the table indexes and that this record does not state.
+
+    An element that states no text states no value either, so a field of ``_VALUED_FIELDS``
+    counts as a field the record leaves out. A ``t_data`` row of no number would otherwise
+    reach a staged series as a null, and the share of one snapshot would state nothing.
+    """
+    valued = _VALUED_FIELDS.get(table, ())
+    return [
+        field
+        for field in required
+        if field not in row or (field in valued and not str(row[field]).strip())
+    ]
 
 
 def _record_incomplete_record(
@@ -713,7 +726,7 @@ def _record_incomplete_record(
 ) -> str:
     """Record one record that leaves out a field a reader indexes, and name it for the warning."""
     name = _find_record_id(row, required)
-    dropped.record_incomplete_record(table, name, _list_missing_fields(row, required))
+    dropped.record_incomplete_record(table, name, _list_missing_fields(table, row, required))
     return f"{table} {name}"
 
 
