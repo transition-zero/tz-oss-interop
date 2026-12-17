@@ -141,7 +141,7 @@ network:
 
 | Field | Default | What it states |
 | --- | --- | --- |
-| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line` and on a `Transformer`. This route reads no `Susceptance`, so the setting does not reach `b` here. The direct PLEXOS to PyPSA route converts a `Susceptance` against the same base. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
+| `impedance_unit` | `per_unit` | How your model states `Resistance` and `Reactance` on a `Line`. This route reads the `Line` objects of the model and no `Transformer` object, and a `Line` that joins two buses of different voltages becomes a Sienna transformer. This route reads no `Susceptance`, so the setting does not reach `b` here. The direct PLEXOS to PyPSA route converts a `Susceptance` against the same base. PLEXOS declares the unit `pu`, so `per_unit` is the default. Write `ohm` for a model that holds physical units. |
 | `impedance_base_mva` | `100` | The MVA base of a per unit value, which PLEXOS holds as the `MVA Base` attribute of the `Transmission` class. |
 
 The translator reads the `MVA Base` attribute nowhere. A model holds one `Transmission`
@@ -768,12 +768,20 @@ Three readings of a model take a cost term off a generator, and each one looks t
 the cost. Only the first reading leaves the generator at its `VO&M Charge` alone. The
 validator `plexos_fuel_costs` names the three apart:
 
-- The generator names a fuel and states neither `Heat Rate Incr` nor `Heat Rate` above 0,
-  so the fuel term and the carbon term both drop out.
+- The generator names a fuel and the heat rate that the translation reads is 0, or the
+  generator states no heat rate at all, so the fuel term and the carbon term both drop out.
 - The fuel states no `Price`, as a value and as a series, so the fuel term drops out. A
   carbon term of its own still stands.
-- A priced fuel names an `Emission` and states no `Production Rate` above 0, so the carbon
-  term drops out.
+- A priced fuel names an `Emission` and states no `Production Rate`, or states one of 0, so
+  the carbon term drops out.
+
+The translation reads the first heat rate that the generator states, and `Heat Rate Incr`
+comes before `Heat Rate`. So a generator of a `Heat Rate Incr` of 0 and a `Heat Rate` of 8
+takes the first finding, because the translation reads the 0.
+
+A heat rate below zero and a production rate below zero each take a finding of their own,
+which names the value that the model states. So a value below zero is apart from a value
+the model leaves out.
 
 The validator reads the fuel that the translation burns, which is the first fuel the
 generator names and only where it states a heat rate. So a generator that states no heat

@@ -413,7 +413,7 @@ run.
 | `num_parallel` | | `extensions.num_parallel` of the `line` record. If absent, `1.0`. | `sidecar` or `default` |
 | `s_nom_extendable` | | `extensions.s_nom_extendable` of the `line` record | `sidecar` |
 | `s_nom_min` | MVA | `rating` × `base_power`, for an extendable line only. | `derived` |
-| `s_max_pu` | | `extensions.s_max_pu` of the `line` record, or the `s_max_pu` column of the companion parquet that `extensions.rating_series` names. If absent, PyPSA's default of 1.0. | `sidecar` or `default` |
+| `s_max_pu` | | `extensions.s_max_pu` of the `line` record, which is the static limit, or the `s_max_pu` column of `lines.parquet`, which states the limit of each snapshot. The reader opens `lines.parquet` and no other file, and `extensions.rating_series` states that the line reads a series of it. If absent, PyPSA's default of 1.0. | `sidecar` or `default` |
 
 Sienna splits the shunt susceptance and the shunt conductance between the two ends of the
 line. PyPSA holds one total for each. The translator adds the two ends together.
@@ -435,7 +435,7 @@ whose snapshots skip a step reaches no component: each component that the column
 its static value, and one warning names the column. A line that names a companion series
 which holds no row of that line keeps its static rating too, and `decisions.md` names it.
 
-Four fields come from the sidecar. A line that reaches the translator without a sidecar
+Five fields come from the sidecar. A line that reaches the translator without a sidecar
 record gets `length = 0.0` and `num_parallel = 1.0`, and the report says nothing about
 either. Check the length of each line if you plan to use it.
 

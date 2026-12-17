@@ -141,12 +141,9 @@ Feature: PLEXOS to Sienna, in one hop
       | plexos_concept | plexos_name | sienna_component_type | sienna_fuel_type | sienna_prime_mover_type |
       | fuel           | Natural Gas | ThermalStandard       | NATURAL_GAS      | CC                      |
     When I run the plexos-to-sienna chain against "inputs/model.xml" writing "outputs/system.json"
-    Then the file "decisions.md" contains "extensions.s_max_pu"
-    And the file "decisions.md" contains "an Enforce Limits of Never, which lifts the rating off the line as a multiple of it"
-    And the file "decisions.md" contains "extensions.length"
-    And the file "decisions.md" contains "the line Length"
-    And the file "decisions.md" contains "extensions.num_parallel"
-    And the file "decisions.md" contains "the line Circuits"
+    Then the file "decisions.md" contains "| `plexos.Line.NS.Enforce Limits` = 0.0 | `sienna.Line.NS.extensions.s_max_pu` = 1000000.0 | an Enforce Limits of Never, which lifts the rating off the line as a multiple of it |"
+    And the file "decisions.md" contains "| `plexos.Line.NS.Length` = 120.0 km | `sienna.Line.NS.extensions.length` = 120.0 km | the line Length |"
+    And the file "decisions.md" contains "| `plexos.Line.NS.Circuits` = 2.0 | `sienna.Line.NS.extensions.num_parallel` = 2.0 | the line Circuits |"
 
   Scenario: a line between two Nodes of one voltage stays a Line
     Given a Plexos model

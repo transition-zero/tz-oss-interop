@@ -621,3 +621,43 @@ Feature: a fault in the bytes of a PLEXOS XML never ends the translation
     And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
     And the PyPSA network "outputs/network.nc" generator "Turbine" attribute "p_nom" is 250.0
     And the log contains "1 Generator(s) have a carrier the user mappings file does not name"
+
+  Scenario: a record that never closes costs that record where a self-closing field sits in it
+    A self-closing element holds the text of no field, so it names the record of no text that
+    follows it.
+    Given a Plexos model
+    And the model contains generator "Turbine" with "node=GridNode, fuel=Natural Gas, Max Capacity=250, Heat Rate=8"
+    And the model contains generator "CoalUnit" with "node=GridNode, fuel=Coal, Max Capacity=800, Heat Rate=10"
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/model.xml" holds a record that never closes inside "0000-000000000005"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" has 1 generator
+    And the PyPSA network "outputs/network.nc" generator "Turbine" has bus "GridNode"
+    And the file "validation-report.md" contains "states no end tag before the next one starts"
+
+  Scenario: a field that holds a line end inside its quotes is one row where the text is part of it
+    The quote belongs to the field and not to the text that names it, so a quote part way
+    through a field would state a fault of the format that the file does not hold.
+    Given a Plexos model
+    And the model contains region "Grid"
+    And the model contains node "GridNode" in region "Grid"
+    And the model contains generator "Wind1" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind2" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains generator "Wind3" with "node=GridNode, category=Wind, Max Capacity=0"
+    And the model contains data file "Capacities" at "Gen_MaxCapacity.csv" with rows:
+      | NAME  | YEAR | MONTH | DAY | VALUE |
+      | Wind1 | 2026 | 1     | 1   | 80    |
+      | Wind2 | 2026 | 1     | 1   | 90    |
+      | Wind3 | 2026 | 1     | 1   | 70    |
+    And generator "Wind1" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind2" has property "Max Capacity" from data file "Capacities"
+    And generator "Wind3" has property "Max Capacity" from data file "Capacities"
+    And the model contains model "Plan"
+    And the model contains horizon "H1" on model "Plan" starting "2026-01-01" spanning 2 days at 24 periods per day
+    And the model is saved as "inputs/model.xml"
+    And the file "inputs/Gen_MaxCapacity.csv" holds a field holding a line end inside its quotes inside "ind2"
+    When I run translate against "inputs/model.xml" pipeline "plexos-to-pypsa" for model "Plan" year 2026 sink output "outputs/network.nc"
+    Then the PyPSA network "outputs/network.nc" generator "Wind1" attribute "p_nom" is 80
+    And the PyPSA network "outputs/network.nc" generator "Wind3" attribute "p_nom" is 70
+    And the file "validation-report.md" does not contain "a quote opens a field"
+    And the file "validation-report.md" does not contain "allow none"

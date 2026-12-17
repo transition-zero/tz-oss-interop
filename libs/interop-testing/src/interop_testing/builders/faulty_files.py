@@ -239,23 +239,45 @@ def _write_bare_quote(data: bytes, at: int, width: int) -> bytes:
 
 
 def _write_quoted_line_end(data: bytes, at: int, width: int) -> bytes:
-    """Put the named text inside quotes, with a line end inside them.
+    """Put the field that holds the named text inside quotes, with a line end inside them.
 
     The rules of the format allow a field to hold a line end inside its quotes, so the two
     lines are one row and the reader must report no fault at all.
     """
-    text = data[at : at + width]
-    return data[:at] + b'"' + text[:1] + b"\n" + text[1:] + b'"' + data[at + width :]
+    return _build_quoted_field(data, at, width, b"\n")
 
 
 def _write_quoted_carriage_return(data: bytes, at: int, width: int) -> bytes:
-    """Put the named text inside quotes, with a carriage return inside them.
+    """Put the field that holds the named text inside quotes, with a carriage return in them.
 
     Polars reads no line end in such a byte, so a repair that wrote a newline in its place
     would state two rows where the file states one field.
     """
+    return _build_quoted_field(data, at, width, b"\r")
+
+
+def _build_quoted_field(data: bytes, at: int, width: int, held: bytes) -> bytes:
+    """Quote the whole field that holds the named text, and put ``held`` inside that text.
+
+    The named text can be the start of a field, and a quote that opened part way through a
+    field would state a fault of the format in place of the field this builds.
+    """
+    start = _find_field_start(data, at)
+    end = _find_field_end(data, at + width)
     text = data[at : at + width]
-    return data[:at] + b'"' + text[:1] + b"\r" + text[1:] + b'"' + data[at + width :]
+    field = data[start:at] + text[:1] + held + text[1:] + data[at + width : end]
+    return data[:start] + b'"' + field + b'"' + data[end:]
+
+
+def _find_field_start(data: bytes, at: int) -> int:
+    """Where the field that holds ``at`` starts, which a comma or a line end states."""
+    return max(data.rfind(byte, 0, at) for byte in (b",", b"\n", b"\r")) + 1
+
+
+def _find_field_end(data: bytes, at: int) -> int:
+    """Where the field that holds ``at`` ends, which a comma, a line end or the file states."""
+    found = [place for byte in (b",", b"\n", b"\r") if (place := data.find(byte, at)) != -1]
+    return min(found) if found else len(data)
 
 
 def _write_unclosed_quote(data: bytes, at: int, width: int) -> bytes:
@@ -335,8 +357,10 @@ def _build_record_name(data: bytes, at: int) -> bytes:
     """The name of the record that holds the field that holds the named text.
 
     The walk goes back over the markup. An end tag before the field belongs to a field
-    before it, so it takes the start tag that comes before it as well. What is left is the
-    field that holds the text, and then the record that holds the field.
+    before it, so it takes the start tag that comes before it as well. A self-closing tag
+    opens and closes at once, so it holds the text of no field and closes no element of the
+    walk. What is left is the field that holds the text, and then the record that holds the
+    field.
     """
     found: list[bytes] = []
     pending = 0
@@ -344,6 +368,8 @@ def _build_record_name(data: bytes, at: int) -> bytes:
     while len(found) < _FIELD_AND_RECORD and (cursor := data.rfind(b"<", 0, cursor)) != -1:
         if data[cursor + 1 : cursor + 2] == b"/":
             pending += 1
+        elif _is_self_closing(data, cursor):
+            continue
         elif pending > 0:
             pending -= 1
         else:
@@ -351,6 +377,12 @@ def _build_record_name(data: bytes, at: int) -> bytes:
     if len(found) < _FIELD_AND_RECORD:
         raise AssertionError("the named text sits in no record of the document")
     return found[-1]
+
+
+def _is_self_closing(data: bytes, at: int) -> bool:
+    """Whether the tag at ``at`` opens and closes at once, so it encloses nothing."""
+    end = data.index(b">", at)
+    return data[end - 1 : end] == b"/"
 
 
 def _build_element_name(data: bytes, at: int) -> bytes:
@@ -362,13 +394,12 @@ def _build_element_name(data: bytes, at: int) -> bytes:
 def _write_ragged_row(data: bytes, at: int, width: int) -> bytes:
     """Add two fields to the end of the line that holds the named text.
 
-    The fields go before the carriage return of a line that ends with one, which otherwise
-    lands in the middle of the line and states a fault of its own.
+    The fields go before the first byte of the line end, whether the line ends with a
+    carriage return, a newline or both, which otherwise lands in the middle of the line and
+    states a fault of its own.
     """
-    end = data.find(b"\n", at)
-    end = len(data) if end == -1 else end
-    if data[end - 1 : end] == b"\r":
-        end -= 1
+    found = [place for byte in (b"\n", b"\r") if (place := data.find(byte, at)) != -1]
+    end = min(found) if found else len(data)
     return data[:end] + b",91.0,92.0" + data[end:]
 
 

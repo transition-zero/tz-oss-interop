@@ -182,10 +182,10 @@ def _add_node(node: ast.AST, scope: _Scope, scopes: _ScopeTree) -> None:
     for name in _list_bound_names(node):
         scope.add_binding(name)
     if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
-        targets = _list_targets(node)
-        scope.assignments.append(_Assignment(node.value, targets))
-        for target in targets:
-            scope.add_binding(target)
+        for assignment in _list_assignments(node):
+            scope.assignments.append(assignment)
+            for target in assignment.targets:
+                scope.add_binding(target)
     inner = _build_inner_scope(node, scope, scopes)
     for child in ast.iter_child_nodes(node):
         _add_node(child, inner, scopes)
@@ -275,10 +275,37 @@ def _add_one_round_of_names(scope: _Scope) -> bool:
     return added
 
 
-def _list_targets(node: ast.Assign | ast.AnnAssign) -> list[str]:
-    """Each plain name that one assignment binds."""
+def _list_assignments(node: ast.Assign | ast.AnnAssign) -> list[_Assignment]:
+    """Each value of one assignment, with the names that this value binds."""
     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    return [name for target in targets for name in _list_target_names(target)]
+    return [
+        assignment
+        for target in targets
+        for assignment in _build_assignments(target, node.value)
+        if node.value is not None
+    ]
+
+
+def _build_assignments(target: ast.expr, value: ast.expr | None) -> list[_Assignment]:
+    """One assignment for each name of the target, against the value beside that name.
+
+    An unpacking gives each name a value of its own, so ``parse, dump = loads, dumps`` binds
+    ``parse`` to ``loads`` alone. A right side of another length states no pair, and the
+    whole value then stands behind each name.
+    """
+    if value is None:
+        return []
+    if (
+        isinstance(target, ast.Tuple | ast.List)
+        and isinstance(value, ast.Tuple | ast.List)
+        and len(target.elts) == len(value.elts)
+    ):
+        return [
+            assignment
+            for element, held in zip(target.elts, value.elts, strict=True)
+            for assignment in _build_assignments(element, held)
+        ]
+    return [_Assignment(value, _list_target_names(target))]
 
 
 def _list_assigned_origins(value: ast.expr, scope: _Scope) -> set[str]:
@@ -407,9 +434,16 @@ def _list_star_reasons(node: ast.Import | ast.ImportFrom) -> list[str]:
 
 
 def _find_call_reader(module: str) -> str | None:
-    """The reader that stands for the parser calls of one module, or None where it has none."""
+    """The reader that stands for the parser calls of one module, or None where it has none.
+
+    A library re-exports its readers from a module inside it, so ``polars.io`` binds the
+    same ``read_csv`` that ``polars`` states. A star import names none of what it binds, so
+    a module of such a library counts here whatever it re-exports.
+    """
+    names = module.split(".")
     for called, reader in FORBIDDEN_CALLS.items():
-        if called.startswith(f"{module}."):
+        parts = called.split(".")
+        if names[: len(parts) - 1] == parts[:-1]:
             return reader
     return None
 

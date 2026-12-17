@@ -158,6 +158,28 @@ def given_source_calling_polars_by_alias(name: str) -> None:
     )
 
 
+@given(parsers.parse('a project-local source "{name}" that unpacks a parser into a name'))
+def given_source_unpacking_a_parser(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="parse").replace(
+            "import polars as pl", "import json\n\nparse, dump = json.loads, json.dumps"
+        ),
+    )
+
+
+@given(parsers.parse('a project-local source "{name}" that imports everything from inside polars'))
+def given_source_star_importing_from_inside_polars(name: str) -> None:
+    write_project_plugin(
+        "sources",
+        name,
+        _SOURCE_TEMPLATE.format(name=name, read="read_csv").replace(
+            "import polars as pl", "from polars.io import *"
+        ),
+    )
+
+
 @given(parsers.parse('a project-local source "{name}" that keeps a parser in a name of its own'))
 def given_source_keeping_a_parser(name: str) -> None:
     write_project_plugin(
@@ -242,7 +264,7 @@ def given_source_assigning_a_name_to_itself(name: str) -> None:
         name,
         _SOURCE_TEMPLATE.format(name=name, read="read_csv_tolerantly").replace(
             "import polars as pl",
-            "import polars as pl\n\nfolder = Path('.')\nfolder = folder.parent",
+            "import polars as pl\n\nfolder = Path\nfolder = folder.parent",
         ),
     )
 

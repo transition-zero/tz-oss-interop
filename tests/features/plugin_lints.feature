@@ -86,6 +86,22 @@ Feature: a project lints its own plugins
     Then the lint exit code is 1
     And the lint output contains "a source must not call polars.io.read_csv"
 
+  Scenario: a source that unpacks a parser into a name is rejected
+    An unpacking binds each name to the value beside it, so a check that read the whole
+    right side would pass this source.
+    Given a project-local source "stage_rows" that unpacks a parser into a name
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not call json.loads"
+
+  Scenario: a source that imports everything from inside the library is rejected
+    A library re-exports its readers from a module inside it, and such an import names none
+    of what it binds, so the check cannot name what the call after it stands for.
+    Given a project-local source "stage_rows" that imports everything from inside polars
+    When I run the plugin-parsing lint
+    Then the lint exit code is 1
+    And the lint output contains "a source must not import * from polars.io"
+
   Scenario: a source that assigns a name to itself still gets a verdict
     A check that followed such an assignment for ever would never return, and the hook
     that runs it would never finish.
